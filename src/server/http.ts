@@ -12,7 +12,7 @@ import { conventionsOf } from "./conventions.ts"
 import { type Compared, type Data, type Filter, type Order, type Search, urgently } from "./data.ts"
 import { digest } from "./digest.ts"
 import { failure, type Part, within } from "./failures.ts"
-import { isDocument, isInside, isPruned, neighbours, renderable } from "./files.ts"
+import { isDocument, isInside, isPruned, neighbours, openRegular, renderable } from "./files.ts"
 import { healthOf } from "./health.ts"
 import { impactOf } from "./impact.ts"
 import type { Model } from "./model.ts"
@@ -319,10 +319,12 @@ export function createHandler(
     if (embed !== null) {
       return textual
         ? answer(response, "data engine", () =>
-            urgently(() => data.embedReference(textual.file, embed)).then((embedded) => {
-              void model.history.value(urlPath, embed, embedded)
-              return embedded
-            }),
+            urgently(() => data.embedReference(textual.file, embed)).then(
+              ({ leftOut: _, ...embedded }) => {
+                void model.history.value(urlPath, embed, embedded)
+                return embedded
+              },
+            ),
           )
         : notFound(response)
     }
@@ -413,7 +415,9 @@ export function createHandler(
 
       if (textual) {
         if (!view) {
-          return notFound(response)
+          return model.ready
+            ? notFound(response)
+            : send(response, 503, "Folio has not read this document yet.\n")
         }
 
         const page = within("model", () => pageState(root, textual.file, model).blocks)
@@ -445,6 +449,10 @@ export function createHandler(
     }
 
     if (url.searchParams.has("links")) {
+      if (textual && !model.ready) {
+        return send(response, 503, "Folio is still reading the folder.\n")
+      }
+
       return textual
         ? sendJson(
             response,
@@ -756,12 +764,22 @@ function serveFile(
     return
   }
 
+  let handle: number
+
+  try {
+    handle = openRegular(file)
+  } catch {
+    notFound(response)
+    return
+  }
+
   response.writeHead(200, headers)
 
   if (request.method === "HEAD") {
+    fs.closeSync(handle)
     response.end()
     return
   }
 
-  fs.createReadStream(file).pipe(response)
+  fs.createReadStream(file, { fd: handle }).pipe(response)
 }

@@ -32,22 +32,21 @@ test("a failure is named by the innermost part it escaped, thrown or rejected; a
     failure(caught(() => within("health", () => within("history", () => gauge.break())))),
     `Folio's data engine ${WHERE}`,
   )
-  assert.equal(
-    failure(
-      await within("needs", () =>
-        within("read record", () => Promise.reject(new Error("record locked"))),
-      ).catch((error: unknown) => error),
-    ),
-    `Folio's read record ${WHERE}`,
+  const rejected = failure(
+    await within("needs", () =>
+      within("read record", () => Promise.reject(new Error("record locked"))),
+    ).catch((error: unknown) => error),
   )
-  assert.equal(
-    failure(
-      caught(() =>
-        within("declarations", () => {
-          throw "a plain string"
-        }),
-      ),
+  const thrown = failure(
+    caught(() =>
+      within("declarations", () => {
+        throw "a plain string"
+      }),
     ),
-    `Folio's server ${WHERE}`,
   )
+
+  assert.match(rejected, /^Folio's read record /)
+  assert.doesNotMatch(rejected, /record locked/)
+  assert.match(thrown, /^Folio's server /)
+  assert.doesNotMatch(thrown, /a plain string/)
 })

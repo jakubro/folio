@@ -4,6 +4,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Data } from "./data.ts"
 import { type HealthState, healthOf } from "./health.ts"
+import type { Log } from "./http.ts"
 import type { Model } from "./model.ts"
 import {
   attentionNeeds,
@@ -14,6 +15,7 @@ import {
   problemNeeds,
   problemNeedsIn,
 } from "./needs.ts"
+import { storeFailed, storeWrote } from "./store.ts"
 import { type ChangedDocument, changesState } from "./versions.ts"
 
 type Part = "problems" | "attention" | "changed" | "health" | "changes"
@@ -44,9 +46,11 @@ export async function latestNeeds(
   model: Model,
   data: Data,
   at?: string,
-): Promise<NeedsState & { checking: boolean }> {
+): Promise<(NeedsState & { checking: boolean }) | undefined> {
   if (!model.ready) {
-    return { ...needsFrom([undefined]), checking: true }
+    return (await shownOf(model).keeps(["problems", "attention", "changed"]))
+      ? { ...(await shownNeeds(model, data)), ready: false, checking: true }
+      : undefined
   }
 
   const health = healthOf(model, data)
@@ -98,13 +102,19 @@ export async function shownHealth(model: Model, data: Data): Promise<HealthState
 export async function latestHealth(
   model: Model,
   data: Data,
-): Promise<HealthState & { checking: boolean }> {
-  const { state, fresh } = model.ready
-    ? await healthPart(model, data)
-    : { state: undefined, fresh: false }
+): Promise<(HealthState & { checking: boolean }) | undefined> {
+  const { state, fresh } = await healthPart(model, data)
   const latest = fresh || !model.ready ? state : (healthOf(model, data).checked ?? state)
 
-  return { ...(latest ?? { ready: false, problems: [], version: "" }), checking: !fresh }
+  if (!model.ready && latest === undefined) {
+    return undefined
+  }
+
+  return {
+    ...(latest ?? { problems: [], version: "" }),
+    ready: model.ready && latest !== undefined,
+    checking: !fresh,
+  }
 }
 
 /** The catch-up list as worked out now, or else as last kept; empty only with nothing kept. */
@@ -113,6 +123,11 @@ export async function shownChanges(model: Model, data: Data): Promise<ChangesSta
   const { state } = await shownOf(model).answer<ChangesState>("changes", work)
 
   return state ?? { documents: [], version: "" }
+}
+
+/** The catch-up list as last kept, never worked out afresh; undefined with none kept. */
+export async function keptChanges(model: Model): Promise<ChangesState | undefined> {
+  return (await shownOf(model).answer<ChangesState>("changes", Promise.resolve(undefined))).state
 }
 
 function healthPart(model: Model, data: Data): Promise<Answered<HealthState>> {
@@ -130,7 +145,7 @@ export function shownOf(model: Model): Shown {
   let shown = SHOWNS.get(model)
 
   if (!shown) {
-    shown = new Shown(path.join(model.store, "shown"))
+    shown = new Shown(path.join(model.store, "shown"), model.log)
     SHOWNS.set(model, shown)
   }
 
@@ -139,13 +154,15 @@ export function shownOf(model: Model): Shown {
 
 class Shown {
   readonly #dir: string
+  readonly #log: Log
   readonly #kept = new Map<Part, { state: unknown; text: string }>()
   readonly #listeners = new Set<(part: Part) => void>()
   #loaded: Promise<void> | undefined
   #writing = Promise.resolve()
 
-  constructor(dir: string) {
+  constructor(dir: string, log: Log) {
     this.#dir = dir
+    this.#log = log
   }
 
   listen(listener: (part: Part) => void): void {
@@ -154,6 +171,12 @@ class Shown {
 
   flush(): Promise<void> {
     return this.#writing
+  }
+
+  async keeps(parts: Part[]): Promise<boolean> {
+    this.#loaded ??= this.#load()
+    await this.#loaded
+    return parts.some((part) => this.#kept.has(part))
   }
 
   /**
@@ -204,7 +227,10 @@ class Shown {
         await fs.promises.writeFile(`${file}.tmp`, stored)
         await fs.promises.rename(`${file}.tmp`, file)
       })
-      .catch(() => {})
+      .then(
+        () => storeWrote(this.#log, this.#dir, "shown"),
+        (error: unknown) => storeFailed(this.#log, this.#dir, "shown", error),
+      )
   }
 
   async #load(): Promise<void> {

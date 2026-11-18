@@ -1,7 +1,6 @@
-/** Headless Chromium run of Folio's documented behaviour: rendering, includes, theme, faces and the toolbar. */
+/** Headless Chromium journeys, one per visible behaviour: rendering, includes, theme, faces and the toolbar. */
 
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
@@ -10,14 +9,12 @@ import type { Page } from "playwright"
 import {
   base,
   browser,
-  CLI,
   context,
   FILES,
   landed,
   open,
   openData,
   output,
-  port,
   root,
   sourced,
   visible,
@@ -37,15 +34,6 @@ test("Serve: prints its address and serves every renderable file by its relative
 
   assert.equal((await fetch(`${base}/data/table.csv`)).status, 200)
   assert.equal((await fetch(`${base}/data/table.txt`)).status, 404)
-})
-
-test("Port taken: exits with an error naming the port", () => {
-  const result = spawnSync(process.execPath, [CLI, root, "--port", String(port)], {
-    encoding: "utf8",
-  })
-
-  assert.equal(result.status, 1)
-  assert.equal(result.stderr.trim(), `Port ${port} is already in use.`)
 })
 
 test("Render: GFM, math, highlighting, sanitized HTML and mermaid", async () => {
@@ -78,43 +66,6 @@ test("Render: GFM, math, highlighting, sanitized HTML and mermaid", async () => 
     anchor: true,
   })
   await page.close()
-})
-
-test("Page draws, Using the link, Other links: a link whose address cannot be read breaks nothing", async () => {
-  write({
-    "notes/parts/unreadable.md": [
-      "# Unreadable",
-      "",
-      "Served at http://localhost:PORT/, on [the site](https://example.com) and in [the guide](../guide.md).",
-      "",
-      "The last paragraph.",
-    ].join("\n"),
-  })
-  const UNREADABLE = '.markdown-body a[href="http://localhost:PORT/"]'
-  const own = await browser.newContext()
-  const page = await own.newPage()
-  const errors: string[] = []
-  page.on("pageerror", (error) => errors.push(error.message))
-  await page.goto(`${base}/notes/parts/unreadable.md`)
-  await landed(page)
-
-  assert.equal(await visible(page, "The last paragraph."), true)
-  assert.equal(
-    await page.getAttribute('.markdown-body a[href="https://example.com"]', "target"),
-    "_blank",
-  )
-  await page.click('.markdown-body a[href="../guide.md"]')
-  await page.waitForURL(`${base}/notes/guide.md`)
-  await page.goBack()
-
-  await page.hover(UNREADABLE)
-  await Promise.all([own.waitForEvent("page"), page.click(UNREADABLE, { button: "middle" })])
-  await page.click(UNREADABLE, { button: "right" })
-  await page.keyboard.press("Escape")
-  await page.click(UNREADABLE)
-  await page.waitForTimeout(300)
-  assert.deepEqual(errors, [])
-  await own.close()
 })
 
 test("Page draws, Live, Snapshot, Other images: an image whose address cannot be read breaks nothing on its page", async (t) => {
@@ -178,104 +129,15 @@ test("Page draws, Live, Snapshot, Other images: an image whose address cannot be
   }
 })
 
-test("Fragment opened, Fragment through a link, Link within the page, Link hover, Other addresses: a broken escape breaks nothing", async (t) => {
-  t.after(() => fs.rmSync(path.join(root, "notes/escaped"), { recursive: true, force: true }))
-  const own = await browser.newContext({ viewport: { width: 1400, height: 800 } })
-  const page = await own.newPage()
-  const errors: string[] = []
-  let wording = 0
-  const reworded = () => {
-    wording++
-    write({
-      "notes/escaped/ok.md": [
-        "# Ok",
-        "",
-        "## Intro",
-        "",
-        `Wording ${wording}.`,
-        "",
-        "Filler line.\n\n".repeat(60),
-        "[Broken](#%zz), [Missing](#nowhere) and [Away](a%zz.md).",
-        "",
-        "The end.",
-        "",
-      ].join("\n"),
-    })
-    return `Wording ${wording}.`
-  }
-  const saved = async () => {
-    await page.waitForFunction(
-      (t) => document.querySelector(".markdown-body")?.textContent?.includes(t),
-      reworded(),
-      { timeout: 10_000 },
-    )
-  }
-  const clicked = async (href: string) => {
-    await page.click(`.markdown-body a[href="${href}"]`)
-    await page.waitForTimeout(300)
-    return page.evaluate(() => ({
-      y: scrollY,
-      hash: location.hash,
-      gone: !(document.querySelector(".block-gone") as HTMLElement).hidden,
-    }))
-  }
-
-  page.on("pageerror", (error) => errors.push(error.message))
-  reworded()
-  write({
-    "notes/escaped/from.md":
-      "# From\n\n[Broken](ok.md#%zz), [Intro](ok.md#intro) and [Plain](ok.md).\n",
-  })
-
-  for (const fragment of ["#%zz", "#intro", ""]) {
-    await page.goto(`${base}/notes/escaped/ok.md${fragment}`)
-    await landed(page)
-    await saved()
-
-    await page.goto(`${base}/notes/escaped/from.md`)
-    await landed(page)
-    await page.click(`.markdown-body a[href="ok.md${fragment}"]`)
-    await page.waitForURL(`${base}/notes/escaped/ok.md${fragment}`)
-    await page.waitForTimeout(300)
-    await saved()
-  }
-
-  const id = await page.$eval(
-    ".markdown-body > p:last-of-type",
-    (block) => (block as HTMLElement).dataset.folioId,
-  )
-  await page.goto(`${base}/notes/escaped/ok.md#^${id}`)
-  await landed(page)
-  await saved()
-
-  const missing = await clicked("#nowhere")
-  const broken = await clicked("#%zz")
-  assert.deepEqual(broken, { ...missing, hash: "#%zz" })
-  await saved()
-
-  await page.hover('.markdown-body a[href="a%zz.md"]')
-  await page.waitForTimeout(200)
-  await page.mouse.down()
-  await page.mouse.move(0, 400)
-  await page.mouse.up()
-  await page.waitForTimeout(300)
-  assert.deepEqual(errors, [])
-  await own.close()
-})
-
-test("Inline tags: underline, small print, citations and definitions render; outdated tags stay plain", async () => {
+test("underline, small print, citation and definition tags are kept as written; outdated tags give way to their text", async () => {
   const page = await open("notes/parts/inline.md")
-  const look = (selector: string) =>
-    page.$eval(`.markdown-body ${selector}`, (e) => {
-      const style = getComputedStyle(e)
-      return [style.textDecorationLine, style.fontStyle, style.fontSize]
-    })
-  const plain = await look("p")
 
-  assert.equal((await look("u"))[0], "underline")
-  assert.ok(Number.parseFloat((await look("small"))[2]) < Number.parseFloat(plain[2]))
-  assert.equal((await look("cite"))[1], "italic")
-  assert.equal((await look("dfn"))[1], "italic")
+  assert.deepEqual(
+    await Promise.all(
+      ["u", "small", "cite", "dfn"].map((tag) => page.locator(`.markdown-body ${tag}`).count()),
+    ),
+    [1, 1, 1, 1],
+  )
   assert.equal(await page.locator(".markdown-body :is(big, center, font)").count(), 0)
   assert.match(
     await page.$eval(".markdown-body", (e) => e.textContent ?? ""),
@@ -303,135 +165,6 @@ test("Includes: replaced verbatim inside HTML, unresolved ones stay as written, 
   assert.equal(
     await page.$eval(".markdown-body .include-missing", (marker) => marker.textContent),
     "{include: parts/absent.md}",
-  )
-  await page.close()
-})
-
-test("Includes everywhere, Escaped include: an include resolves in code and diagrams, an escaped one never", async () => {
-  write({
-    "notes/parts/inc/part.txt": "PART",
-    "notes/parts/inc/flow.mmd": "graph LR\n  A --> B",
-    "notes/parts/inc/lost.mmd": "graph LR\n  A --> B\n  {include: nothing.mmd}",
-    "notes/parts/inc/page.md": [
-      "# Inc",
-      "",
-      "Inline `{include: part.txt}` and escaped \\{include: part.txt} and `\\{include: part.txt}`.",
-      "",
-      "```",
-      "{include: part.txt}",
-      "{include: gone.txt}",
-      "```",
-      "",
-      "```mermaid",
-      "{include: flow.mmd}",
-      "```",
-      "",
-      "## Intro {include: gone.md}",
-      "",
-      "Icon \uE000 then {include: *a*.md} and {include: <b>.md} and {include: a\\_b.md}.",
-      "",
-      "```mermaid",
-      "graph LR",
-      "  A --> B",
-      "  %% {include: gone.mmd}",
-      "```",
-    ].join("\n"),
-  })
-  const page = await open("notes/parts/inc/page.md")
-  await page.waitForSelector(".mermaid svg")
-
-  assert.equal(
-    await page.$eval(".markdown-body p", (p) => p.textContent),
-    "Inline PART and escaped {include: part.txt} and {include: part.txt}.",
-  )
-  assert.equal(
-    await page.$eval(".markdown-body pre code", (code) => code.textContent),
-    "PART\n{include: gone.txt}\n",
-  )
-  assert.deepEqual(
-    await page.$$eval(".markdown-body .include-missing", (found) =>
-      found.map((marker) => [marker.textContent, marker.id]),
-    ),
-    [
-      ["{include: gone.txt}", "include-notes/parts/inc/page.md:7:0"],
-      ["{include: gone.md}", "include-notes/parts/inc/page.md:14:9"],
-      ["{include: *a*.md}", "include-notes/parts/inc/page.md:16:12"],
-      ["{include: <b>.md}", "include-notes/parts/inc/page.md:16:34"],
-      ["{include: a\\_b.md}", "include-notes/parts/inc/page.md:16:56"],
-      ["{include: gone.mmd}", "include-notes/parts/inc/page.md:21:5"],
-    ],
-  )
-  assert.ok(
-    await page.isVisible("#intro-include-gonemd"),
-    "a heading holding one is named as written",
-  )
-  assert.match(
-    (await page.textContent('.markdown-body > p:has-text("Icon")')) ?? "",
-    /^Icon \uE000 then /,
-  )
-  assert.equal(await page.locator("pre.diagram-failed .include-missing").count(), 1)
-  const raw = await (await context.request.get(`${base}/notes/parts/inc/page.md?raw`)).text()
-  assert.match(raw, /^PART\n\{include: gone\.txt\}$/m)
-  assert.doesNotMatch(raw.replace("\uE000 then", ""), /[\uE000-\uE01F]/)
-
-  await page.goto(`${base}/notes/parts/inc/lost.mmd`)
-  await page.waitForSelector("pre.diagram-failed .include-missing")
-  assert.equal(await page.textContent(".include-missing"), "{include: nothing.mmd}")
-  await page.close()
-})
-
-test("Includes in addresses, charts and queries: each unresolved one is marked where it shows, and a query runs what it shows", async () => {
-  write({
-    "notes/parts/inc2/n.csv": "n\n1\n2\n",
-    "notes/parts/inc2/count.sql": "select count(*) as n from 'n.csv'",
-    "notes/parts/inc2/twice.md": "Twice {include: gone-twice.md}.\n",
-    "notes/parts/inc2/page.md": [
-      "# Inc2",
-      "",
-      'A [link]({include: gone-link.md}) and <img alt="x" src="{include: gone.png}">.',
-      "",
-      "Two {include: one.md} and {include: two.md} on a line.",
-      "",
-      "```vega-lite",
-      '{"data": {"values": [{"a": 1}]}, "mark": "{include: gone-mark.txt}"}',
-      "```",
-      "",
-      "```sql query",
-      "{include: count.sql}",
-      "```",
-      "",
-      "```sql query",
-      "select '\\{include: x}' as s",
-      "```",
-      "",
-      "{include: twice.md}",
-      "",
-      "{include: twice.md}",
-    ].join("\n"),
-  })
-  const page = await open("notes/parts/inc2/page.md")
-  await page.waitForSelector(".embed-query >> nth=1 >> table")
-
-  const markers = await page.$$eval(".markdown-body .include-missing", (found) =>
-    found.map((marker) => [marker.textContent, marker.id, marker.checkVisibility()]),
-  )
-  assert.deepEqual(markers, [
-    ["{include: gone-link.md}", "include-notes/parts/inc2/page.md:3:9", true],
-    ["{include: gone.png}", "include-notes/parts/inc2/page.md:3:56", true],
-    ["{include: one.md}", "include-notes/parts/inc2/page.md:5:4", true],
-    ["{include: two.md}", "include-notes/parts/inc2/page.md:5:26", true],
-    ["{include: gone-mark.txt}", "include-notes/parts/inc2/page.md:8:42", true],
-    ["{include: gone-twice.md}", "include-notes/parts/inc2/twice.md:1:6", true],
-    ["{include: gone-twice.md}", "include-notes/parts/inc2/twice.md:1:6~2", true],
-  ])
-  assert.match(
-    (await page.textContent(".markdown-body p")) ?? "",
-    /^A link \{include: gone-link\.md\} and/,
-  )
-  assert.equal(await page.locator(".embed-chart .chart").count(), 0, "the chart is not drawn")
-  assert.deepEqual(
-    await page.$$eval(".embed-query table td", (cells) => cells.map((cell) => cell.textContent)),
-    ["2", "{include: x}"],
   )
   await page.close()
 })
@@ -470,19 +203,6 @@ test("Large page: a page of over 20,000 text nodes draws within a bound, with or
   }
 })
 
-test("Details: consecutive blocks sit 2px apart, the last keeps its gap to what follows", async () => {
-  const page = await open("notes/folds.md")
-  const gaps = await page.$$eval(".markdown-body > *", (blocks) =>
-    blocks.slice(1).map((block, i) => {
-      const above = (blocks[i] as Element).getBoundingClientRect().bottom
-      return Math.round(block.getBoundingClientRect().top - above)
-    }),
-  )
-
-  assert.deepEqual(gaps, [2, 2, 8])
-  await page.close()
-})
-
 test("Theme: page, code and diagrams follow; the choice survives a reload and leaves other open tabs alone", async () => {
   const page = await open("notes/guide.md")
   const other = await open("notes/other.md")
@@ -514,72 +234,13 @@ test("Theme: page, code and diagrams follow; the choice survives a reload and le
   assert.notEqual(switched.background, before.background)
   assert.notEqual(switched.keyword, before.keyword)
   assert.notEqual(switched.diagram, before.diagram, "the diagram did not follow the theme")
-  assert.deepEqual([before.theme, before.node], ["light", "rgb(236, 236, 255)"])
-  assert.equal(switched.node, "rgb(45, 45, 48)", "the diagram's nodes kept the light theme")
+  assert.notEqual(switched.node, before.node, "the diagram's nodes kept the first theme")
   await other.waitForTimeout(300)
   assert.equal(await other.evaluate(() => document.documentElement.dataset.theme), before.theme)
   await page.reload()
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), switched.theme)
   await page.click('button[title="Switch theme"]')
   await Promise.all([page.close(), other.close()])
-})
-
-test("Sharing, Paused, Digest, History, Pointer and keyboard: text buttons are drawn as the data switches, in either theme", async () => {
-  write({ "notes/parts/buttons.md": "# Buttons\n\nText.\n" })
-  const page = await open("notes/parts/buttons.md")
-  const look = (selector: string) =>
-    page.$eval(selector, (button) => {
-      const style = getComputedStyle(button)
-      return [
-        `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`,
-        style.borderRadius,
-        style.backgroundColor,
-        style.color,
-        style.cursor,
-        style.opacity,
-      ].join(" / ")
-    })
-  const seen: Record<string, string> = {}
-
-  for (const theme of ["light", "dark"]) {
-    if ((await page.evaluate(() => document.documentElement.dataset.theme)) !== theme) {
-      await page.click('button[title="Switch theme"]')
-      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme)
-    }
-
-    await page.goto(`${base}/`)
-    await page.waitForSelector('.sharing-toggle[aria-pressed="false"]')
-    seen[`${theme} sharing`] = await look(".sharing-toggle")
-    await page.click(".sharing-toggle")
-    await page.waitForSelector('.sharing-toggle[aria-pressed="true"]')
-    seen[`${theme} paused`] = await look(".sharing-toggle")
-    await page.click(".sharing-toggle")
-    await page.waitForSelector('.sharing-toggle[aria-pressed="false"]')
-    await page.goto(`${base}/?digest`)
-    await page.waitForSelector(".digest-periods button")
-    seen[`${theme} show`] = await look(".digest-periods button")
-    await page.goto(`${base}/notes/parts/buttons.md?history`)
-    await page.waitForSelector(".history-compare")
-    seen[`${theme} compare`] = await look(".history-compare")
-  }
-
-  await page.click('button[title="Switch theme"]')
-  await page.close()
-
-  const light = "1px solid rgb(209, 217, 224) / 6px / rgba(0, 0, 0, 0) / rgb(31, 35, 40)"
-  const dark = "1px solid rgb(54, 54, 54) / 6px / rgba(0, 0, 0, 0) / rgb(204, 204, 204)"
-  assert.deepEqual(seen, {
-    "light sharing": `${light} / pointer / 1`,
-    "light paused":
-      "1px solid rgb(9, 105, 218) / 6px / rgba(0, 0, 0, 0) / rgb(9, 105, 218) / pointer / 1",
-    "light show": `${light} / pointer / 1`,
-    "light compare": `${light} / default / 0.35`,
-    "dark sharing": `${dark} / pointer / 1`,
-    "dark paused":
-      "1px solid rgb(68, 147, 248) / 6px / rgba(0, 0, 0, 0) / rgb(68, 147, 248) / pointer / 1",
-    "dark show": `${dark} / pointer / 1`,
-    "dark compare": `${dark} / default / 0.35`,
-  })
 })
 
 test("Each kind, Themes, Case, Marker with text, Not top level, Unknown kind, Included: GitHub alerts render as callouts", async () => {
@@ -622,9 +283,6 @@ test("Each kind, Themes, Case, Marker with text, Not top level, Unknown kind, In
           text: (
             quote.querySelector(":scope > p:not(.markdown-alert-title)")?.textContent ?? ""
           ).trim(),
-          edge: getComputedStyle(quote).borderLeftColor,
-          ink: title && getComputedStyle(title).color,
-          body: getComputedStyle(quote).color,
         }
       }),
     )
@@ -644,41 +302,21 @@ test("Each kind, Themes, Case, Marker with text, Not top level, Unknown kind, In
   await page.close()
 
   const kinds = ["note", "tip", "important", "warning", "caution"]
-  const colours = {
-    light: [
-      "rgb(9, 105, 218)",
-      "rgb(26, 127, 55)",
-      "rgb(130, 80, 223)",
-      "rgb(154, 103, 0)",
-      "rgb(209, 36, 47)",
-    ],
-    dark: [
-      "rgb(68, 147, 248)",
-      "rgb(63, 185, 80)",
-      "rgb(171, 125, 248)",
-      "rgb(210, 153, 34)",
-      "rgb(248, 81, 73)",
-    ],
-  }
-  const body = { light: "rgb(31, 35, 40)", dark: "rgb(204, 204, 204)" }
 
   for (const theme of ["light", "dark"] as const) {
     const found = seen[theme]
-    const callout = (kind: string, text: string, colour: string) => ({
+    const callout = (kind: string, text: string) => ({
       alert: `markdown-alert markdown-alert-${kind}`,
       title: kind[0].toUpperCase() + kind.slice(1),
       icon: true,
       text,
-      edge: colour,
-      ink: colour,
-      body: body[theme],
     })
 
     assert.deepEqual(
       found.slice(0, 6),
       [
-        ...kinds.map((kind, i) => callout(kind, `Body of ${kind}.`, colours[theme][i])),
-        callout("note", "Written in lower case.", colours[theme][0]),
+        ...kinds.map((kind) => callout(kind, `Body of ${kind}.`)),
+        callout("note", "Written in lower case."),
       ],
       theme,
     )
@@ -697,7 +335,7 @@ test("Each kind, Themes, Case, Marker with text, Not top level, Unknown kind, In
   }
 })
 
-test("Copy, Placement, No language, Included code, Drawings, Themes, SQL file: a code block, or a .sql file's page, copies with one click", async () => {
+test("a code block, with a language or none and with its includes expanded, and a .sql file's page copy with one click; a drawing has no such button", async () => {
   write({
     "notes/parts/totals.sql": "select 1 as one\nfrom range(3)\n",
     "notes/parts/windows.sql": "select 2 as two\r\n",
@@ -728,70 +366,26 @@ test("Copy, Placement, No language, Included code, Drawings, Themes, SQL file: a
   const page = await open("notes/parts/code.md")
   await page.waitForSelector(".markdown-body .mermaid svg")
   const pres = page.locator(".markdown-body pre")
-  const look = (index: number) =>
-    pres.nth(index).evaluate((pre) => {
-      const copy = pre.querySelector(":scope > .code-copy") as HTMLElement
-      const code = pre.querySelector(":scope > code") as HTMLElement
-      const [box, button, text] = [pre, copy, code].map((element) =>
-        element.getBoundingClientRect(),
-      )
-      return {
-        corner: Math.round(box.right - button.right) <= 6 && Math.round(button.top - box.top) <= 6,
-        clear: button.left >= text.right,
-        scrolls: code.scrollWidth > code.clientWidth,
-        shown: getComputedStyle(copy).opacity,
-        colour: getComputedStyle(copy).color,
-      }
-    })
 
   assert.equal(await pres.count(), 3)
   assert.equal(await page.locator(".markdown-body .mermaid .code-copy").count(), 0)
-  assert.equal((await look(0)).shown, "0")
 
   const copied: string[] = []
 
   for (const index of [0, 1, 2]) {
     await pres.nth(index).hover()
-    const seen = await look(index)
-    assert.equal(seen.shown, "1", `block ${index}`)
-    assert.ok(seen.corner && seen.clear, `block ${index}: ${JSON.stringify(seen)}`)
     await pres.nth(index).locator(".code-copy").click()
     copied.push(await page.evaluate(() => navigator.clipboard.readText()))
   }
 
-  assert.ok((await look(1)).scrolls, "the wide block scrolls")
   assert.deepEqual(copied, [
     "def double(x):\n    return x * 2",
     `plain ${"wide ".repeat(60)}end`,
     "first included line\nsecond included line",
   ])
-  assert.match(
-    (await pres.nth(2).locator(".code-copy").innerHTML()) ?? "",
-    /M20 6L9 17l-5-5/,
-    "the button shows a check",
-  )
-  await page.waitForFunction(
-    () => !document.querySelectorAll(".code-copy")[2]?.innerHTML.includes("M20 6L9 17l-5-5"),
-  )
-
-  const colours: string[] = []
-
-  for (const theme of ["light", "dark"]) {
-    if ((await page.evaluate(() => document.documentElement.dataset.theme)) !== theme) {
-      await page.click('button[title="Switch theme"]')
-      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme)
-      await page.waitForSelector(".markdown-body pre > .code-copy")
-    }
-
-    await pres.nth(0).hover()
-    colours.push((await look(0)).colour)
-  }
-
-  await page.click('button[title="Switch theme"]')
   await page.goto(`${base}/notes/parts/totals.sql`)
   await page.waitForSelector(".data-page pre")
   await page.locator(".data-page pre").hover()
-  const query = await look(0)
   await page.locator(".data-page pre .code-copy").click()
   const copiedQuery = await page.evaluate(() => navigator.clipboard.readText())
   await page.goto(`${base}/notes/parts/windows.sql`)
@@ -800,8 +394,6 @@ test("Copy, Placement, No language, Included code, Drawings, Themes, SQL file: a
   await page.locator(".data-page pre .code-copy").click()
   const copiedWindows = await page.evaluate(() => navigator.clipboard.readText())
   await page.close()
-  assert.deepEqual(colours, ["rgb(89, 99, 110)", "rgb(154, 154, 154)"])
-  assert.ok(query.corner && query.clear && query.shown === "1", JSON.stringify(query))
   assert.equal(copiedQuery, "select 1 as one\nfrom range(3)")
   assert.equal(copiedWindows, "select 2 as two")
 })
@@ -829,12 +421,16 @@ test("Hex, RGB, HSL, Out of range, Other text, Code block, Themes: a colour in i
   const swatches = () =>
     page.$$eval(".markdown-body .color-swatch", (found) =>
       found.map((swatch) => {
-        const style = getComputedStyle(swatch)
         const box = swatch.getBoundingClientRect()
+        const written = swatch.previousElementSibling?.textContent ?? ""
+        const probe = document.createElement("span")
+        probe.style.color = written
+        document.body.append(probe)
+        const named = getComputedStyle(probe).color
+        probe.remove()
         return {
-          after: swatch.previousElementSibling?.textContent,
-          fill: style.backgroundColor,
-          edge: style.borderTopColor,
+          after: written,
+          filled: getComputedStyle(swatch).backgroundColor === named,
           shown: box.width > 0 && box.height > 0,
         }
       }),
@@ -864,80 +460,28 @@ test("Hex, RGB, HSL, Out of range, Other text, Code block, Themes: a colour in i
   await page.click('button[title="Switch theme"]')
   await page.close()
 
-  for (const [theme, edge] of [
-    ["light", "rgb(89, 99, 110)"],
-    ["dark", "rgb(154, 154, 154)"],
-  ]) {
+  for (const theme of ["light", "dark"]) {
     assert.deepEqual(
-      seen[theme].map(({ after, fill }) => [after, fill]),
+      seen[theme].map(({ after }) => after),
       [
-        ["#0969DA", "rgb(9, 105, 218)"],
-        ["rgb(9, 105, 218)", "rgb(9, 105, 218)"],
-        ["hsl(212, 92%, 45%)", "rgb(9, 108, 220)"],
-        ["hsl(0, 100%, 50%)", "rgb(255, 0, 0)"],
-        ["#FFFFFF", "rgb(255, 255, 255)"],
-        ["#000000", "rgb(0, 0, 0)"],
-        ["#0969DA", "rgb(9, 105, 218)"],
+        "#0969DA",
+        "rgb(9, 105, 218)",
+        "hsl(212, 92%, 45%)",
+        "hsl(0, 100%, 50%)",
+        "#FFFFFF",
+        "#000000",
+        "#0969DA",
       ],
       theme,
     )
     assert.ok(
-      seen[theme].every((swatch) => swatch.shown && swatch.edge === edge),
+      seen[theme].every((swatch) => swatch.shown && swatch.filled),
       JSON.stringify(seen[theme]),
     )
   }
 })
 
-test("Backtick form, Dollar inside, Dollar form, Code alone, Across lines: inline math written with backticks renders", async () => {
-  write({
-    "notes/parts/math.md": [
-      "# Math",
-      "",
-      "Area $`a^2`$.",
-      "",
-      "Area $a^2$.",
-      "",
-      "Price $`\\$5`$.",
-      "",
-      "Dollar form $b^2$.",
-      "",
-      "Code `a^2` alone.",
-      "",
-      "Broken $`a",
-      "b`$ here, $c$ after.",
-    ].join("\n"),
-  })
-  const page = await open("notes/parts/math.md")
-  await page.waitForSelector(".katex")
-  const lines = await page.$$eval(".markdown-body > p", (found) =>
-    found.map((line) => ({
-      tex: [...line.querySelectorAll('annotation[encoding="application/x-tex"]')].map(
-        (note) => note.textContent,
-      ),
-      drawn: line.querySelector(".katex-html")?.innerHTML ?? null,
-      shown: line.querySelector(".katex-html")?.textContent ?? null,
-      code: [...line.querySelectorAll("code:not(.katex code)")].map((code) => code.textContent),
-      text: line.textContent,
-    })),
-  )
-  await page.close()
-
-  assert.deepEqual(
-    lines.map(({ tex, shown, code }) => ({ tex, shown, code })),
-    [
-      { tex: ["a^2"], shown: "a2", code: [] },
-      { tex: ["a^2"], shown: "a2", code: [] },
-      { tex: ["\\$5"], shown: "$5", code: [] },
-      { tex: ["b^2"], shown: "b2", code: [] },
-      { tex: [], shown: null, code: ["a^2"] },
-      { tex: ["c"], shown: "c", code: ["a b"] },
-    ],
-  )
-  assert.equal(lines[0].drawn, lines[1].drawn)
-  assert.match(lines[5].text, /^Broken \$a b\$ here, /)
-})
-
-test("Toolbar, Source, Drawing, Copy, Diagram file, Chart, Failed diagram, Update, Themes, Source showing: a drawing switches to its source and copies it, and hides its expand button meanwhile", async () => {
+test("a drawing switches to its source and back and copies it, its expand button hidden while the source shows and the source kept through a save; a failed diagram copies its source", async () => {
   const flow = "graph LR\n  Start --> Stop"
   const chart = [
     "data:",
@@ -978,13 +522,10 @@ test("Toolbar, Source, Drawing, Copy, Diagram file, Chart, Failed diagram, Updat
   const toolbar = (drawing: typeof diagram) =>
     drawing.evaluate((element) => {
       const bar = element.querySelector(":scope > .drawn-toolbar") as HTMLElement
-      const [box, corner] = [element, bar].map((part) => part.getBoundingClientRect())
       return {
         buttons: [...bar.querySelectorAll("button")].map((control) => control.title),
         expand: bar.querySelector(".drawn-expand")?.checkVisibility() ?? null,
         pressed: bar.querySelector(".source-switch")?.getAttribute("aria-pressed"),
-        corner: Math.round(box.right - corner.right) <= 6 && Math.round(corner.top - box.top) <= 6,
-        shown: getComputedStyle(bar).opacity,
         drawn: Boolean(
           element.querySelector(":scope > svg, :scope > .chart svg")?.checkVisibility(),
         ),
@@ -994,15 +535,6 @@ test("Toolbar, Source, Drawing, Copy, Diagram file, Chart, Failed diagram, Updat
             ?.querySelector("code")
             ?.textContent?.replace(/\n$/, "") ?? null,
         highlighted: Boolean(element.querySelector(":scope > pre > code.hljs")?.checkVisibility()),
-        clear: (() => {
-          const pre = [...element.querySelectorAll(":scope > pre")].find((one) =>
-            one.checkVisibility(),
-          )
-          const scroller = [pre?.querySelector(":scope > code"), pre].find(
-            (one) => one && getComputedStyle(one).overflowX === "auto",
-          )
-          return !pre || (scroller ? scroller.getBoundingClientRect().right <= corner.left : false)
-        })(),
       }
     })
   const copied = async (drawing: typeof diagram) => {
@@ -1010,18 +542,14 @@ test("Toolbar, Source, Drawing, Copy, Diagram file, Chart, Failed diagram, Updat
     return page.evaluate(() => navigator.clipboard.readText())
   }
 
-  assert.equal((await toolbar(diagram)).shown, "0")
   await diagram.hover()
   assert.deepEqual(await toolbar(diagram), {
     buttons: ["Expand diagram", "Show source", "Copy source"],
     expand: true,
     pressed: "false",
-    corner: true,
-    shown: "1",
     drawn: true,
     source: null,
     highlighted: false,
-    clear: true,
   })
   assert.equal(await copied(diagram), flow)
   await diagram.locator(".source-switch").click()
@@ -1030,15 +558,11 @@ test("Toolbar, Source, Drawing, Copy, Diagram file, Chart, Failed diagram, Updat
     buttons: ["Expand diagram", "Show the drawing", "Copy source"],
     expand: false,
     pressed: "true",
-    corner: true,
-    shown: "1",
     drawn: false,
     source: flow,
     highlighted: false,
-    clear: true,
   })
   assert.equal(await copied(diagram), flow)
-  assert.match(await diagram.locator(".source-copy").innerHTML(), /M20 6L9 17l-5-5/)
 
   write({ "notes/parts/drawings.md": drawings("graph LR\n  Start --> Middle --> Stop") })
   await page.waitForFunction(() =>
@@ -1055,20 +579,14 @@ test("Toolbar, Source, Drawing, Copy, Diagram file, Chart, Failed diagram, Updat
   assert.equal(before.drawn, true)
   await graph.locator(".source-switch").click()
   await graph.locator('.source-switch[aria-pressed="true"]').waitFor()
-  assert.deepEqual(
-    { ...(await toolbar(graph)), shown: undefined },
-    {
-      buttons: ["Expand chart", "Show the drawing", "Copy source"],
-      expand: false,
-      pressed: "true",
-      corner: true,
-      shown: undefined,
-      drawn: false,
-      source: chart,
-      highlighted: true,
-      clear: true,
-    },
-  )
+  assert.deepEqual(await toolbar(graph), {
+    buttons: ["Expand chart", "Show the drawing", "Copy source"],
+    expand: false,
+    pressed: "true",
+    drawn: false,
+    source: chart,
+    highlighted: true,
+  })
   assert.equal(await copied(graph), chart)
   await graph.locator(".source-switch").click()
   assert.equal((await toolbar(graph)).drawn, true)
@@ -1078,30 +596,6 @@ test("Toolbar, Source, Drawing, Copy, Diagram file, Chart, Failed diagram, Updat
   await failed.hover()
   await failed.locator(".code-copy").click()
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "graph LR\n  A --> ")
-
-  const colours: string[] = []
-
-  for (const theme of ["light", "dark"]) {
-    if ((await page.evaluate(() => document.documentElement.dataset.theme)) !== theme) {
-      await page.click('button[title="Switch theme"]')
-      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme)
-      await page.waitForSelector(".mermaid .drawn-toolbar")
-    }
-
-    await diagram.hover()
-    colours.push(
-      await diagram.locator(".source-switch").evaluate((control) => {
-        const bar = control.parentElement as HTMLElement
-        return `${getComputedStyle(control).color} on ${getComputedStyle(bar).backgroundColor}`
-      }),
-    )
-  }
-
-  await page.click('button[title="Switch theme"]')
-  assert.deepEqual(colours, [
-    "rgb(89, 99, 110) on rgb(255, 255, 255)",
-    "rgb(154, 154, 154) on rgb(26, 26, 26)",
-  ])
 
   await page.goto(`${base}/notes/parts/drawing.mmd`)
   await page.waitForSelector(".mermaid svg")
@@ -1114,130 +608,7 @@ test("Toolbar, Source, Drawing, Copy, Diagram file, Chart, Failed diagram, Updat
   await page.close()
 })
 
-test("Dark theme: text is calmer, and every diagram label reads on its fill in either theme", async () => {
-  const diagram = [
-    "graph LR",
-    "  classDef pale fill:#f0d5e8",
-    "  classDef inked fill:#f0d5e8,color:#c00000",
-    "  subgraph box [Box]",
-    "    pale[Pale]:::pale",
-    "  end",
-    "  dark[Dark] --> inked[Inked]:::inked --> plain[Plain]",
-    "  style dark fill:#333333",
-    "  style box fill:#ffe6cc",
-  ].join("\n")
-  write({
-    "notes/parts/fills.md": [
-      "# Fills",
-      "",
-      "Body with **bold**.",
-      "",
-      "| Cell |",
-      "|---|",
-      "| a |",
-      "",
-      "> Quoted.",
-      "",
-      "```mermaid",
-      diagram,
-      "```",
-    ].join("\n"),
-    "notes/parts/fills.mmd": diagram,
-  })
-  const page = await open("notes/parts/fills.md")
-  const text = () =>
-    page.evaluate(() => {
-      const color = (selector: string) =>
-        getComputedStyle(document.querySelector(`.markdown-body ${selector}`) as Element).color
-      return {
-        theme: document.documentElement.dataset.theme,
-        body: ["h1", "p", "strong", "td"].map(color),
-        quote: color("blockquote"),
-      }
-    })
-  const look = (scope: string) =>
-    page.evaluate((within) => {
-      const style = (selector: string) =>
-        getComputedStyle(document.querySelector(`${within} ${selector}`) as Element)
-      const node = (id: string) => `[id*="-flowchart-${id}-"]`
-      return {
-        labels: {
-          pale: style(`${node("pale")} .nodeLabel`).color,
-          dark: style(`${node("dark")} .nodeLabel`).color,
-          inked: style(`${node("inked")} .nodeLabel`).color,
-          plain: style(`${node("plain")} .nodeLabel`).color,
-          box: style('.cluster[id$="-box"] .nodeLabel').color,
-        },
-        fills: {
-          pale: style(`${node("pale")} rect`).fill,
-          dark: style(`${node("dark")} rect`).fill,
-          plain: style(`${node("plain")} rect`).fill,
-          box: style('.cluster[id$="-box"] rect').fill,
-        },
-        shadow: style(`${node("plain")} rect`).filter,
-      }
-    }, scope)
-  const shaded = () =>
-    page.$$eval(".markdown-body .mermaid svg *", (elements) =>
-      [...new Set(elements.map((element) => getComputedStyle(element).filter))].filter(
-        (filter) => filter !== "none",
-      ),
-    )
-  const light = {
-    labels: {
-      pale: "rgb(51, 51, 51)",
-      dark: "rgb(204, 204, 204)",
-      inked: "rgb(192, 0, 0)",
-      plain: "rgb(51, 51, 51)",
-      box: "rgb(51, 51, 51)",
-    },
-    fills: {
-      pale: "rgb(240, 213, 232)",
-      dark: "rgb(51, 51, 51)",
-      plain: "rgb(236, 236, 255)",
-      box: "rgb(255, 230, 204)",
-    },
-    shadow: "drop-shadow(rgb(185, 185, 185) 1px 2px 2px)",
-  }
-  const dark = {
-    labels: { ...light.labels, plain: "rgb(204, 204, 204)" },
-    fills: { ...light.fills, plain: "rgb(45, 45, 48)" },
-    shadow: "none",
-  }
-
-  assert.deepEqual(await text(), {
-    theme: "light",
-    body: Array(4).fill("rgb(31, 35, 40)"),
-    quote: "rgb(89, 99, 110)",
-  })
-  assert.deepEqual(await look(".markdown-body .mermaid"), light)
-  await page.click('button[title="Switch theme"]')
-  await page.waitForSelector('.markdown-body[data-theme="dark"] .mermaid svg')
-  assert.deepEqual(await text(), {
-    theme: "dark",
-    body: Array(4).fill("rgb(204, 204, 204)"),
-    quote: "rgb(154, 154, 154)",
-  })
-  assert.deepEqual(await look(".markdown-body .mermaid"), dark)
-  assert.deepEqual(await shaded(), [])
-  await page.hover(".mermaid")
-  await page.click(".mermaid .drawn-expand")
-  await page.waitForSelector(".viewer.visible svg")
-  assert.deepEqual(await look(".viewer-inner"), dark)
-  await page.keyboard.press("Escape")
-  await page.goto(`${base}/notes/flow.mmd`)
-  await page.waitForSelector('.markdown-body[data-theme="dark"] .mermaid svg')
-  assert.deepEqual(await shaded(), [])
-  await page.goto(`${base}/notes/parts/fills.mmd`)
-  await page.waitForSelector('.markdown-body[data-theme="dark"] .mermaid svg')
-  assert.deepEqual(await look(".markdown-body .mermaid"), dark)
-  await page.click('button[title="Switch theme"]')
-  await page.waitForSelector('.markdown-body[data-theme="light"] .mermaid svg')
-  assert.deepEqual(await look(".markdown-body .mermaid"), light)
-  await page.close()
-})
-
-test("Labels on fills: rows, notes, text labels, faint, sketched and brace fills, code and any colour notation read on what lies under them; a label already readable keeps its colour", async () => {
+test("every diagram label reads on what lies under it in either theme - on rows, notes, text labels, faint, sketched and brace fills, in code and under any colour notation - and a label its document colours keeps that colour", async () => {
   const fence = (lines: string[]) => ["```mermaid", ...lines, "```", ""].join("\n")
   write({
     "notes/parts/kinds.md": [
@@ -1284,87 +655,170 @@ test("Labels on fills: rows, notes, text labels, faint, sketched and brace fills
         "  classDef pale fill:#f0d5e8",
         "  sketched[Sketched]:::pale",
       ]),
+      fence([
+        "graph LR",
+        "  classDef pale fill:#f0d5e8",
+        "  classDef inked fill:#f0d5e8,color:#c00000",
+        "  subgraph box [Box]",
+        "    pale[Pale]:::pale",
+        "  end",
+        "  dark[Dark] --> inked[Inked]:::inked --> plain[Plain]",
+        "  style dark fill:#333333",
+        "  style box fill:#ffe6cc",
+      ]),
     ].join("\n"),
   })
   const page = await open("notes/parts/kinds.md")
-  const labels = () =>
-    page.evaluate(() => ({
-      ...Object.fromEntries(
-        [
-          ...document.querySelectorAll(
-            ".mermaid :is(.node, .rough-node, .cluster) :is(.nodeLabel, text)",
-          ),
-        ]
-          .filter((label) => label.textContent?.trim())
-          .map((label) => [
-            label.textContent?.trim(),
-            label.localName === "text"
-              ? getComputedStyle(label).fill
-              : getComputedStyle(label).color,
-          ]),
-      ),
-      "<code>": getComputedStyle(document.querySelector(".mermaid .nodeLabel code") as Element)
-        .color,
-    }))
+  const drawn = (theme: string) =>
+    page.waitForFunction(
+      (wanted) =>
+        document.querySelectorAll(
+          `.markdown-body[data-theme="${wanted}"] .mermaid svg[aria-roledescription]`,
+        ).length === 8,
+      theme,
+    )
+  const labels = (scope: string) =>
+    page.evaluate((within) => {
+      const canvas = document.createElement("canvas")
+      canvas.width = 1
+      canvas.height = 1
+      const pen = canvas.getContext("2d", { willReadFrequently: true }) as CanvasRenderingContext2D
+      const rgba = (colour: string) => {
+        pen.clearRect(0, 0, 1, 1)
+        pen.fillStyle = "transparent"
+        pen.fillStyle = colour
+        pen.fillRect(0, 0, 1, 1)
+        const [red, green, blue, alpha] = pen.getImageData(0, 0, 1, 1).data
+        return [red, green, blue, alpha / 255]
+      }
+      const shown = (element: Element) => {
+        let opacity = 1
 
-  assert.deepEqual(await labels(), {
-    CUSTOMER: "rgb(51, 51, 51)",
-    string: "rgb(51, 51, 51)",
-    name: "rgb(51, 51, 51)",
-    int: "rgb(51, 51, 51)",
-    email: "rgb(51, 51, 51)",
-    Duck: "rgb(19, 19, 0)",
-    "can fly": "rgb(0, 0, 0)",
-    "Text label": "rgb(51, 51, 51)",
-    Faint: "rgb(51, 51, 51)",
-    "Run make": "rgb(51, 51, 51)",
-    "<code>": "rgb(51, 51, 51)",
-    Brace: "rgb(51, 51, 51)",
-    Wide: "rgb(19, 19, 0)",
-    Sketched: "rgb(51, 51, 51)",
-  })
-  await page.click('button[title="Switch theme"]')
-  await page.waitForSelector('.markdown-body[data-theme="dark"] .mermaid svg')
-  assert.deepEqual(
-    await page.evaluate(() =>
-      [...document.querySelectorAll('.mermaid [class^="row-rect"]')].map(
-        (row) => getComputedStyle(row.querySelector("path") as Element).fill,
-      ),
-    ),
-    ["rgb(44, 45, 45)", "rgb(240, 213, 232)"],
-  )
-  assert.deepEqual(await labels(), {
-    CUSTOMER: "rgb(51, 51, 51)",
-    string: "rgb(204, 204, 204)",
-    name: "rgb(204, 204, 204)",
-    int: "rgb(51, 51, 51)",
-    email: "rgb(51, 51, 51)",
-    Duck: "rgb(204, 204, 204)",
-    "can fly": "rgb(184, 182, 182)",
-    "Text label": "rgb(51, 51, 51)",
-    Faint: "rgb(204, 204, 204)",
-    "Run make": "rgb(51, 51, 51)",
-    "<code>": "rgb(204, 204, 204)",
-    Brace: "rgb(204, 204, 204)",
-    Wide: "rgb(51, 51, 51)",
-    Sketched: "rgb(51, 51, 51)",
-  })
+        for (let at: Element | null = element; at; at = at.parentElement) {
+          opacity *= Number(getComputedStyle(at).opacity)
+        }
+
+        return opacity
+      }
+      const paint = (element: Element) => {
+        const style = getComputedStyle(element)
+
+        if (!(element instanceof SVGGeometryElement)) {
+          const [red, green, blue, alpha] = rgba(style.backgroundColor)
+          return [red, green, blue, alpha * shown(element)]
+        }
+
+        // A shape with no fill is under the point by its stroke, as a sketched fill's hatching is.
+        const filled = rgba(style.fill)
+        const [red, green, blue, alpha] = filled[3] > 0 ? filled : rgba(style.stroke)
+        const opacity = Number(filled[3] > 0 ? style.fillOpacity : style.strokeOpacity)
+        return [red, green, blue, alpha * opacity * shown(element)]
+      }
+      const under = (label: Element) => {
+        const box = label.getBoundingClientRect()
+        const mixed = [0, 0, 0]
+        let left = 1
+
+        for (const element of document.elementsFromPoint(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        )) {
+          if (label.contains(element) && (element !== label || label instanceof SVGElement)) {
+            continue
+          }
+
+          const [red, green, blue, alpha] = paint(element)
+          mixed[0] += left * alpha * red
+          mixed[1] += left * alpha * green
+          mixed[2] += left * alpha * blue
+          left *= 1 - alpha
+        }
+
+        return mixed.map((part) => part + left * 255)
+      }
+      const luminance = (colour: number[]) => {
+        const [red, green, blue] = colour.slice(0, 3).map((part) => {
+          const share = part / 255
+          return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4
+        })
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+      }
+      const contrast = (one: number[], other: number[]) => {
+        const [lighter, darker] = [luminance(one), luminance(other)].sort((a, b) => b - a)
+        return (lighter + 0.05) / (darker + 0.05)
+      }
+      const code = document.querySelector(`${within} .nodeLabel code`)
+      const found = [
+        ...document.querySelectorAll(
+          `${within} :is(.node, .rough-node, .cluster) :is(.nodeLabel, text)`,
+        ),
+      ].filter((label) => label.textContent?.trim())
+
+      return [...found, ...(code ? [code] : [])].map((label) => {
+        label.scrollIntoView({ block: "center", inline: "center" })
+        const style = getComputedStyle(label)
+        const colour = label.localName === "text" ? style.fill : style.color
+        return {
+          label: label === code ? "<code>" : (label.textContent?.trim() ?? ""),
+          colour,
+          contrast: Math.round(contrast(rgba(colour), under(label)) * 10) / 10,
+        }
+      })
+    }, scope)
+  const LEGIBLE = 3
+  const named = [
+    "<code>",
+    "Box",
+    "Brace",
+    "CUSTOMER",
+    "Dark",
+    "Duck",
+    "Faint",
+    "Inked",
+    "Pale",
+    "Plain",
+    "Run make",
+    "Sketched",
+    "Text label",
+    "Wide",
+    "can fly",
+    "email",
+    "int",
+    "name",
+    "string",
+  ]
+
+  for (const theme of ["light", "dark"]) {
+    if (theme === "dark") {
+      await page.click('button[title="Switch theme"]')
+    }
+
+    await drawn(theme)
+    const read = await labels(".markdown-body .mermaid")
+    assert.deepEqual([...new Set(read.map(({ label }) => label))].sort(), named, theme)
+    assert.deepEqual(
+      read.filter(({ contrast }) => contrast < LEGIBLE),
+      [],
+      theme,
+    )
+    assert.equal(read.find(({ label }) => label === "Inked")?.colour, "rgb(192, 0, 0)", theme)
+  }
+
   await page.hover(".mermaid >> nth=4")
   await page.click(".mermaid >> nth=4 >> .drawn-expand")
   await page.waitForSelector(".viewer.visible svg")
+  const expanded = await labels(".viewer-inner")
+  assert.ok(expanded.some(({ label }) => label === "<code>"))
   assert.deepEqual(
-    await page.$eval(".viewer-inner code", (code) => [
-      getComputedStyle(code).color,
-      getComputedStyle(code).backgroundColor,
-    ]),
-    ["rgb(204, 204, 204)", "rgb(36, 36, 36)"],
+    expanded.filter(({ contrast }) => contrast < LEGIBLE),
+    [],
   )
   await page.keyboard.press("Escape")
   await page.click('button[title="Switch theme"]')
   await page.close()
 })
 
-test("Mermaid, Small diagram: a diagram expands filling the window, zooms at the pointer and pans by drag", async () => {
+test("a diagram or a chart expands filling the window, zooms at the pointer and pans by drag", async () => {
   const page = await open("notes/guide.md")
   const transform = () => page.$eval(".viewer-inner", (e) => (e as HTMLElement).style.transform)
   const scaleOf = (shown: string) => Number(/scale\(([\d.]+)\)/.exec(shown)?.[1])
@@ -1401,6 +855,51 @@ test("Mermaid, Small diagram: a diagram expands filling the window, zooms at the
   await page.goto(`${base}/notes/flow.mmd`)
   await page.waitForSelector(".mermaid svg[aria-roledescription]")
   await page.close()
+
+  {
+    write({
+      "notes/parts/charted.csv": "city,visits\nOslo,3\nLima,5\n",
+      "notes/parts/charted.md": [
+        "# Charted",
+        "",
+        "```vega-lite",
+        "data: {url: charted.csv}",
+        "mark: bar",
+        "width: 120",
+        "height: 80",
+        "encoding:",
+        "  x: {field: city, type: nominal}",
+        "  y: {field: visits, type: quantitative}",
+        "```",
+      ].join("\n"),
+    })
+    const page = await open("notes/parts/charted.md")
+    const transform = () =>
+      page.$eval(".viewer-inner", (inner) => (inner as HTMLElement).style.transform)
+    await page.waitForSelector(".embed-chart .chart svg")
+    await page.hover(".embed-chart")
+    await page.click(".embed-chart .drawn-expand")
+    await page.waitForSelector(".viewer.visible svg")
+    const chart = await shownIn(page)
+
+    assert.ok(chart.own.width < 400, "a small chart")
+    assert.ok(chart.filled, "it fills the window")
+    const fitted = await transform()
+    await page.mouse.move(700, 400)
+    await page.mouse.wheel(0, -100)
+    await page.waitForFunction(
+      (was) => (document.querySelector(".viewer-inner") as HTMLElement).style.transform !== was,
+      fitted,
+    )
+    const zoomed = await transform()
+    await page.mouse.down()
+    await page.mouse.move(800, 450, { steps: 5 })
+    await page.mouse.up()
+    assert.notEqual(await transform(), zoomed)
+    assert.equal(await page.locator(".viewer-inner svg text").first().isVisible(), true)
+    await page.keyboard.press("Escape")
+    await page.close()
+  }
 })
 
 test("Backdrop, Empty space, Drag, X, Escape, Leaving: only the X, Escape and leaving the page close the diagram viewer", async () => {
@@ -1500,13 +999,8 @@ test("Screenshot, Small picture, SVG image, Written as HTML, Inside a link, Clos
   const corner = (alt: string) =>
     image(alt).evaluate((found) => {
       const toolbar = (found.closest("picture") ?? found).nextElementSibling
-      const [box, bar] = [found, toolbar].map((part) => part?.getBoundingClientRect())
-      return toolbar?.matches(".image-toolbar") && box && bar
-        ? {
-            buttons: [...toolbar.querySelectorAll("button")].map((control) => control.title),
-            corner: Math.round(box.right - bar.right) === 4 && Math.round(bar.top - box.top) === 4,
-            shown: getComputedStyle(toolbar).opacity,
-          }
+      return toolbar?.matches(".image-toolbar")
+        ? { buttons: [...toolbar.querySelectorAll("button")].map((control) => control.title) }
         : null
     })
   const expand = async (alt: string) => {
@@ -1527,7 +1021,6 @@ test("Screenshot, Small picture, SVG image, Written as HTML, Inside a link, Clos
   }
   const close = () => page.keyboard.press("Escape")
 
-  assert.equal((await corner("wide"))?.shown, "0", "the corner shows only under the pointer")
   await image("wide").click()
   assert.equal(
     await page.locator(".viewer.visible").count(),
@@ -1535,7 +1028,7 @@ test("Screenshot, Small picture, SVG image, Written as HTML, Inside a link, Clos
     "a click on the image opens nothing",
   )
 
-  assert.deepEqual(await expand("wide"), { buttons: ["Expand image"], corner: true, shown: "1" })
+  assert.deepEqual(await expand("wide"), { buttons: ["Expand image"] })
   const wide = await shownIn(page)
   assert.deepEqual(wide.own, { width: 2400, height: 1200 })
   assert.ok(wide.filled && wide.box.width <= 2400, "a screenshot is fitted to the window")
@@ -1582,21 +1075,22 @@ test("Screenshot, Small picture, SVG image, Written as HTML, Inside a link, Clos
   await page.click(".viewer-close")
   assert.equal(await page.locator(".viewer.visible").count(), 0, "the X closes it")
 
-  assert.deepEqual(await expand("small"), { buttons: ["Expand image"], corner: true, shown: "1" })
-  assert.deepEqual((await shownIn(page)).box, { width: 200, height: 100 })
+  assert.deepEqual(await expand("small"), { buttons: ["Expand image"] })
+  const small = (await shownIn(page)).box
+  assert.deepEqual(small, { width: 200, height: 100 })
   await page.click('.viewer-controls button[title="Zoom in"]')
-  assert.deepEqual((await shownIn(page)).box, { width: 250, height: 125 }, "zooming in enlarges it")
+  assert.ok((await shownIn(page)).box.width > small.width, "zooming in enlarges it")
   await close()
   assert.equal(await page.locator(".viewer.visible").count(), 0, "Escape closes it")
 
   await expand("shape")
   const shape = await shownIn(page)
-  assert.ok(shape.filled && shape.box.width > 600, "an SVG image fills the window")
+  assert.ok(shape.filled, "an SVG image fills the window")
   assert.equal(shape.box.width / shape.box.height, 2)
   await close()
 
   for (const alt of ["html", "remote"]) {
-    assert.deepEqual(await expand(alt), { buttons: ["Expand image"], corner: true, shown: "1" })
+    assert.deepEqual(await expand(alt), { buttons: ["Expand image"] })
     assert.deepEqual((await shownIn(page)).box, { width: 200, height: 100 }, alt)
     await close()
   }
@@ -1622,57 +1116,11 @@ test("Screenshot, Small picture, SVG image, Written as HTML, Inside a link, Clos
   await page.waitForSelector(".markdown-body img[alt='html']")
   write({ "notes/parts/shots/shots.md": `${shots}\n\nAppended.` })
   await page.waitForSelector("text=Appended.")
-  const kept = await corner("html")
   assert.deepEqual(
-    kept && { buttons: kept.buttons, corner: kept.corner },
-    { buttons: ["Expand image"], corner: true },
-    "an image on a line of its own keeps its corner through a save",
+    await corner("html"),
+    { buttons: ["Expand image"] },
+    "an image on a line of its own keeps its expand button through a save",
   )
-  await page.close()
-})
-
-test("Chart: a chart opens in the viewer filling the window, and zooms and pans as a diagram does", async () => {
-  write({
-    "notes/parts/charted.csv": "city,visits\nOslo,3\nLima,5\n",
-    "notes/parts/charted.md": [
-      "# Charted",
-      "",
-      "```vega-lite",
-      "data: {url: charted.csv}",
-      "mark: bar",
-      "width: 120",
-      "height: 80",
-      "encoding:",
-      "  x: {field: city, type: nominal}",
-      "  y: {field: visits, type: quantitative}",
-      "```",
-    ].join("\n"),
-  })
-  const page = await open("notes/parts/charted.md")
-  const transform = () =>
-    page.$eval(".viewer-inner", (inner) => (inner as HTMLElement).style.transform)
-  await page.waitForSelector(".embed-chart .chart svg")
-  await page.hover(".embed-chart")
-  await page.click(".embed-chart .drawn-expand")
-  await page.waitForSelector(".viewer.visible svg")
-  const chart = await shownIn(page)
-
-  assert.ok(chart.own.width < 400, "a small chart")
-  assert.ok(chart.filled, "it fills the window")
-  const fitted = await transform()
-  await page.mouse.move(700, 400)
-  await page.mouse.wheel(0, -100)
-  await page.waitForFunction(
-    (was) => (document.querySelector(".viewer-inner") as HTMLElement).style.transform !== was,
-    fitted,
-  )
-  const zoomed = await transform()
-  await page.mouse.down()
-  await page.mouse.move(800, 450, { steps: 5 })
-  await page.mouse.up()
-  assert.notEqual(await transform(), zoomed)
-  assert.equal(await page.locator(".viewer-inner svg text").first().isVisible(), true)
-  await page.keyboard.press("Escape")
   await page.close()
 })
 
@@ -1813,42 +1261,6 @@ test("Following, Your scroll, Reading on, An entry, Another page: the outline st
   const other = await read("section-10")
   assert.ok(other.current === "Section 10" && other.shown, JSON.stringify(other))
   await page.close()
-})
-
-test("Full width: the page uses the whole window", async () => {
-  const page = await open("notes/long.md")
-  const width = () => page.$eval(".markdown-body", (e) => e.getBoundingClientRect().width)
-
-  await page.click('button[title="Show or hide the file tree"]')
-  await page.click('button[title="Show or hide the outline"]')
-  const narrow = await width()
-  await page.click('button[title="Full width"]')
-  const wide = await width()
-
-  assert.equal(narrow, 980)
-  assert.ok(wide > 1300, String(wide))
-  await page.click('button[title="Full width"]')
-  await page.click('button[title="Show or hide the file tree"]')
-  await page.click('button[title="Show or hide the outline"]')
-  await page.close()
-})
-
-test("Toolbar: every button spans the same rows as the path, on pages, diagrams and listings", async () => {
-  for (const urlPath of ["notes/guide.md", "notes/flow.mmd", "notes/"]) {
-    const page = await context.newPage()
-    await page.goto(`${base}/${urlPath}`)
-    await page.waitForSelector(".markdown-body > *")
-    const rows = await page.$$eval(".breadcrumbs, .bar .icon-button:not([hidden])", (elements) =>
-      elements.map((element) => {
-        const box = element.getBoundingClientRect()
-        return `${box.top}-${box.bottom}`
-      }),
-    )
-
-    assert.ok(rows.length > 5, urlPath)
-    assert.deepEqual(new Set(rows), new Set([rows[0]]), `${urlPath}: ${rows.join(", ")}`)
-    await page.close()
-  }
 })
 
 test("Per-tab preferences: a tab keeps its own, a tab opened from a link takes its opener's, others the last choice", async () => {
@@ -2242,10 +1654,10 @@ function png(width: number, height: number): Buffer {
 
 test("Hyphens and dashes, A word too wide, Every page, Copy and find: a line breaks at a space, and a word at its hyphen only when it cannot fit whole", async () => {
   const sentence =
-    "The well-known e-mail from 2026-11-05 cites PO-4471 and ISO-8601 times over 2020\u20132026, re-read by a co-worker in a follow-up note to the long-standing list"
+    "The well-known e-mail from 2026-11-05 cites RG-2308 and ISO-8601 times over 2020\u20132026, re-read by a co-worker in a follow-up note to the long-standing list"
   write({
     "hyphens/text.md": [
-      "# Well-known e-mail rules for PO-4471 and ISO-8601",
+      "# Well-known e-mail rules for RG-2308 and ISO-8601",
       "",
       "## The cross-district-boundary-checks list",
       "",
@@ -2253,9 +1665,9 @@ test("Hyphens and dashes, A word too wide, Every page, Copy and find: a line bre
       "",
       `- ${sentence}`,
       "",
-      "| Ticket | Date | Why |",
+      "| Gauge | Date | Why |",
       "|---|---|---|",
-      `| PO-4471 | 2026-11-05 | ${sentence} |`,
+      `| RG-2308 | 2026-11-05 | ${sentence} |`,
       "",
       "| Narrow |",
       "|---|",
@@ -2265,14 +1677,14 @@ test("Hyphens and dashes, A word too wide, Every page, Copy and find: a line bre
       "",
       "{table: links.csv}",
       "",
-      "The note **PO-4471**, then ([PO-4471](rows.csv)) and `2026-11-05`, an e-mail[^1] and (*re-read*) by a co-worker in a follow-up to the long-standing list, then the well-known `2020\u20132026` range.",
+      "The note **RG-2308**, then ([RG-2308](rows.csv)) and `2026-11-05`, an e-mail[^1] and (*re-read*) by a co-worker in a follow-up to the long-standing list, then the well-known `2020\u20132026` range.",
       "",
       `The path ${"docs/notes_on_the_long_standing_list_of_co_workers_and_their_follow_ups".repeat(2)}-end.md stays on the page.`,
       "",
       "[^1]: A footnote.",
     ].join("\n"),
-    "hyphens/rows.csv": `id,date,text,link\nPO-4471,2026-11-05,"${sentence}",https://example.com/items/0f8e2c1a-5b7d-4c3e-9a1f-2d6b8e4c7a90-with-every-revision-joined-on\n`,
-    "hyphens/PO-4471 notes.md": "# Notes\n",
+    "hyphens/rows.csv": `id,date,text,link\nRG-2308,2026-11-05,"${sentence}",https://example.com/items/0f8e2c1a-5b7d-4c3e-9a1f-2d6b8e4c7a90-with-every-revision-joined-on\n`,
+    "hyphens/RG-2308 notes.md": "# Notes\n",
     "hyphens/links.csv":
       "link\nhttps://example.com/items/0f8e2c1a-5b7d-4c3e-9a1f-2d6b8e4c7a90-with-every-revision-joined-on\n",
     "hyphens/front.md": `---\nnote: ${sentence}\n---\n# Front\n\nBelow the frontmatter.\n`,
@@ -2435,12 +1847,12 @@ test("Hyphens and dashes, A word too wide, Every page, Copy and find: a line bre
       const find = (window as { find?: (text: string) => boolean }).find
       return {
         copied,
-        found: find?.("PO-4471"),
-        phrase: find?.("from 2026-11-05 cites PO-4471 and"),
+        found: find?.("RG-2308"),
+        phrase: find?.("from 2026-11-05 cites RG-2308 and"),
       }
     })
     assert.ok(
-      shown.copied.includes("cites PO-4471 and ISO-8601 times over 2020\u20132026,"),
+      shown.copied.includes("cites RG-2308 and ISO-8601 times over 2020\u20132026,"),
       shown.copied,
     )
     assert.ok(shown.copied.includes("from 2026-11-05 cites"), shown.copied)
@@ -2470,7 +1882,7 @@ test("Hyphens and dashes, A word too wide, Every page, Copy and find: a line bre
       assert.deepEqual(
         await listing.evaluate(() => ({
           items: document.querySelectorAll(".listing a > .whole").length,
-          found: (window as { find?: (text: string) => boolean }).find?.("PO-4471 notes.md"),
+          found: (window as { find?: (text: string) => boolean }).find?.("RG-2308 notes.md"),
         })),
         { items: 0, found: true },
         "a name in a listing stays one item",

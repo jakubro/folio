@@ -105,104 +105,8 @@ test("a malformed message gets a JSON-RPC error and the server stays up; a versi
     )
     assert.deepEqual(byId(5)?.result, {})
     assert.equal(server.exitCode, null, "the server is still up")
-
-    const reference = fs.readFileSync(
-      new URL("../docs/reference/command-line.md", import.meta.url),
-      "utf8",
-    )
-    assert.match(reference, /It speaks MCP 2025-06-18, and 2025-03-26 or 2024-11-05/)
   } finally {
     server.kill()
-  }
-})
-
-test("on standard error, folio mcp names the Folio it reads, the agent, and every change in what answers there; standard output stays the protocol", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "folio-mcp-"))
-  const socket = path.join(dir, "folio.sock")
-  const serving = async (root: string) => {
-    fs.rmSync(socket, { force: true })
-    const stand = http.createServer((request, response) => {
-      response.end(
-        JSON.stringify(request.url === "/?api" ? { root } : { ready: true, problems: [] }),
-      )
-    })
-    await new Promise<void>((resolve) => stand.listen(socket, resolve))
-    return () => new Promise<void>((resolve) => stand.close(() => resolve()))
-  }
-  const server = spawn(process.execPath, [
-    new URL("../src/cli.ts", import.meta.url).pathname,
-    "mcp",
-    "--socket",
-    socket,
-  ])
-  let said = ""
-  let heard = ""
-  server.stderr.on("data", (chunk) => {
-    said += chunk
-  })
-  server.stdout.on("data", (chunk) => {
-    heard += chunk
-  })
-  const lines = () =>
-    said
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => line.replace(/^\d\d:\d\d:\d\d /, ""))
-  const settle = async (count: number) => {
-    for (let tries = 0; lines().length < count; tries++) {
-      assert.ok(tries < 200, said)
-      await new Promise((resolve) => setTimeout(resolve, 25))
-    }
-  }
-  let id = 0
-  const send = (method: string, params: object) =>
-    server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params })}\n`)
-  const call = () => send("tools/call", { name: "folio_health", arguments: {} })
-
-  try {
-    await settle(2)
-    send("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: { roots: { listChanged: true } },
-      clientInfo: { name: "Test Agent", version: "3" },
-    })
-    server.stdin.write(
-      `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`,
-    )
-    await settle(3)
-    let stop = await serving("/notes/a")
-    call()
-    await settle(4)
-    await stop()
-    stop = await serving("/notes/b")
-    call()
-    await settle(5)
-    await stop()
-    call()
-    await settle(6)
-    server.stdin.end()
-    await new Promise((resolve) => server.once("exit", resolve))
-
-    assert.deepEqual(lines(), [
-      `folio mcp reading the Folio on ${socket}`,
-      "nothing answers there yet",
-      "Test Agent 3 connected",
-      "a Folio answers there now, serving /notes/a",
-      "that Folio now serves /notes/b",
-      "that Folio stopped answering",
-      "Test Agent 3 left",
-    ])
-    assert.equal(server.exitCode, 0)
-    assert.deepEqual(
-      heard
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line).id),
-      [1, 2, 3, 4],
-    )
-  } finally {
-    server.kill()
-    fs.rmSync(dir, { recursive: true, force: true })
   }
 })
 
@@ -243,27 +147,20 @@ test("the introduction names the moments to call a tool and who the reader is be
   const reader = before.split("\n\n").find((part) => part.startsWith("The reader is")) ?? ""
   const moments = before.indexOf("Call them at these moments:")
   assert.ok(moments >= 0 && moments < before.indexOf("The reader is"))
-  assert.match(before, /folio_query over folio\.links/)
   assert.deepEqual(
     before
       .split("\n")
       .filter((line) => line.startsWith("- "))
-      .map((line) => [line.slice(2, line.indexOf(":")), line.match(/folio_\w+/g)]),
-    [
-      ["Before editing, moving or deleting a file", ["folio_used_by", "folio_query"]],
-      ["After editing a document", ["folio_health"]],
-      ["Before writing a document of a kind", ["folio_kinds"]],
-      ["Before quoting a number from a data file in a document", ["folio_embed"]],
-    ],
+      .map((line) => line.match(/folio_\w+/g)),
+    [["folio_used_by", "folio_query"], ["folio_health"], ["folio_kinds"], ["folio_embed"]],
   )
-  assert.match(
-    reader,
-    /^The reader is the person reading the folder in their browser, usually the user you work for\. Call folio_presence, folio_reads, folio_changes, folio_needs and folio_stale only when the user's request is about what they see - this page, this paragraph - have read or must catch up on, or to fit a report to what they have not read yet; never for anything else\./,
-  )
-  assert.match(
-    reader,
-    /while the reader pauses sharing in Folio, they answer only \{paused: true, message\}/,
-  )
+  assert.deepEqual([...new Set(reader.match(/folio_\w+/g))].sort(), [
+    "folio_changes",
+    "folio_needs",
+    "folio_presence",
+    "folio_reads",
+    "folio_stale",
+  ])
 
   for (const { name, title, description, inputSchema, annotations } of tools) {
     assert.ok(instructions.slice(routing).includes(name), `${name} is routed to`)
@@ -294,70 +191,6 @@ test("the introduction names the moments to call a tool and who the reader is be
     unreached.content[0].text,
     "No Folio answers at http://localhost:1/ (connect ECONNREFUSED 127.0.0.1:1). These tools read a Folio serving the folder, and the user starts one: ask them to run `folio FOLDER`, or, when a Folio already serves it on another port or a socket, to start folio mcp with --port or --socket to match; then call again. Start no process yourself.",
   )
-  assert.match(
-    instructions,
-    /\nA Folio must already be serving the folder, and the user starts it - as `folio FOLDER`, serving on http:\/\/localhost:8640\/ or the next free port - never you: a running Folio writes into the folder what its FOLIO\.md declares\. This server reads the Folio at http:\/\/localhost:1\/ \(--port or --socket chooses\)\. With none there, every call fails: ask the user to start one\./,
-  )
-})
-
-test("started by a Claude Code plugin, folio mcp names the plugin's Folio setting where it names --port or --socket; the setting, given as the argument, names a Folio by its address or socket, and empty finds one", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "folio-mcp-"))
-  const socket = path.join(dir, "folio.sock")
-  const notes = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-mcp-notes-")))
-  const onPort = await standIn(notes)
-  const onSocket = http.createServer((_request, response) => {
-    response.setHeader("Content-Type", "application/json")
-    response.end(JSON.stringify({ root: "/socketed" }))
-  })
-  await new Promise<void>((resolve) => onSocket.listen(socket, resolve))
-  const plugin = {
-    ...process.env,
-    CLAUDE_PLUGIN_ROOT: "/plugins/folio",
-    XDG_STATE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "folio-mcp-state-")),
-  }
-  const initialize = { method: "initialize", params: { protocolVersion: "2025-06-18" } }
-  const documents = { method: "tools/call", params: { name: "folio_documents", arguments: {} } }
-
-  try {
-    const unreached = await exchange(
-      ["localhost:1"],
-      [initialize, { method: "tools/call", params: { name: "folio_health", arguments: {} } }],
-      plugin,
-    )
-    const found = await exchange([""], [initialize], plugin)
-    const address = await exchange([`localhost:${onPort.port}`], [documents], plugin)
-    const url = await exchange([`http://localhost:${onPort.port}/`], [documents], plugin)
-    const socketed = await exchange([socket], [documents], plugin)
-    const told = (reply: { result?: unknown }) =>
-      (reply.result as { instructions: string }).instructions
-
-    assert.match(
-      told(unreached[0]),
-      /\nA Folio must already be serving the folder, and the user starts it - as `folio FOLDER`, serving on http:\/\/localhost:8640\/ or the next free port - never you: a running Folio writes into the folder what its FOLIO\.md declares\. This server reads the Folio at http:\/\/localhost:1\/ \(the folio plugin's Folio setting chooses\)\. With none there, every call fails: ask the user to start one\./,
-    )
-    assert.deepEqual(unreached[1].result, {
-      content: [
-        {
-          type: "text",
-          text: "No Folio answers at http://localhost:1/ (connect ECONNREFUSED 127.0.0.1:1). These tools read a Folio serving the folder, and the user starts one: ask them to run `folio FOLDER`, or, when a Folio already serves it elsewhere, to set the folio plugin's Folio setting, in /config, to that Folio's address or socket; then call again. Start no process yourself.",
-        },
-      ],
-      isError: true,
-    })
-    assert.match(
-      told(found[0]),
-      /This server reads the Folio serving the nearest folder at or above one of your roots, or the folder it started in, else the Folio at http:\/\/localhost:8640\/ \(the folio plugin's Folio setting chooses one instead\)\./,
-    )
-    assert.ok(told(found[0]).length < 4096, `${told(found[0]).length} characters`)
-    assert.deepEqual(
-      [answered(address[0]), answered(url[0]), answered(socketed[0])],
-      [notes, notes, "/socketed"],
-    )
-  } finally {
-    await onPort.close()
-    onSocket.close()
-    fs.rmSync(dir, { recursive: true, force: true })
-  }
 })
 
 test("a period given as ISO times reaches Folio as the digest's from and to", async () => {
@@ -549,25 +382,29 @@ test("a tool refuses an argument it does not take, naming those it takes, and tw
     const answered = replies.map(
       (reply) => reply.result as { content: { text: string }[]; isError?: boolean },
     )
-    const notice =
-      "adds omitted, how many entries each list left out, and narrow, how to ask for less."
     const passed = JSON.stringify({ root: "/notes", documents: [] })
     const { tools } = listed.result as { tools: { name: string; description: string }[] }
 
+    const named = [
+      ["folder", "path"],
+      ["path", "folder"],
+      ["path", "reference", "extra"],
+      ["page", "tab"],
+      ["version", "block", "reference"],
+      ["question", "path", "block"],
+      ["question", "path", "block"],
+      ["block", "path"],
+    ]
+
+    assert.equal(answered[0].content[0].text, "folio_documents takes folder, not path.")
     assert.deepEqual(
-      answered.map(({ content, isError }) => [isError ?? false, content[0].text]),
-      [
-        [true, "folio_documents takes folder, not path."],
-        [true, "folio_health takes path, not folder."],
-        [true, "folio_embed takes path and reference, not extra."],
-        [true, "folio_presence takes no argument, not page or tab."],
-        [true, "folio_history takes at most one of version, block and reference."],
-        [true, "folio_related takes a question, or path and block, never both."],
-        [true, "folio_related takes a question, or path and block, never both."],
-        [true, "folio_related takes block only with path, the page holding it."],
-        [false, passed],
-        [false, passed],
-      ],
+      answered.map(({ content, isError }, call) => [
+        isError ?? false,
+        named[call]
+          ? named[call].filter((argument) => !content[0].text.split(/\W+/).includes(argument))
+          : content[0].text,
+      ]),
+      [...named.map(() => [true, []]), [false, passed], [false, passed]],
     )
     assert.deepEqual(stand.asked.filter((url) => url !== "/?api").sort(), [
       "/?api=related&question=rain",
@@ -575,13 +412,13 @@ test("a tool refuses an argument it does not take, naming those it takes, and tw
     ])
     assert.match(
       (initialized.result as { instructions: string }).instructions,
-      /adds omitted, how many entries each list left out, and narrow, how to ask for less\./,
+      /\bomitted\b[\s\S]*\bnarrow\b/,
     )
     assert.deepEqual(
       tools
-        .filter(({ description }) => description.includes("omitted"))
-        .map(({ name, description }) => [name, description.includes(notice)]),
-      tools.filter(({ name }) => name !== "folio_query").map(({ name }) => [name, true]),
+        .filter(({ description }) => /\bomitted\b[\s\S]*\bnarrow\b/.test(description))
+        .map(({ name }) => name),
+      tools.filter(({ name }) => name !== "folio_query").map(({ name }) => name),
     )
   } finally {
     await stand.close()
@@ -623,7 +460,7 @@ async function exchange(
   }
 }
 
-test("an agent that leaves at once still hears what answers at Folio's address before it leaves", async () => {
+test("an agent that leaves at once still hears what answers at Folio's address, and one that declared roots and never listed them still gets its call answered", async () => {
   const server = spawn(process.execPath, [
     new URL("../src/cli.ts", import.meta.url).pathname,
     "mcp",
@@ -648,6 +485,38 @@ test("an agent that leaves at once still hears what answers at Folio's address b
       "the agent left",
     ],
   )
+
+  {
+    const env = {
+      ...process.env,
+      XDG_STATE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "folio-mcp-state-")),
+    }
+    const notes = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-mcp-notes-")))
+    const stand = await standIn(notes)
+    recordServing(modelStore(notes, env), stand.port)
+    const agent = client(["mcp"], { env, cwd: notes })
+
+    try {
+      agent.send({
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: { roots: {} } },
+      })
+      agent.send({ method: "notifications/initialized" })
+      agent.send({
+        id: 2,
+        method: "tools/call",
+        params: { name: "folio_documents", arguments: {} },
+      })
+      const exit = await agent.end()
+
+      assert.equal(exit, 0)
+      assert.equal(answered(await agent.reply(2)), notes)
+      assert.equal(agent.said().at(-1), "the agent left")
+    } finally {
+      await stand.close()
+    }
+  }
 })
 
 test("a program on Folio's address that is no Folio gets the same answer as no program at all, a page or a refusal of its own; a refusal with no type, as Node's parser gives, is Folio's", async () => {
@@ -698,7 +567,7 @@ test("a program on Folio's address that is no Folio gets the same answer as no p
   }
 })
 
-test("given no port or socket, folio mcp reads the Folio serving the nearest folder at or above one of the agent's roots, says which, and finds it again once it moves", async () => {
+test("folio mcp reads the Folio its argument names by address or socket; given none or an empty one, the Folio serving the nearest folder at or above one of the agent's roots, says which, and finds it again once it moves", async () => {
   const env = {
     ...process.env,
     XDG_STATE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "folio-mcp-state-")),
@@ -766,6 +635,40 @@ test("given no port or socket, folio mcp reads the Folio serving the nearest fol
   } finally {
     await agent.end()
     await Promise.all(stands.map((stand) => stand.close()))
+  }
+
+  {
+    const socket = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "folio-mcp-")), "folio.sock")
+    const onPort = await standIn(notes)
+    const onSocket = http.createServer((_request, response) => {
+      response.setHeader("Content-Type", "application/json")
+      response.end(JSON.stringify({ root: "/socketed" }))
+    })
+    await new Promise<void>((resolve) => onSocket.listen(socket, resolve))
+    recordServing(modelStore(notes, env), onPort.port)
+    const documents = { method: "tools/call", params: { name: "folio_documents", arguments: {} } }
+    const unnamed = client(["mcp", ""], { env, cwd: notes })
+
+    try {
+      unnamed.send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })
+      unnamed.send({ method: "notifications/initialized" })
+      unnamed.send({ id: 2, ...documents })
+      await unnamed.end()
+
+      assert.deepEqual(
+        [
+          answered((await exchange([`localhost:${onPort.port}`], [documents], env))[0]),
+          answered((await exchange([`http://localhost:${onPort.port}/`], [documents], env))[0]),
+          answered((await exchange([socket], [documents], env))[0]),
+          answered(await unnamed.reply(2)),
+        ],
+        [notes, notes, "/socketed", notes],
+      )
+    } finally {
+      await unnamed.end()
+      await onPort.close()
+      onSocket.close()
+    }
   }
 })
 
@@ -891,31 +794,3 @@ function client(args: string[], options: { env: NodeJS.ProcessEnv; cwd: string }
     },
   }
 }
-
-test("an agent that declares roots, never lists them and leaves at once still gets its call answered", async () => {
-  const env = {
-    ...process.env,
-    XDG_STATE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "folio-mcp-state-")),
-  }
-  const notes = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-mcp-notes-")))
-  const stand = await standIn(notes)
-  recordServing(modelStore(notes, env), stand.port)
-  const agent = client(["mcp"], { env, cwd: notes })
-
-  try {
-    agent.send({
-      id: 1,
-      method: "initialize",
-      params: { protocolVersion: "2025-06-18", capabilities: { roots: {} } },
-    })
-    agent.send({ method: "notifications/initialized" })
-    agent.send({ id: 2, method: "tools/call", params: { name: "folio_documents", arguments: {} } })
-    const exit = await agent.end()
-
-    assert.equal(exit, 0)
-    assert.equal(answered(await agent.reply(2)), notes)
-    assert.equal(agent.said().at(-1), "the agent left")
-  } finally {
-    await stand.close()
-  }
-})

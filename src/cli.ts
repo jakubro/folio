@@ -128,6 +128,12 @@ const handler = createHandler(root, import.meta.dirname, build, model, data, log
 const server = http.createServer({ maxHeaderSize: 1 << 20 }, handler)
 hub.attach(server)
 
+const serving = options.command === "serve" ? servingAt(root) : undefined
+
+if (serving) {
+  fail(`${root} is already served at http://localhost:${serving.port}/`, 1)
+}
+
 let port: number
 
 try {

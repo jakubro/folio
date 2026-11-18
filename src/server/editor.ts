@@ -8,7 +8,7 @@ import path from "node:path"
 import GithubSlugger from "github-slugger"
 import { type Block, placesOf } from "./blocks.ts"
 import type { Data } from "./data.ts"
-import { confine, isInside, isPruned, linkTarget } from "./files.ts"
+import { confine, isInside, isPruned, linkTarget, readRegularText } from "./files.ts"
 import { anchorsIn, anchorsOf, healthOf } from "./health.ts"
 import { impactOf } from "./impact.ts"
 import type { Indexer } from "./indexer.ts"
@@ -57,11 +57,13 @@ interface Written extends Spot {
 
 type Placed = Omit<Written, "path" | "target" | "link" | "bare">
 
-const INCLUDE = /(?<!\\)\{include:\s*([^}\n"'[\]{},]*[^}\s"'[\]{},])\s*\}/g
-const FIGURE = /<data\b[^>]*?\bvalue=(?:"([^"]+)"|'([^']+)'|([^"'\s>]+))[^>]*>[^<]*<\/data>/g
-const EMBED = /\{(?:table|value):\s*([^}\n|]*[^}\s|])/g
+const INCLUDE =
+  /(?<!\\)\{include:\s*([^}\s"'[\]{},](?:[^}\s"'[\]{},]|[^\S\n]+(?=[^}\s"'[\]{},]))*)\s*\}/g
+/** Found by `figuresIn`, which reads a line once where the expression it follows backtracks. */
+const FIGURE: string =
+  "<data\\b[^>]*?\\bvalue=(?:\"([^\"]+)\"|'([^']+)'|([^\"'\\s>]+))[^>]*>[^<]*<\\/data>"
+const EMBED = /\{(?:table|value):\s*([^}\s|](?:[^}\s|]|[^\S\n]+(?=[^}\s|]))*)/g
 const QUERY = /^\s*(?:`{3,}|~{3,})\s*sql\s+query\s+(\S+)/
-const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/
 
 export async function findings(editor: Editor, urlPath: string): Promise<Finding[]> {
   const text = editor.textOf(urlPath) ?? ""
@@ -143,7 +145,7 @@ export function definition(
   }
 
   for (const pattern of [INCLUDE, FIGURE, EMBED]) {
-    for (const match of (text.split("\n")[line] ?? "").matchAll(pattern)) {
+    for (const match of matchesOf(pattern, text.split("\n")[line] ?? "")) {
       const start = match.index ?? 0
 
       if (column < start || column > start + match[0].length) {
@@ -231,14 +233,15 @@ export async function hover(
 
 export function headingAt(editor: Editor, urlPath: string, line: number): Spot | undefined {
   const content = (editor.textOf(urlPath) ?? "").split("\n")[line] ?? ""
-  const heading = HEADING.exec(content)
+  const heading = headingOf(content)
 
   if (!heading) {
     return undefined
   }
 
-  const start = content.indexOf(heading[2], heading[1].length)
-  return { path: urlPath, line, start, end: start + heading[2].length }
+  const [marks, title] = heading
+  const start = content.indexOf(title, marks.length)
+  return { path: urlPath, line, start, end: start + title.length }
 }
 
 /** Anchors are numbered over the whole page, so a renamed heading can move another heading's anchor too. */
@@ -408,7 +411,7 @@ function writtenIn(editor: Editor, source: string): Written[] {
 
   for (const [line, content] of text.split("\n").entries()) {
     for (const pattern of [INCLUDE, FIGURE, EMBED]) {
-      for (const match of content.matchAll(pattern)) {
+      for (const match of matchesOf(pattern, content)) {
         const written = addressOf(match)
         const inside =
           pattern === INCLUDE ? undefined : literal(line, spanOf(match, written, line).start)
@@ -722,8 +725,116 @@ function locate(lines: string[], block: Block, figure: string): Omit<Spot, "path
 
 function readText(file: string): string | undefined {
   try {
-    return fs.readFileSync(file, "utf8")
+    return readRegularText(file)
   } catch {
     return undefined
   }
+}
+
+function matchesOf(pattern: RegExp | string, text: string): Iterable<RegExpMatchArray> {
+  return typeof pattern === "string" ? figuresIn(text) : text.matchAll(pattern)
+}
+
+/**
+ * The figures of a line as FIGURE finds them, leftmost first and apart: for each start, the first `value=`
+ * before the tag's first `>` whose value, tag end and `</data>` all follow, found from tables of the next
+ * `>`, `<` and quote and of each value's end, so every character is looked at a bounded number of times.
+ */
+function figuresIn(line: string): RegExpMatchArray[] {
+  const length = line.length
+  const next = (character: string) => {
+    const found = new Int32Array(length + 2).fill(-1)
+
+    for (let at = length - 1; at >= 0; at--) {
+      found[at] = line[at] === character ? at : found[at + 1]
+    }
+
+    return found
+  }
+  const [closes, opens, doubles, singles] = [next(">"), next("<"), next('"'), next("'")]
+  const bare = new Int32Array(length + 1).fill(length)
+
+  for (let at = length - 1; at >= 0; at--) {
+    bare[at] = /["'\s>]/.test(line[at]) ? at : bare[at + 1]
+  }
+
+  const ending = (from: number) => {
+    const close = closes[from]
+    const open = close < 0 ? -1 : opens[close + 1]
+    return open >= 0 && line.startsWith("</data>", open) ? open + 7 : -1
+  }
+  const valued: ({ end: number; groups: (string | undefined)[] } | undefined)[] = []
+  const firstValued = new Int32Array(length + 2).fill(-1)
+
+  for (let at = length - 1; at >= 0; at--) {
+    valued[at] = valueAt(at)
+    firstValued[at] = valued[at] ? at : firstValued[at + 1]
+  }
+
+  const found: RegExpMatchArray[] = []
+
+  for (let start = line.indexOf("<data"); start >= 0; ) {
+    const tag = closes[start + 5] < 0 ? length : closes[start + 5]
+    const value = start + 5 < length && !/\w/.test(line[start + 5]) ? firstValued[start + 6] : -1
+    const figure = value >= 0 && value < tag ? valued[value] : undefined
+
+    if (figure) {
+      found.push(
+        Object.assign([line.slice(start, figure.end), ...figure.groups], {
+          index: start,
+          input: line,
+        }) as unknown as RegExpMatchArray,
+      )
+    }
+
+    start = line.indexOf("<data", figure ? figure.end : start + 1)
+  }
+
+  return found
+
+  function valueAt(at: number) {
+    if (!line.startsWith("value=", at) || at === 0 || /\w/.test(line[at - 1])) {
+      return undefined
+    }
+
+    const value = at + 6
+    const quote = line[value] === '"' ? doubles : line[value] === "'" ? singles : undefined
+
+    if (quote) {
+      const close = quote[value + 1]
+      const end = close > value + 1 ? ending(close + 1) : -1
+      const written = line.slice(value + 1, close)
+      return end < 0
+        ? undefined
+        : {
+            end,
+            groups:
+              quote === doubles ? [written, undefined, undefined] : [undefined, written, undefined],
+          }
+    }
+
+    const end = bare[value] > value ? ending(bare[value]) : -1
+    return end < 0
+      ? undefined
+      : { end, groups: [undefined, undefined, line.slice(value, bare[value])] }
+  }
+}
+
+/** An ATX heading's marks and text, as `/^(#{1,6})\s+(.*?)\s*#*\s*$/` reads a line. */
+function headingOf(line: string): [string, string] | undefined {
+  const opening = /^(#{1,6})\s+/.exec(line)
+
+  if (!opening) {
+    return undefined
+  }
+
+  let end = line.length
+
+  for (const closing of [/\s/, /#/, /\s/]) {
+    while (end > opening[0].length && closing.test(line[end - 1])) {
+      end--
+    }
+  }
+
+  return [opening[1], line.slice(opening[0].length, end)]
 }

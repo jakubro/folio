@@ -12,6 +12,19 @@ fs.openSync(process.argv[1], process.argv[2])
 process.stdout.write("open")
 setTimeout(() => {}, 60000)`
 
+const GATED = `import fs from "node:fs"
+import { parentPort } from "node:worker_threads"
+let asked = 0
+parentPort.on("message", async ({ id }) => {
+  const turn = ++asked
+  const gates = process.env.FOLIO_TEST_GATES
+  fs.writeFileSync(gates + "/asked-" + turn, "")
+  while (!fs.existsSync(gates + "/open-" + turn)) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  parentPort.postMessage({ id, held: false })
+})`
+
 async function holding(file: string, flags: string) {
   const holder = spawn(process.execPath, ["-e", HOLD, file, flags])
   await new Promise((resolve) => holder.stdout.once("data", resolve))
@@ -57,6 +70,37 @@ test("a file read empty while a program rewrites it in place reads as the text i
     assert.equal((await new Writers().settled(file))?.text, "# Rota, rewritten\n")
   } finally {
     rewriter.kill()
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+test("an empty read cleared of writers is not taken for the empty file a later rewrite has made of it", async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "folio-writers-"))
+  const file = path.join(folder, "rota.md")
+  fs.writeFileSync(file, "")
+  const emptied = fs.statSync(file).mtimeMs
+  process.env.FOLIO_TEST_GATES = folder
+  const writers = new Writers(new URL(`data:text/javascript,${encodeURIComponent(GATED)}`))
+  const settling = writers.settled(file)
+  const touch = (name: string) => fs.writeFileSync(path.join(folder, name), "")
+  const awaited = async (name: string) => {
+    for (const until = Date.now() + 5000; !fs.existsSync(path.join(folder, name)); ) {
+      assert.ok(Date.now() < until, `no check asked: ${name}`)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+  }
+
+  try {
+    await awaited("asked-1")
+    const later = new Date(emptied + 5000)
+    fs.utimesSync(file, later, later)
+    touch("open-1")
+    await awaited("asked-2")
+    fs.writeFileSync(file, "# Rota, rewritten\n")
+    touch("open-2")
+    assert.equal((await settling)?.text, "# Rota, rewritten\n")
+  } finally {
+    delete process.env.FOLIO_TEST_GATES
     fs.rmSync(folder, { recursive: true, force: true })
   }
 })

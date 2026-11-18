@@ -48,6 +48,7 @@ const NUMBER = new Intl.NumberFormat("en")
 const COMPARED_AT_LEAST = 20
 const BRANCHES = new WeakMap<Element, string>()
 const RESUMES = new WeakMap<HTMLElement, () => Resume>()
+const EXACT = new WeakMap<object, Set<string>>()
 
 type Drawn = "Table" | "Records" | "Tree"
 type View = Drawn | "Compare"
@@ -92,7 +93,17 @@ export async function fetchData(
   const response = await fetch(
     `${address(urlPath)}?${asked(table, filter)}${rows ? `&rows=${rows}` : ""}`,
   )
-  return response.ok ? response.json() : undefined
+  const found: DataPage | undefined = response.ok ? await response.json() : undefined
+
+  for (const keys of (found?.exact ?? []).filter((path) => path.length > 0)) {
+    const holder = keys
+      .slice(0, -1)
+      .reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], found?.value) as object
+
+    EXACT.set(holder, (EXACT.get(holder) ?? new Set()).add(keys[keys.length - 1]))
+  }
+
+  return found
 }
 
 export function dataResume(article: HTMLElement): Resume | undefined {
@@ -244,7 +255,8 @@ export function dataArticle(
   }
 
   if (page.value !== undefined) {
-    article.append(...nested(page.value, article, picked, `/${urlPath}`, resume))
+    const exact = page.exact?.some((keys) => keys.length === 0)
+    article.append(...nested(page.value, article, picked, `/${urlPath}`, resume, exact))
   }
 
   if (page.text !== undefined && page.format !== "sql") {
@@ -985,6 +997,7 @@ function nested(
   picked: Picked | undefined,
   query: string,
   resume: Resume | undefined,
+  exact = false,
 ): HTMLElement[] {
   const whole = collectionOf(value)
 
@@ -998,6 +1011,7 @@ function nested(
       path: "",
       opened: memory.branches,
       folded: memory.folded,
+      exact,
     })
     RESUMES.set(article, () => ({
       view: "Tree",
@@ -1075,7 +1089,7 @@ function tree(
   key?: string,
   crowded = false,
   root = false,
-  at: { path: string; opened?: Set<string>; folded?: Set<string> } = { path: "" },
+  at: { path: string; opened?: Set<string>; folded?: Set<string>; exact?: boolean } = { path: "" },
 ): HTMLElement {
   const label = key === undefined ? "" : `${key}: `
   const found = root ? undefined : collectionOf(value)
@@ -1085,8 +1099,8 @@ function tree(
     const shown = document.createElement("span")
 
     leaf.className = "data-leaf"
-    shown.className = `data-${value === null ? "null" : typeof value}`
-    shown.textContent = JSON.stringify(value) ?? String(value)
+    shown.className = `data-${at.exact ? "number" : value === null ? "null" : typeof value}`
+    shown.textContent = at.exact ? String(value) : (JSON.stringify(value) ?? String(value))
     leaf.append(document.createTextNode(label), shown)
 
     if (depth === 1 && key !== undefined) {
@@ -1124,6 +1138,7 @@ function tree(
           path,
           opened: at.opened,
           folded: at.folded,
+          exact: EXACT.get(value)?.has(name),
         }),
         more,
       )

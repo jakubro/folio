@@ -23,10 +23,8 @@ export interface QueryFence {
 }
 
 const MARKDOWN = unified().use(remarkParse).use(gfm)
-const TABLE = /^\s*\{table:\s*([^}\n]+?)\s*\}\s*$/
-export const VALUE = /\{value:\s*([^}\n]+?)(?:\s+\|\s+[^}\n]*?)?\s*\}/g
+const WHITE = /\s/
 const QUERY = /^query(?:\s+(\S+))?\s*$/
-const CLAIM_OPEN = /^<data\b[^>]*?\svalue\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))[^>]*>$/i
 const CLAIM_CLOSE = /^<\/data\s*>$/i
 const CODES = new Map<string, Code[]>()
 const CODES_KEPT = 32
@@ -127,16 +125,16 @@ export function referencesIn(text: string): string[] {
       node.children.length === 1 &&
       node.children[0].type === "text"
     ) {
-      const table = TABLE.exec(node.children[0].value)
+      const table = tableIn(node.children[0].value)
 
-      if (table) {
-        found.push(table[1])
+      if (table !== undefined) {
+        found.push(table)
         return
       }
     }
 
     if (node.type === "text") {
-      for (const match of node.value.matchAll(VALUE)) {
+      for (const match of valuesIn(node.value)) {
         found.push(match[1])
       }
     }
@@ -172,10 +170,10 @@ function claimsOf(tree: Root): Claim[] {
     let open: { reference: string; figure: string } | undefined
 
     for (const child of node.children as Nodes[]) {
-      const opening = child.type === "html" ? CLAIM_OPEN.exec(child.value.trim()) : null
+      const opening = child.type === "html" ? claimOpening(child.value.trim()) : undefined
 
-      if (opening) {
-        open = { reference: (opening[1] ?? opening[2] ?? opening[3]).trim(), figure: "" }
+      if (opening !== undefined) {
+        open = { reference: opening.trim(), figure: "" }
       } else if (open && child.type === "html" && CLAIM_CLOSE.test(child.value.trim())) {
         found.push({ reference: open.reference, figure: open.figure.trim() })
         open = undefined
@@ -255,4 +253,195 @@ function chartUrls(source: string): string[] {
 
   visit(spec)
   return found
+}
+
+export function withValuesAs(text: string, shown: string): string {
+  let out = ""
+  let at = 0
+
+  for (const match of valuesIn(text)) {
+    out += text.slice(at, match.index) + shown
+    at = (match.index ?? 0) + match[0].length
+  }
+
+  return out + text.slice(at)
+}
+
+/**
+ * Each `{value: reference}` or `{value: reference | format}` of a text as
+ * `/\{value:\s*([^}\n]+?)(?:\s+\|\s+[^}\n]*?)?\s*\}/g` finds them, read from tables built once per `}` for
+ * every start before it, where the expression's lazy group backtracks over long runs of white space.
+ */
+function valuesIn(text: string): RegExpMatchArray[] {
+  const found: RegExpMatchArray[] = []
+  let region: Region | undefined
+
+  for (let start = text.indexOf("{value:"); start >= 0; ) {
+    const close = text.indexOf("}", start + 7)
+
+    if (close < 0) {
+      break
+    }
+
+    if (region?.close !== close) {
+      region = regionOf(text, close)
+    }
+
+    const reference = referenceAt(text, region, start + 7)
+
+    if (reference !== undefined) {
+      found.push(
+        Object.assign([text.slice(start, close + 1), reference], {
+          index: start,
+          input: text,
+        }) as unknown as RegExpMatchArray,
+      )
+    }
+
+    start = text.indexOf("{value:", reference === undefined ? start + 1 : close + 1)
+  }
+
+  return found
+}
+
+interface Region {
+  close: number
+  /** The first place at or after each where the reference may end: only white space, or ` | format`, follows. */
+  ending: Int32Array
+  breaks: Int32Array
+  solid: Int32Array
+}
+
+/** A paragraph that is only `{table: reference}`, as `/^\s*\{table:\s*([^}\n]+?)\s*\}\s*$/` reads it. */
+function tableIn(text: string): string | undefined {
+  const opening = /^\s*\{table:/.exec(text)
+  const close = opening ? text.indexOf("}", opening[0].length) : -1
+
+  if (!opening || close < 0 || text.slice(close + 1).trim() !== "") {
+    return undefined
+  }
+
+  const inner = text.slice(opening[0].length, close)
+  const body = inner.trim()
+
+  if (body !== "") {
+    return body.includes("\n") ? undefined : body
+  }
+
+  for (let at = inner.length - 1; at >= 0; at--) {
+    if (inner[at] !== "\n") {
+      return inner[at]
+    }
+  }
+
+  return undefined
+}
+
+function regionOf(text: string, close: number): Region {
+  let first = close
+
+  while (first > 0 && text[first - 1] !== "}") {
+    first--
+  }
+
+  const size = close + 1
+  const breaks = new Int32Array(size).fill(close)
+  const solid = new Int32Array(size).fill(close)
+  const ending = new Int32Array(size).fill(close)
+  let last = first
+
+  for (let at = close - 1; at >= first; at--) {
+    breaks[at] = text[at] === "\n" ? at : breaks[at + 1]
+    solid[at] = WHITE.test(text[at]) ? solid[at + 1] : at
+
+    if (last === first && !WHITE.test(text[at])) {
+      last = at + 1
+    }
+  }
+
+  for (let at = close - 1; at >= first; at--) {
+    const bar = solid[at]
+    const after = bar + 1 < close && WHITE.test(text[bar + 1]) ? solid[bar + 1] : -1
+    const formatted =
+      WHITE.test(text[at]) &&
+      text[bar] === "|" &&
+      after >= 0 &&
+      (after >= last || breaks[after] >= last)
+    ending[at] = solid[at] === close || formatted ? at : ending[at + 1]
+  }
+
+  return { close, ending, breaks, solid }
+}
+
+function referenceAt(
+  text: string,
+  { close, ending, breaks, solid }: Region,
+  from: number,
+): string | undefined {
+  for (let start = solid[from]; start >= from; start--) {
+    const end = start < close ? ending[start + 1] : close + 1
+
+    if (end <= breaks[start] && end <= close) {
+      return text.slice(start, end)
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * The value a figure's opening tag names, as `/^<data\b[^>]*?\svalue\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))[^>]*>$/i`
+ * reads it: the first `value=` before the tag's first `>` whose value leaves no `>` but the closing one,
+ * found from tables of the next `>` and quote and of each bare value's end, so a long tag is read a
+ * bounded number of times.
+ */
+function claimOpening(text: string): string | undefined {
+  const length = text.length
+
+  if (!/^<data(?![A-Za-z0-9_])/i.test(text) || text[length - 1] !== ">") {
+    return undefined
+  }
+
+  const next = (pattern: RegExp) => {
+    const found = new Int32Array(length + 2).fill(-1)
+
+    for (let at = length - 1; at >= 0; at--) {
+      found[at] = pattern.test(text[at]) ? at : found[at + 1]
+    }
+
+    return found
+  }
+  const [closes, doubles, singles, bare] = [next(/>/), next(/"/), next(/'/), next(/[\s"'=<>`]/)]
+  const tag = closes[5]
+
+  for (let at = 5; at < tag; at++) {
+    if (!WHITE.test(text[at]) || text.slice(at + 1, at + 6).toLowerCase() !== "value") {
+      continue
+    }
+
+    let sign = at + 6
+
+    while (sign < length && WHITE.test(text[sign])) {
+      sign++
+    }
+
+    if (text[sign] !== "=") {
+      continue
+    }
+
+    let value = sign + 1
+
+    while (value < length && WHITE.test(text[value])) {
+      value++
+    }
+
+    const quote = text[value] === '"' ? doubles : text[value] === "'" ? singles : undefined
+    const end = quote ? quote[value + 1] + 1 : bare[value] < 0 ? length : bare[value]
+
+    if ((quote ? quote[value + 1] >= 0 : end > value) && closes[end] === length - 1) {
+      return quote ? text.slice(value + 1, end - 1) : text.slice(value, end)
+    }
+  }
+
+  return undefined
 }

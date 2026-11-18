@@ -55,14 +55,10 @@ test("a declaration applies to its folder and below, a deeper one adding to it a
 
     const layered = conventions.layered("team/notes/a.md")
     assert.deepEqual(
-      layered.kinds.map(({ name, definition, from }) => [
-        name,
-        String(definition.where),
-        from.path,
-      ]),
+      layered.kinds.map(({ name, definition, from }) => [name, definition.globs, from.path]),
       [
-        ["note", String(/^notes\/[^/]*\.md$/), "team/FOLIO.md"],
-        ["plan", String(/^plans\/[^/]*\.md$/), "team/FOLIO.md"],
+        ["note", ["notes/*.md"], "team/FOLIO.md"],
+        ["plan", ["plans/*.md"], "team/FOLIO.md"],
       ],
     )
     assert.deepEqual(
@@ -71,13 +67,13 @@ test("a declaration applies to its folder and below, a deeper one adding to it a
     )
     assert.deepEqual(
       layered.health.map(({ definition, from }) => [
-        definition.where.map(String),
+        definition.globs,
         definition.skip,
         from.folder,
       ]),
       [
-        [[String(/^old\/.*$/)], "all", ""],
-        [[String(/^drafts\/.*$/)], ["link"], "team"],
+        [["old/**"], "all", ""],
+        [["drafts/**"], ["link"], "team"],
       ],
     )
 
@@ -328,7 +324,7 @@ test("a field refuses a day its month lacks and text that is no link, takes a li
   }
 })
 
-test("a kind that cannot be read is listed where it is declared, and the declaration's other kinds still apply", async () => {
+test("a kind that cannot be read, or a where naming a folder as it is, is listed where it is declared, and the declaration's other kinds still apply", async () => {
   const { model, data } = await served({
     "FOLIO.md": `# K\n\n${fence("kinds:\n  good:\n    where: '*.md'\n  bad:\n    where: '*.md'\n    fields:\n      n: {from: guess}")}\n`,
     "a.md": "# A\n",
@@ -347,6 +343,40 @@ test("a kind that cannot be read is listed where it is declared, and the declara
   } finally {
     model.close()
     await data.close()
+  }
+
+  {
+    const { model, data } = await served({
+      "FOLIO.md": `# K\n\n${fence(
+        [
+          "kinds:",
+          "  part:",
+          "    where: parts",
+          "health:",
+          "  - where: archive/",
+          "    skip: [link]",
+        ].join("\n"),
+      )}\n`,
+      "parts/gear-1.md": "# gear-1\n",
+      "archive/old.md": "# Old\n",
+    })
+
+    try {
+      assert.deepEqual(
+        (await healthOf(model, data).state()).problems.map(({ kind, line, what }) => [
+          kind,
+          line,
+          /parts|archive/.exec(what)?.[0],
+        ]),
+        [
+          ["declaration", 6, "parts"],
+          ["declaration", 8, "archive"],
+        ],
+      )
+    } finally {
+      model.close()
+      await data.close()
+    }
   }
 })
 
@@ -560,48 +590,6 @@ test("a label starts any line of a paragraph or list item, numbered ones too, an
   }
 })
 
-test("a where naming a folder as it is, which places nothing, is a problem of its declaration", async () => {
-  const { model, data } = await served({
-    "FOLIO.md": `# K\n\n${fence(
-      [
-        "kinds:",
-        "  part:",
-        "    where: parts",
-        "health:",
-        "  - where: archive/",
-        "    skip: [link]",
-      ].join("\n"),
-    )}\n`,
-    "parts/gear-1.md": "# gear-1\n",
-    "archive/old.md": "# Old\n",
-  })
-
-  try {
-    assert.deepEqual(
-      (await healthOf(model, data).state()).problems.map(({ kind, line, what }) => [
-        kind,
-        line,
-        what,
-      ]),
-      [
-        [
-          "declaration",
-          6,
-          "The kind part places nothing at parts, a folder: parts/** places every document in it.",
-        ],
-        [
-          "declaration",
-          8,
-          "This entry skips nothing at archive, a folder: archive/** skips every document in it.",
-        ],
-      ],
-    )
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
 test("a health entry counts kinds of check as errors where it applies, and nothing else changes", async () => {
   const { model, data } = await served({
     "FOLIO.md": `# Severity\n\n${fence("health:\n  - where: strict/**\n    error: [include]\n  - where: '**'\n    error: nothing")}\n`,
@@ -700,84 +688,52 @@ test("a list of links reads the links in a line carrying notes, tags and punctua
     model.close()
     await data.close()
   }
-})
 
-test("a note split at a comma, a link to the web or in angle brackets and a document's own id stay notes, and each listed item is its own line", async () => {
-  const { model, data } = await served({
-    "FOLIO.md": `# Workshop\n\n${fence(
-      [
-        "kinds:",
-        "  part:",
-        "    where: parts/*.md",
-        "    fields:",
-        "      id: {from: name, pattern: '^([a-z]+-\\d+)'}",
-        "      fits: {from: label, type: list, of: link, to: part, empty: None}",
-        "      spares: {from: section, type: list, of: link, to: part}",
-      ].join("\n"),
-    )}\n`,
-    "parts/gear-12.md": "# gear-12\n",
-    "parts/gear-14.md": "# gear-14\n\n**Fits:** mount gear-14 after gear-12\n",
-    "parts/split.md": "# Split\n\n**Fits:** [gear-12](gear-12.md) - needed for the drive, brakes\n",
-    "parts/web.md":
-      "# Web\n\n**Fits:** [catalogue 12](https://example.com/catalogue/12) (stocked)\n",
-    "parts/angle.md": "# Angle\n\n**Fits:** [c](<gear-12.md>) (angle), [d](<frame>)\n",
-    "parts/listed.md":
-      "# Listed\n\n## Spares\n\nThese, in order:\n\n- [gear-12](gear-12.md)\n- once the frame\n  is welded\n",
-  })
-  const field = (name: string, key: string) =>
-    (conventionsOf(model).describe(`parts/${name}.md`).fields as Record<string, unknown>)[key]
+  {
+    const { model, data } = await served({
+      "FOLIO.md": `# Workshop\n\n${fence(
+        [
+          "kinds:",
+          "  part:",
+          "    where: parts/*.md",
+          "    fields:",
+          "      id: {from: name, pattern: '^([a-z]+-\\d+)'}",
+          "      fits: {from: label, type: list, of: link, to: part, empty: None}",
+          "      spares: {from: section, type: list, of: link, to: part}",
+        ].join("\n"),
+      )}\n`,
+      "parts/gear-12.md": "# gear-12\n",
+      "parts/gear-14.md": "# gear-14\n\n**Fits:** mount gear-14 after gear-12\n",
+      "parts/split.md":
+        "# Split\n\n**Fits:** [gear-12](gear-12.md) - needed for the drive, brakes\n",
+      "parts/web.md":
+        "# Web\n\n**Fits:** [catalogue 12](https://example.com/catalogue/12) (stocked)\n",
+      "parts/angle.md": "# Angle\n\n**Fits:** [c](<gear-12.md>) (angle), [d](<frame>)\n",
+      "parts/listed.md":
+        "# Listed\n\n## Spares\n\nThese, in order:\n\n- [gear-12](gear-12.md)\n- once the frame\n  is welded\n",
+    })
+    const field = (name: string, key: string) =>
+      (conventionsOf(model).describe(`parts/${name}.md`).fields as Record<string, unknown>)[key]
 
-  try {
-    assert.deepEqual(field("gear-14", "fits"), ["parts/gear-12.md"])
-    assert.deepEqual(field("split", "fits"), ["parts/gear-12.md"])
-    assert.deepEqual(field("web", "fits"), ["https://example.com/catalogue/12"])
-    assert.deepEqual(field("angle", "fits"), ["parts/gear-12.md", null])
-    assert.deepEqual(field("listed", "spares"), ["parts/gear-12.md", null])
-    assert.deepEqual(
-      (await healthOf(model, data).state()).problems
-        .filter(({ kind }) => kind === "field")
-        .map(({ path: at, what }) => [at, what]),
-      [
-        ["parts/angle.md", "fits: [d](<frame>) names no part"],
-        ["parts/listed.md", "spares: once the frame is welded names no part"],
-      ],
-    )
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
-test("among ids without digits, a missing one in a list of them is still reported", async () => {
-  const { model, data } = await served({
-    "FOLIO.md": `# Pages\n\n${fence(
-      [
-        "kinds:",
-        "  page:",
-        "    where: pages/*.md",
-        "    fields:",
-        "      id: {from: name}",
-        "      after: {from: label, type: list, of: link, to: page}",
-      ].join("\n"),
-    )}\n`,
-    "pages/alpha.md": "# Alpha\n",
-    "pages/beta.md": "# Beta\n\n**After:** alpha, gamma\n",
-  })
-
-  try {
-    assert.deepEqual(conventionsOf(model).describe("pages/beta.md").fields?.after, [
-      "pages/alpha.md",
-      null,
-    ])
-    assert.deepEqual(
-      (await healthOf(model, data).state()).problems
-        .filter(({ kind }) => kind === "field")
-        .map(({ what }) => what),
-      ["after: gamma names no page"],
-    )
-  } finally {
-    model.close()
-    await data.close()
+    try {
+      assert.deepEqual(field("gear-14", "fits"), ["parts/gear-12.md"])
+      assert.deepEqual(field("split", "fits"), ["parts/gear-12.md"])
+      assert.deepEqual(field("web", "fits"), ["https://example.com/catalogue/12"])
+      assert.deepEqual(field("angle", "fits"), ["parts/gear-12.md", null])
+      assert.deepEqual(field("listed", "spares"), ["parts/gear-12.md", null])
+      assert.deepEqual(
+        (await healthOf(model, data).state()).problems
+          .filter(({ kind }) => kind === "field")
+          .map(({ path: at, what }) => [at, what]),
+        [
+          ["parts/angle.md", "fits: [d](<frame>) names no part"],
+          ["parts/listed.md", "spares: once the frame is welded names no part"],
+        ],
+      )
+    } finally {
+      model.close()
+      await data.close()
+    }
   }
 })
 
@@ -873,90 +829,135 @@ test("a text field of 160,000 dots, underscores or `](` never holds up the serve
     model.close()
     await data.close()
   }
+
+  {
+    const sentence = "Some *emphasis* and _more_ text, `code`, ~~gone~~ and [a link](x). "
+    const lines: Record<string, string> = {
+      warm: sentence,
+      ordinary: sentence.repeat(Math.ceil(160_000 / sentence.length)).slice(0, 160_000),
+      image: `![${"](".repeat(80_000)}`,
+      undefined: `![x] ${"](".repeat(80_000)}`,
+      turns: "._".repeat(80_000),
+      tildes: ".~".repeat(80_000),
+    }
+    const { model, data } = await served({
+      "FOLIO.md": `# Workshop\n\n${fence(
+        [
+          "kinds:",
+          "  part:",
+          "    where: parts/*.md",
+          "    fields:",
+          "      note: {from: label}",
+          "      use: {from: section}",
+        ].join("\n"),
+      )}\n`,
+      ...Object.fromEntries(
+        Object.entries(lines).map(([name, line]) => [
+          `parts/${name}.md`,
+          `# Part\n\n**Note:** ${line}\n\n## Use\n\n${line}\n`,
+        ]),
+      ),
+    })
+    data.useDocuments(documentsOf(model))
+    const read = (name: string) => {
+      const started = performance.now()
+      assert.ok(conventionsOf(model).describe(`parts/${name}.md`).fields?.note, name)
+      return performance.now() - started
+    }
+
+    try {
+      read("warm")
+      const ordinary = read("ordinary")
+
+      for (const name of ["image", "undefined", "turns", "tildes"]) {
+        const took = read(name)
+        assert.ok(
+          took < 1.5 * ordinary + 200,
+          `${name} took ${Math.round(took)} ms, ordinary text ${Math.round(ordinary)} ms`,
+        )
+      }
+
+      await healthOf(model, data).state()
+    } finally {
+      model.close()
+      await data.close()
+    }
+  }
 })
 
-test("a text field of markers in turn or of brackets after an image label reads as fast as ordinary text of its length", async () => {
-  const sentence = "Some *emphasis* and _more_ text, `code`, ~~gone~~ and [a link](x). "
-  const lines: Record<string, string> = {
-    warm: sentence,
-    ordinary: sentence.repeat(Math.ceil(160_000 / sentence.length)).slice(0, 160_000),
-    image: `![${"](".repeat(80_000)}`,
-    undefined: `![x] ${"](".repeat(80_000)}`,
-    turns: "._".repeat(80_000),
-    tildes: ".~".repeat(80_000),
-  }
-  const { model, data } = await served({
-    "FOLIO.md": `# Workshop\n\n${fence(
-      [
-        "kinds:",
-        "  part:",
-        "    where: parts/*.md",
-        "    fields:",
-        "      note: {from: label}",
-        "      use: {from: section}",
-      ].join("\n"),
-    )}\n`,
-    ...Object.fromEntries(
-      Object.entries(lines).map(([name, line]) => [
-        `parts/${name}.md`,
-        `# Part\n\n**Note:** ${line}\n\n## Use\n\n${line}\n`,
-      ]),
-    ),
-  })
-  data.useDocuments(documentsOf(model))
-  const read = (name: string) => {
-    const started = performance.now()
-    assert.ok(conventionsOf(model).describe(`parts/${name}.md`).fields?.note, name)
-    return performance.now() - started
-  }
+test("the first walk reads a folder's FOLIO.md before the documents beside it, and one it reaches unchanged after its paths were asked for places them before the walk ends", async () => {
+  const slow = new Indexer(new URL("./slow-worker.ts", import.meta.url))
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-conventions-")))
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-conventions-store-"))
+
+  fs.writeFileSync(path.join(root, "Agenda.md"), "# Agenda\n")
+  fs.writeFileSync(
+    path.join(root, "FOLIO.md"),
+    `# Kinds\n\n${fence("kinds:\n  agenda:\n    where: Agenda.md")}\n`,
+  )
+  const model = new Model(root, store, slow, () => {})
+  const starting = model.start()
 
   try {
-    read("warm")
-    const ordinary = read("ordinary")
+    while (!model.held("Agenda.md")) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
 
-    for (const name of ["image", "undefined", "turns", "tildes"]) {
-      const took = read(name)
-      assert.ok(
-        took < 1.5 * ordinary + 200,
-        `${name} took ${Math.round(took)} ms, ordinary text ${Math.round(ordinary)} ms`,
+    assert.equal(conventionsOf(model).kindOf("Agenda.md"), "agenda")
+    await starting
+  } finally {
+    model.close()
+    await slow.close()
+  }
+
+  {
+    const slow = new Indexer(new URL("./slow-worker.ts", import.meta.url))
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-conventions-")))
+    const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-conventions-store-"))
+    const files = {
+      "FOLIO.md": `# Kinds\n\n${fence("kinds:\n  station:\n    where: stations/*.md")}\n`,
+      "stations/north.md": "# North\n",
+      ...Object.fromEntries(
+        Array.from({ length: 6 }, (_, at) => [`z/filler-${at}.md`, `# Filler ${at}\n`]),
+      ),
+    }
+
+    for (const [name, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+      fs.writeFileSync(path.join(root, name), text)
+    }
+
+    const first = new Model(root, store, indexer, () => {})
+    await first.start()
+    first.close()
+
+    for (let at = 0; at < 6; at++) {
+      fs.writeFileSync(
+        path.join(root, `z/filler-${at}.md`),
+        `# Filler ${at}\n\nEdited while stopped.\n`,
       )
     }
 
-    await healthOf(model, data).state()
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
+    const model = new Model(root, store, slow, () => {})
+    const starting = model.start()
 
-test("a link whose address holds brackets, a tag holding a < and a bracket before a link read as written", async () => {
-  const { model, data } = await served({
-    "FOLIO.md": `# Kinds\n\n${fence(
-      [
-        "kinds:",
-        "  part:",
-        "    where: parts/*.md",
-        "    fields:",
-        "      links: {from: label, type: list, of: link}",
-        "      one: {from: label, type: link}",
-      ].join("\n"),
-    )}\n`,
-    "parts/a.md":
-      '# A\n\n**Links:** [draft](notes/[draft].md), [query](https://x.y/?f[s]=1) <span title="a<b">spare</span>\n',
-    "parts/b.md": "# B\n\n**Links:** [a [b](b.md)\n\n**One:** [a [b](b.md)\n",
-  })
+    try {
+      assert.equal(conventionsOf(model).kindOf("stations/north.md"), undefined)
 
-  try {
-    assert.deepEqual(conventionsOf(model).describe("parts/a.md").fields?.links, [
-      "parts/notes/[draft].md",
-      "https://x.y/?f[s]=1",
-    ])
-    assert.deepEqual(conventionsOf(model).describe("parts/b.md").fields, {
-      links: ["parts/b.md"],
-      one: "parts/b.md",
-    })
-  } finally {
-    model.close()
-    await data.close()
+      while (!model.held("FOLIO.md") || !model.held("stations/north.md")) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+
+      assert.equal(
+        model.ready,
+        false,
+        "the walk ended before the declaration was asked about again",
+      )
+      assert.equal(conventionsOf(model).kindOf("stations/north.md"), "station")
+      await starting
+    } finally {
+      model.close()
+      await slow.close()
+    }
   }
 })

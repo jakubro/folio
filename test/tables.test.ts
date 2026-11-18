@@ -20,59 +20,20 @@ function html(markdown: string): string {
   return String(PROCESSOR.processSync(markdown)).replaceAll(">\n<", "><")
 }
 
+function shown(written: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(written).map(([name, markdown]) => [name, html(markdown)]),
+  )
+}
+
 const AB_12 =
   "<table><tbody><tr><td>a</td><td>b</td></tr><tr><td>1</td><td>2</td></tr></tbody></table>"
-
-test("a row wider than the header widens the table under empty header cells", () => {
-  assert.equal(
-    html("|foo|\n|---|\n|baz|bar|"),
-    "<table><thead><tr><th>foo</th><th></th></tr></thead>" +
-      "<tbody><tr><td>baz</td><td>bar</td></tr></tbody></table>",
-  )
-})
-
-test("uneven rows take the widest row's width, missing cells blank", () => {
-  assert.equal(
-    html("|h|\n|-|\n|a|\n|b|c|d|\n|e|f|"),
-    "<table><thead><tr><th>h</th><th></th><th></th></tr></thead><tbody>" +
-      "<tr><td>a</td><td></td><td></td></tr>" +
-      "<tr><td>b</td><td>c</td><td>d</td></tr>" +
-      "<tr><td>e</td><td>f</td><td></td></tr></tbody></table>",
-  )
-})
-
-test("pipe lines with no delimiter line form a table with no header", () => {
-  assert.equal(html("|a|b|\n|1|2|"), AB_12)
-})
-
-test("a headerless table takes its widest row's width", () => {
-  assert.equal(
-    html("|a|\n|1|2|"),
-    "<table><tbody><tr><td>a</td><td></td></tr><tr><td>1</td><td>2</td></tr></tbody></table>",
-  )
-})
-
-test("a missing leading or trailing pipe is tolerated, with or without a delimiter line", () => {
-  assert.equal(html("|a|b\n|1|2"), AB_12)
-  assert.equal(html("a|b|\n1|2|"), AB_12)
-  assert.equal(
-    html("|a|b\n|-|-\n|1|2"),
-    "<table><thead><tr><th>a</th><th>b</th></tr></thead>" +
-      "<tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
-  )
-})
-
-test("prose with a pipe, a lone pipe line and pipes inside code stay prose", () => {
-  assert.equal(html("pick x | y"), "<p>pick x | y</p>")
-  assert.equal(html("pick x | y\nor a | b"), "<p>pick x | y\nor a | b</p>")
-  assert.equal(html("before\n\n|a|b|\n\nafter"), "<p>before</p><p>|a|b|</p><p>after</p>")
-  assert.equal(html("`|a|` x\n`|b|` y"), "<p><code>|a|</code> x\n<code>|b|</code> y</p>")
-  assert.equal(html("x \\|\ny \\|"), "<p>x |\ny |</p>")
-})
-
-test("pipe lines in a fenced code block stay code", () => {
-  assert.equal(html("```\n|a|b|\n|1|2|\n```"), "<pre><code>|a|b|\n|1|2|\n</code></pre>")
-})
+const A_B_HEADED =
+  "<table><thead><tr><th>a</th><th>b</th></tr></thead>" +
+  "<tbody><tr><td>1</td><td>2</td></tr></tbody></table>"
+const A_HEADED_WIDENED =
+  "<table><thead><tr><th>a</th><th></th></tr></thead>" +
+  "<tbody><tr><td>1</td><td>2</td></tr></tbody></table>"
 
 test("a well-formed table renders as GFM renders it", () => {
   assert.equal(
@@ -82,13 +43,104 @@ test("a well-formed table renders as GFM renders it", () => {
   )
 })
 
-test("prose above pipe lines stays a paragraph before the table, and ends it below", () => {
-  assert.equal(html("Intro\n|a|b|\n|1|2|\nafter"), `<p>Intro</p>${AB_12}<p>after</p>`)
+test("pipe lines form a table with no delimiter line, and with an edge pipe missing or after an escaped backslash", () => {
+  assert.deepEqual(
+    shown({
+      noDelimiterLine: "|a|b|\n|1|2|",
+      noTrailingPipe: "|a|b\n|1|2",
+      noLeadingPipe: "a|b|\n1|2|",
+      noTrailingPipeUnderADelimiterLine: "|a|b\n|-|-\n|1|2",
+      pipeAfterAnEscapedBackslash: "x\\\\|\ny\\\\|",
+    }),
+    {
+      noDelimiterLine: AB_12,
+      noTrailingPipe: AB_12,
+      noLeadingPipe: AB_12,
+      noTrailingPipeUnderADelimiterLine: A_B_HEADED,
+      pipeAfterAnEscapedBackslash:
+        "<table><tbody><tr><td>x\\</td></tr><tr><td>y\\</td></tr></tbody></table>",
+    },
+  )
 })
 
-test("pipe lines in a quote and in a list item form a table", () => {
-  assert.equal(html("> |a|b|\n> |1|2|"), `<blockquote>${AB_12}</blockquote>`)
-  assert.equal(html("- |a|b|\n  |1|2|"), `<ul><li>${AB_12}</li></ul>`)
+test("a table takes its widest row's width, missing cells blank, and a divider line of another width still separates the header", () => {
+  assert.deepEqual(
+    shown({
+      rowWiderThanTheHeader: "|foo|\n|---|\n|baz|bar|",
+      unevenRows: "|h|\n|-|\n|a|\n|b|c|d|\n|e|f|",
+      noHeader: "|a|\n|1|2|",
+      dividerWiderThanTheHeader: "|a|\n|---|---|\n|1|2|",
+      dividerEndingInSpaces: "|a|\n|---|---|  \n|1|2|",
+      dividerNarrowerThanTheHeader: "|a|b|\n|---|\n|1|2|",
+      dividerAligning: "|a|\n|:-:|--:|\n|1|2|",
+    }),
+    {
+      rowWiderThanTheHeader:
+        "<table><thead><tr><th>foo</th><th></th></tr></thead>" +
+        "<tbody><tr><td>baz</td><td>bar</td></tr></tbody></table>",
+      unevenRows:
+        "<table><thead><tr><th>h</th><th></th><th></th></tr></thead><tbody>" +
+        "<tr><td>a</td><td></td><td></td></tr>" +
+        "<tr><td>b</td><td>c</td><td>d</td></tr>" +
+        "<tr><td>e</td><td>f</td><td></td></tr></tbody></table>",
+      noHeader:
+        "<table><tbody><tr><td>a</td><td></td></tr><tr><td>1</td><td>2</td></tr></tbody></table>",
+      dividerWiderThanTheHeader: A_HEADED_WIDENED,
+      dividerEndingInSpaces: A_HEADED_WIDENED,
+      dividerNarrowerThanTheHeader: A_B_HEADED,
+      dividerAligning:
+        '<table><thead><tr><th align="center">a</th><th align="right"></th></tr></thead>' +
+        '<tbody><tr><td align="center">1</td><td align="right">2</td></tr></tbody></table>',
+    },
+  )
+})
+
+test("pipes in prose, on a lone line, in code, math, a link or emphasis, and in a paragraph that would read as another block stay as written", () => {
+  assert.deepEqual(
+    shown({
+      proseWithAPipe: "pick x | y",
+      proseLinesWithAPipe: "pick x | y\nor a | b",
+      lonePipeLine: "before\n\n|a|b|\n\nafter",
+      codeSpansOnEachLine: "`|a|` x\n`|b|` y",
+      escapedPipes: "x \\|\ny \\|",
+      fencedCode: "```\n|a|b|\n|1|2|\n```",
+      wouldReadAsAList: "|a|\n|b|\n2. x",
+      codeAcrossLines: "x `a\n|b|\n|c|` y",
+      mathAcrossLines: "$a\n|b|\n|c|\nd$",
+      linkAcrossLines: "[x\n|b|\n|c|](/u)",
+      emphasisAcrossLines: "*a\n|b|\n|c|*",
+    }),
+    {
+      proseWithAPipe: "<p>pick x | y</p>",
+      proseLinesWithAPipe: "<p>pick x | y\nor a | b</p>",
+      lonePipeLine: "<p>before</p><p>|a|b|</p><p>after</p>",
+      codeSpansOnEachLine: "<p><code>|a|</code> x\n<code>|b|</code> y</p>",
+      escapedPipes: "<p>x |\ny |</p>",
+      fencedCode: "<pre><code>|a|b|\n|1|2|\n</code></pre>",
+      wouldReadAsAList: "<p>|a|\n|b|\n2. x</p>",
+      codeAcrossLines: "<p>x <code>a |b| |c|</code> y</p>",
+      mathAcrossLines: '<p><code class="language-math math-inline">a\n|b|\n|c|\nd</code></p>',
+      linkAcrossLines: '<p><a href="/u">x\n|b|\n|c|</a></p>',
+      emphasisAcrossLines: "<p><em>a\n|b|\n|c|</em></p>",
+    },
+  )
+})
+
+test("pipe lines form a table under prose, its hard break kept, in a quote and in a list item", () => {
+  assert.deepEqual(
+    shown({
+      betweenProse: "Intro\n|a|b|\n|1|2|\nafter",
+      underAHardBreak: "foo  \nbar\n|a|b|\n|1|2|",
+      inAQuote: "> |a|b|\n> |1|2|",
+      inAListItem: "- |a|b|\n  |1|2|",
+    }),
+    {
+      betweenProse: `<p>Intro</p>${AB_12}<p>after</p>`,
+      underAHardBreak: `<p>foo<br>\nbar</p>${AB_12}`,
+      inAQuote: `<blockquote>${AB_12}</blockquote>`,
+      inAListItem: `<ul><li>${AB_12}</li></ul>`,
+    },
+  )
 })
 
 test("references in a headerless table resolve against the page's definitions", () => {
@@ -96,49 +148,5 @@ test("references in a headerless table resolve against the page's definitions", 
     html("|[x][r]|b|\n|1|2|\n\n[r]: /u"),
     '<table><tbody><tr><td><a href="/u">x</a></td><td>b</td></tr>' +
       "<tr><td>1</td><td>2</td></tr></tbody></table>",
-  )
-})
-
-test("a paragraph whose prose would read as another block once split stays as written", () => {
-  assert.equal(html("|a|\n|b|\n2. x"), "<p>|a|\n|b|\n2. x</p>")
-})
-
-test("pipe lines inside code, math, a link or emphasis spanning lines stay inside it", () => {
-  assert.equal(html("x `a\n|b|\n|c|` y"), "<p>x <code>a |b| |c|</code> y</p>")
-  assert.equal(
-    html("$a\n|b|\n|c|\nd$"),
-    '<p><code class="language-math math-inline">a\n|b|\n|c|\nd</code></p>',
-  )
-  assert.equal(html("[x\n|b|\n|c|](/u)"), '<p><a href="/u">x\n|b|\n|c|</a></p>')
-  assert.equal(html("*a\n|b|\n|c|*"), "<p><em>a\n|b|\n|c|</em></p>")
-})
-
-test("a hard break in the prose above a table is kept", () => {
-  assert.equal(html("foo  \nbar\n|a|b|\n|1|2|"), `<p>foo<br>\nbar</p>${AB_12}`)
-})
-
-test("a pipe after an escaped backslash is an edge pipe", () => {
-  assert.equal(
-    html("x\\\\|\ny\\\\|"),
-    "<table><tbody><tr><td>x\\</td></tr><tr><td>y\\</td></tr></tbody></table>",
-  )
-})
-
-test("a divider line with a different cell count still separates the header", () => {
-  const headed =
-    "<table><thead><tr><th>a</th><th></th></tr></thead>" +
-    "<tbody><tr><td>1</td><td>2</td></tr></tbody></table>"
-
-  assert.equal(html("|a|\n|---|---|\n|1|2|"), headed)
-  assert.equal(html("|a|\n|---|---|  \n|1|2|"), headed)
-  assert.equal(
-    html("|a|b|\n|---|\n|1|2|"),
-    "<table><thead><tr><th>a</th><th>b</th></tr></thead>" +
-      "<tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
-  )
-  assert.equal(
-    html("|a|\n|:-:|--:|\n|1|2|"),
-    '<table><thead><tr><th align="center">a</th><th align="right"></th></tr></thead>' +
-      '<tbody><tr><td align="center">1</td><td align="right">2</td></tr></tbody></table>',
   )
 })

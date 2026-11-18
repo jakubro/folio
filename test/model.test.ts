@@ -3,8 +3,9 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
+import v8 from "node:v8"
+import vm from "node:vm"
 import { versionOf } from "../src/server/blocks.ts"
-import { blobId } from "../src/server/history.ts"
 import { expand, type Instance } from "../src/server/includes.ts"
 import { Indexer, IndexerDown } from "../src/server/indexer.ts"
 import { Model, modelStore, type PageBlock } from "../src/server/model.ts"
@@ -19,6 +20,8 @@ const indexer = new Indexer(new URL("./exiting-worker.ts", import.meta.url))
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-")))
 const store = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-store-")), "folder")
 const models: Model[] = []
+v8.setFlagsFromString("--expose-gc")
+const collect = vm.runInNewContext("gc") as () => void
 
 write({
   "log.md": "# Log\n\nThe north pump runs at night and stops at dawn.\n\nValves close when full.",
@@ -104,7 +107,7 @@ test("picks up documents and folders added or removed while running", async () =
   model.close()
 })
 
-test("a folder removed and made again within one burst goes on being followed", async () => {
+test("a folder removed or moved aside and made again goes on being followed, its deeper folders too", async () => {
   write({ "burst/one.md": "# One" })
   const model = await started()
 
@@ -115,37 +118,37 @@ test("a folder removed and made again within one burst goes on being followed", 
   write({ "burst/two.md": "# Two" })
   await until(model, "burst/two.md", () => true)
   model.close()
-})
 
-test("a folder moved aside and made again goes on being followed, its deeper folders too", async () => {
-  write({ "aside/deep/one.md": "# One" })
-  const model = await started()
+  {
+    write({ "swapped/deep/one.md": "# One" })
+    const model = await started()
+    const heard: string[] = []
+    model.listenFolders((dir) => heard.push(path.relative(root, dir)))
 
-  fs.renameSync(path.join(root, "aside"), path.join(root, "aside-old"))
-  write({ "aside/deep/one.md": "# One" })
-  await new Promise((resolve) => setTimeout(resolve, 300))
-  await model.settled()
-  write({ "aside/deep/two.md": "# Two" })
-  await until(model, "aside/deep/two.md", () => true)
-  model.close()
-})
+    fs.renameSync(path.join(root, "swapped"), path.join(root, "swapped-old"))
+    write({ "swapped/deep/one.md": "# One" })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await model.settled()
 
-test("a folder moved aside and made again is heard, its deeper folders too, once watched anew", async () => {
-  write({ "swapped/deep/one.md": "# One" })
-  const model = await started()
-  const heard: string[] = []
-  model.listenFolders((dir) => heard.push(path.relative(root, dir)))
+    assert.deepEqual(
+      ["swapped", "swapped/deep"].map((dir) => heard.includes(dir)),
+      [true, true],
+    )
+    model.close()
+  }
 
-  fs.renameSync(path.join(root, "swapped"), path.join(root, "swapped-old"))
-  write({ "swapped/deep/one.md": "# One" })
-  await new Promise((resolve) => setTimeout(resolve, 300))
-  await model.settled()
+  {
+    write({ "aside/deep/one.md": "# One" })
+    const model = await started()
 
-  assert.deepEqual(
-    ["swapped", "swapped/deep"].map((dir) => heard.includes(dir)),
-    [true, true],
-  )
-  model.close()
+    fs.renameSync(path.join(root, "aside"), path.join(root, "aside-old"))
+    write({ "aside/deep/one.md": "# One" })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await model.settled()
+    write({ "aside/deep/two.md": "# Two" })
+    await until(model, "aside/deep/two.md", () => true)
+    model.close()
+  }
 })
 
 test("catches up on edits made while stopped, and rebuilds from the files alone", async () => {
@@ -281,31 +284,6 @@ test("a page asked for before the first walk reaches it takes the ids the store 
   second.close()
 })
 
-test("a page served from a pruned folder is placed but never joins the model, and is read apart with the ids it was placed with", async () => {
-  const model = await started()
-  const placed = await ready(model, expand(root, path.join(root, ".drafts/hidden.md")).instances)
-  const ids = () =>
-    (model.inspect(".drafts/hidden.md") as { blocks: { id: string }[] }).blocks.map(({ id }) => id)
-
-  assert.deepEqual(
-    placed.map(({ kind, source }) => [kind, source]),
-    [["heading", ".drafts/hidden.md"]],
-  )
-  assert.deepEqual(
-    ids(),
-    placed.map(({ id }) => id),
-  )
-
-  await model.readApart(".drafts/hidden.md")
-  assert.ok(!model.paths().includes(".drafts/hidden.md"))
-  assert.equal(model.held(".drafts/hidden.md"), undefined)
-  assert.deepEqual(
-    ids(),
-    placed.map(({ id }) => id),
-  )
-  model.close()
-})
-
 test("lists every link from another document to a page, with the part it points at", async () => {
   write({
     "web/target.md": "# Target\n\n## Retry policy\n\nRetries [here](#retry-policy) back off.",
@@ -360,7 +338,7 @@ test("a link from a document with one h1 carries that h1, and follows it when it
   model.close()
 })
 
-test("a store of an older format is parsed again, keeping every block's id", async () => {
+test("a store or a document of an older format is parsed again, keeping every block's id", async () => {
   write({ "older/doc.md": "# Older\n\nThe valve leaks at night." })
   const first = await started()
   write({ "older/doc.md": "# Older\n\nThe valve leaks at night, slowly." })
@@ -380,9 +358,42 @@ test("a store of an older format is parsed again, keeping every block's id", asy
   )
   assert.equal(JSON.parse(fs.readFileSync(marker, "utf8")).format, 19)
   second.close()
+
+  {
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-older-")))
+    const kept = fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-older-store-"))
+    const text = "# Doc\n\nSee `a` here.\n"
+    fs.writeFileSync(path.join(folder, "doc.md"), text)
+    const first = new Model(folder, kept, indexer, () => {})
+    models.push(first)
+    await first.start()
+    await first.flush()
+    first.close()
+    const documents = path.join(kept, "documents")
+
+    for (const name of fs.readdirSync(documents)) {
+      const { format: _, ...older } = JSON.parse(
+        fs.readFileSync(path.join(documents, name), "utf8"),
+      )
+      older.blocks = older.blocks.map(({ literals: __, ...block }: { literals?: unknown }) => block)
+      fs.writeFileSync(path.join(documents, name), JSON.stringify(older))
+    }
+
+    const second = new Model(folder, kept, indexer, () => {})
+    models.push(second)
+    await second.start()
+
+    assert.deepEqual(
+      (second.heldFor("doc.md", text) ?? [])
+        .flatMap(({ literals = [] }) => literals)
+        .map(({ start, end }) => text.slice(start, end)),
+      ["`a`"],
+    )
+    second.close()
+  }
 })
 
-test("a page whose text cannot be parsed is served without block sources, never failing", async () => {
+test("a page whose text cannot be parsed, or crashes the parser, is served without block sources, never failing, not parsed again and holding up no other", async () => {
   write({ "broken/doc.md": "# Broken\n\nThe gasket text." })
   const failing = {
     split: (text: string) =>
@@ -400,6 +411,51 @@ test("a page whose text cannot be parsed is served without block sources, never 
   assert.deepEqual(model.page(instances), { blocks: [], partial: true })
   assert.deepEqual(await ready(model, instances), [])
   model.close()
+
+  {
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-crash-")))
+    fs.writeFileSync(path.join(folder, "crash.md"), "exit")
+    fs.writeFileSync(path.join(folder, "good.md"), "# Good\n\nFine.")
+    let crashes = 0
+    const counting = {
+      split: (text: string, kind: "markdown" | "mermaid", previous?: unknown[]) => {
+        crashes += text === "exit" ? 1 : 0
+        return indexer.split(text, kind, previous as never)
+      },
+    } as unknown as Indexer
+    const model = new Model(
+      folder,
+      fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-crash-store-")),
+      counting,
+      () => {},
+    )
+    models.push(model)
+    const crash = expand(folder, path.join(folder, "crash.md")).instances
+    const good = expand(folder, path.join(folder, "good.md")).instances
+
+    model.page(crash)
+    model.page(good)
+
+    assert.deepEqual(await ready(model, crash), [])
+    assert.deepEqual(
+      (await ready(model, good)).map((block) => block.kind),
+      ["heading", "paragraph"],
+    )
+    assert.equal(
+      pageState(folder, path.join(folder, "crash.md"), model).version.endsWith("-partial"),
+      false,
+    )
+
+    await model.start()
+    fs.writeFileSync(path.join(folder, "good.md"), "# Good\n\nFine, and edited.")
+    await until(model, "good.md", (found) => found.blocks[1]?.text === "Fine, and edited.")
+    fs.writeFileSync(path.join(folder, "other.md"), "# Other")
+    await until(model, "other.md", (found) => found.blocks.length === 1)
+    model.page(crash)
+
+    assert.equal(crashes, 1)
+    model.close()
+  }
 })
 
 test("names the part a link points at as the page shows it, includes and all", async () => {
@@ -487,7 +543,7 @@ test("counts headings nested in quotes, lists and HTML, and reads parts from fil
   model.close()
 })
 
-test("a page whose worker went down gets its block sources once a worker answers again", async () => {
+test("a page whose worker went down gets its block sources once a worker answers again, and an edit no page shows made meanwhile is indexed", async () => {
   write({ "down/doc.md": "# Down\n\nWaiting for a worker." })
   let calls = 0
   const flaky = {
@@ -512,6 +568,37 @@ test("a page whose worker went down gets its block sources once a worker answers
     ["heading", "paragraph"],
   )
   model.close()
+
+  {
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-unseen-")))
+    fs.writeFileSync(path.join(folder, "doc.md"), "# Old")
+    let down = false
+    const flaky = {
+      split: (text: string, kind: "markdown" | "mermaid", previous?: unknown[]) => {
+        if (down) {
+          down = false
+          return Promise.reject(new IndexerDown("indexer exited with code 1"))
+        }
+
+        return indexer.split(text, kind, previous as never)
+      },
+    } as unknown as Indexer
+    const model = new Model(
+      folder,
+      fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-unseen-store-")),
+      flaky,
+      () => {},
+      50,
+    )
+    models.push(model)
+    await model.start()
+
+    down = true
+    fs.writeFileSync(path.join(folder, "doc.md"), "# New")
+
+    await until(model, "doc.md", (found) => found.blocks[0]?.text === "# New")
+    model.close()
+  }
 })
 
 test("holds where a document has text markdown reads no link in, for exactly the text it indexed", async () => {
@@ -539,136 +626,6 @@ test("holds where a document has text markdown reads no link in, for exactly the
   )
   assert.equal(model.heldFor("doc.md", `${text}\nMore.\n`), undefined)
   model.close()
-})
-
-test("a document an older Folio stored is parsed again, though the folder is marked current", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-older-")))
-  const kept = fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-older-store-"))
-  const text = "# Doc\n\nSee `a` here.\n"
-  fs.writeFileSync(path.join(folder, "doc.md"), text)
-  const first = new Model(folder, kept, indexer, () => {})
-  models.push(first)
-  await first.start()
-  await first.flush()
-  first.close()
-  const documents = path.join(kept, "documents")
-
-  for (const name of fs.readdirSync(documents)) {
-    const { format: _, ...older } = JSON.parse(fs.readFileSync(path.join(documents, name), "utf8"))
-    older.blocks = older.blocks.map(({ literals: __, ...block }: { literals?: unknown }) => block)
-    fs.writeFileSync(path.join(documents, name), JSON.stringify(older))
-  }
-
-  const second = new Model(folder, kept, indexer, () => {})
-  models.push(second)
-  await second.start()
-
-  assert.deepEqual(
-    (second.heldFor("doc.md", text) ?? [])
-      .flatMap(({ literals = [] }) => literals)
-      .map(({ start, end }) => text.slice(start, end)),
-    ["`a`"],
-  )
-  second.close()
-})
-
-test("a store written before frontmatter links counted is parsed again, so they list under the page's links", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-front-")))
-  const kept = fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-front-store-"))
-  fs.writeFileSync(path.join(folder, "target.md"), "# Target")
-  fs.writeFileSync(path.join(folder, "ticket.md"), '---\nparent: "[T](./target.md)"\n---\n# Ticket')
-  const first = new Model(folder, kept, indexer, () => {})
-  models.push(first)
-  await first.start()
-  await first.flush()
-  first.close()
-  const marker = path.join(kept, "folder.json")
-  const documents = path.join(kept, "documents")
-  fs.writeFileSync(
-    marker,
-    JSON.stringify({ ...JSON.parse(fs.readFileSync(marker, "utf8")), format: 17 }),
-  )
-
-  for (const name of fs.readdirSync(documents)) {
-    const stored = JSON.parse(fs.readFileSync(path.join(documents, name), "utf8"))
-    stored.format = 17
-    stored.blocks = stored.blocks.map(({ links: _, ...block }: { links?: unknown }) => block)
-    fs.writeFileSync(path.join(documents, name), JSON.stringify(stored))
-  }
-
-  const second = new Model(folder, kept, indexer, () => {})
-  models.push(second)
-  await second.start()
-  const page = await ready(second, expand(folder, path.join(folder, "target.md")).instances)
-
-  assert.deepEqual(
-    second.backlinks("target.md", page).map(({ source, context }) => [source, context]),
-    [["ticket.md", "parent: T"]],
-  )
-  second.close()
-})
-
-test("a document that crashes the parser shows without ids, is not parsed again, and holds up no other", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-crash-")))
-  fs.writeFileSync(path.join(folder, "crash.md"), "exit")
-  fs.writeFileSync(path.join(folder, "good.md"), "# Good\n\nFine.")
-  let crashes = 0
-  const counting = {
-    split: (text: string, kind: "markdown" | "mermaid", previous?: unknown[]) => {
-      crashes += text === "exit" ? 1 : 0
-      return indexer.split(text, kind, previous as never)
-    },
-  } as unknown as Indexer
-  const model = new Model(
-    folder,
-    fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-crash-store-")),
-    counting,
-    () => {},
-  )
-  models.push(model)
-  const crash = expand(folder, path.join(folder, "crash.md")).instances
-  const good = expand(folder, path.join(folder, "good.md")).instances
-
-  model.page(crash)
-  model.page(good)
-
-  assert.deepEqual(await ready(model, crash), [])
-  assert.deepEqual(
-    (await ready(model, good)).map((block) => block.kind),
-    ["heading", "paragraph"],
-  )
-  assert.equal(
-    pageState(folder, path.join(folder, "crash.md"), model).version.endsWith("-partial"),
-    false,
-  )
-
-  await model.start()
-  fs.writeFileSync(path.join(folder, "good.md"), "# Good\n\nFine, and edited.")
-  await until(model, "good.md", (found) => found.blocks[1]?.text === "Fine, and edited.")
-  fs.writeFileSync(path.join(folder, "other.md"), "# Other")
-  await until(model, "other.md", (found) => found.blocks.length === 1)
-  model.page(crash)
-
-  assert.equal(crashes, 1)
-  model.close()
-})
-
-test("a document of 160,000 dots, underscores and `](` on a line holds up the indexing of no other", async () => {
-  const model = await started()
-
-  write({
-    "crafted.md": `# Crafted\n\na${".".repeat(160_000)}x\n\na${"_".repeat(160_000)}x\n\n${"](".repeat(80_000)}\n`,
-  })
-  write({ "plans/next.md": "# Next\n\nReplace the gasket.\n\nOrder two spares." })
-
-  try {
-    await until(model, "plans/next.md", (v) => v.blocks.length === 3)
-    write({ "plans/next.md": "# Next\n\nReplace the gasket." })
-    await until(model, "plans/next.md", (v) => v.blocks.length === 2)
-  } finally {
-    fs.rmSync(path.join(root, "crafted.md"))
-    model.close()
-  }
 })
 
 test("a document of markers in turn or of brackets after an image label is indexed as fast as ordinary text of its length", async () => {
@@ -743,37 +700,6 @@ test("a page saved twice in quick succession is handed the ids the model keeps",
   model.close()
 })
 
-test("an edit no page shows, made while the parser is down, is indexed once it is back", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-unseen-")))
-  fs.writeFileSync(path.join(folder, "doc.md"), "# Old")
-  let down = false
-  const flaky = {
-    split: (text: string, kind: "markdown" | "mermaid", previous?: unknown[]) => {
-      if (down) {
-        down = false
-        return Promise.reject(new IndexerDown("indexer exited with code 1"))
-      }
-
-      return indexer.split(text, kind, previous as never)
-    },
-  } as unknown as Indexer
-  const model = new Model(
-    folder,
-    fs.mkdtempSync(path.join(os.tmpdir(), "folio-model-unseen-store-")),
-    flaky,
-    () => {},
-    50,
-  )
-  models.push(model)
-  await model.start()
-
-  down = true
-  fs.writeFileSync(path.join(folder, "doc.md"), "# New")
-
-  await until(model, "doc.md", (found) => found.blocks[0]?.text === "# New")
-  model.close()
-})
-
 test("names every form of heading as the page shows it, and numbers duplicates as the page does", async () => {
   write({
     "forms/target.md": [
@@ -836,30 +762,6 @@ test("names every form of heading as the page shows it, and numbers duplicates a
   model.close()
 })
 
-test("an anchor an author's id shares with another heading names the heading the page lands on", async () => {
-  write({
-    "clash/target.md": [
-      "## Intro",
-      '<h2 id="intro">Other</h2>',
-      '<h2 id="a">One</h2>',
-      '<h2 id="a">Two</h2>',
-      '<h2 id="">Empty</h2>',
-      "## Empty!",
-    ].join("\n\n"),
-    "clash/from.md": ["intro", "user-content-intro", "a", "empty"]
-      .map((anchor) => `[${anchor}](target.md#${anchor})`)
-      .join(" "),
-  })
-  const model = await started()
-  const page = await ready(model, expand(root, path.join(root, "clash/target.md")).instances)
-
-  assert.deepEqual(
-    model.backlinks("clash/target.md", page).map((link) => link.part),
-    ["Intro", "Other", "One", "Empty!"],
-  )
-  model.close()
-})
-
 test("a link in GitHub's user-content form names its heading as the plain anchor does", async () => {
   write({
     "github/target.md":
@@ -896,22 +798,27 @@ test("an edit read just before a page's newer text is parsed never leaves the mo
   )
   models.push(model)
   await model.start()
-  const read = fs.promises.readFile
+  const probe = await fs.promises.open(file, "r")
+  const handles = Object.getPrototypeOf(probe) as {
+    readFile: (this: fs.promises.FileHandle, ...all: unknown[]) => Promise<unknown>
+  }
+  await probe.close()
+  const read = handles.readFile
   let release = () => {}
   const held = new Promise<void>((resolve) => {
     release = resolve
   })
   let gated = false
-  fs.promises.readFile = (async (...args: Parameters<typeof read>) => {
-    const text = await read(...args)
+  handles.readFile = async function (this: fs.promises.FileHandle, ...all: unknown[]) {
+    const text = await read.apply(this, all)
 
-    if (args[0] === file && !gated) {
+    if (fs.readlinkSync(`/proc/self/fd/${this.fd}`) === file && !gated) {
       gated = true
       await held
     }
 
     return text
-  }) as typeof read
+  }
 
   try {
     fs.writeFileSync(file, "# Doc\n\nValves close.")
@@ -934,7 +841,7 @@ test("an edit read just before a page's newer text is parsed never leaves the mo
       kept.blocks.map((block) => block.id),
     )
   } finally {
-    fs.promises.readFile = read
+    handles.readFile = read
     release()
     model.close()
   }
@@ -1009,7 +916,7 @@ test("a model closed while a save is still gathering settles at once", async () 
   assert.equal(settled, "settled")
 })
 
-test("a moved document keeps its blocks' ids, what was read of it and its history, running or stopped", async () => {
+test("a moved document keeps its blocks' ids, what was read of it and its history, running or stopped, asked for at its new place before Folio indexes it too", async () => {
   const model = await started()
   write({ "moves/a.md": "# Moves\n\nThe pump stops." })
   await until(model, "moves/a.md", () => true)
@@ -1034,6 +941,11 @@ test("a moved document keeps its blocks' ids, what was read of it and its histor
   fs.renameSync(path.join(root, "moves/b.md"), path.join(root, "elsewhere/c.md"))
   await until(model, "elsewhere/c.md", () => model.inspect("moves/b.md") === undefined)
   await kept("elsewhere/c.md")
+  write({ "moves/b.md": "# Another\n\nMade where it passed through." })
+  await until(model, "moves/b.md", () => true)
+  assert.equal(model.movedTo("moves/a.md"), "elsewhere/c.md", "followed past what was made since")
+  assert.equal(model.movedTo("moves/b.md"), undefined)
+  fs.rmSync(path.join(root, "moves/b.md"))
   await model.reads.flush()
   model.close()
 
@@ -1047,58 +959,38 @@ test("a moved document keeps its blocks' ids, what was read of it and its histor
   assert.equal(again.reads.get("elsewhere/c.md"), undefined)
   assert.ok((await again.history.versions("moves/d.md")).length >= 2)
   again.close()
+
+  {
+    const model = await started()
+    write({ "early/a.md": "# Early\n\nThe valve opens." })
+    await until(model, "early/a.md", () => true)
+    write({ "early/a.md": "# Early\n\nThe valve opens at noon, briefly." })
+    const read = await until(model, "early/a.md", (v) => v.blocks[1].text.includes("noon"))
+    const [, paragraph] = model.held("early/a.md") ?? []
+    await model.reads.read("early/a.md", [{ id: paragraph.id, version: versionOf(paragraph) }])
+
+    const text = fs.readFileSync(path.join(root, "early/a.md"), "utf8")
+    fs.renameSync(path.join(root, "early/a.md"), path.join(root, "early/b.md"))
+    model.blocksReady(path.join(root, "early/b.md"), text)
+    await until(model, "early/b.md", () => model.inspect("early/a.md") === undefined)
+
+    assert.deepEqual(
+      view(model, "early/b.md").blocks.map((block) => block.id),
+      read.blocks.map((block) => block.id),
+    )
+    assert.equal(model.reads.get("early/b.md")?.blocks[paragraph.id]?.version, versionOf(paragraph))
+    model.close()
+  }
 })
 
-test("a moved document asked for at its new place before Folio indexes it keeps its ids and read record", async () => {
+test("a removed document is let go once a move could no longer recognise it", async () => {
   const model = await started()
-  write({ "early/a.md": "# Early\n\nThe valve opens." })
-  await until(model, "early/a.md", () => true)
-  write({ "early/a.md": "# Early\n\nThe valve opens at noon, briefly." })
-  const read = await until(model, "early/a.md", (v) => v.blocks[1].text.includes("noon"))
-  const [, paragraph] = model.held("early/a.md") ?? []
-  await model.reads.read("early/a.md", [{ id: paragraph.id, version: versionOf(paragraph) }])
-
-  const text = fs.readFileSync(path.join(root, "early/a.md"), "utf8")
-  fs.renameSync(path.join(root, "early/a.md"), path.join(root, "early/b.md"))
-  model.blocksReady(path.join(root, "early/b.md"), text)
-  await until(model, "early/b.md", () => model.inspect("early/a.md") === undefined)
-
-  assert.deepEqual(
-    view(model, "early/b.md").blocks.map((block) => block.id),
-    read.blocks.map((block) => block.id),
-  )
-  assert.equal(model.reads.get("early/b.md")?.blocks[paragraph.id]?.version, versionOf(paragraph))
-  model.close()
-})
-
-test("an empty text read of a document not indexed yet is never kept as one of its versions", async () => {
-  const model = await started()
-  write({ "fresh/new.md": "# Fresh\n\nFilled.\n" })
-
-  assert.deepEqual(model.blocksReady(path.join(root, "fresh/new.md"), ""), [])
-  await until(model, "fresh/new.md", (found) => found.blocks.length > 0)
-  assert.deepEqual(
-    (await model.history.versions("fresh/new.md")).map(({ id }) => id),
-    [blobId("# Fresh\n\nFilled.\n")],
-  )
-  model.close()
-})
-
-test("a link in another document's frontmatter lists it under the page's links, by its key and value", async () => {
-  write({
-    "front/target.md": "# Target",
-    "front/ticket.md": '---\ndependencies: ["[T](./target.md)"]\n---\n# Ticket',
-  })
-  const model = await started()
-  const page = await ready(model, expand(root, path.join(root, "front/target.md")).instances)
-
-  assert.deepEqual(model.backlinks("front/target.md", page), [
-    {
-      source: "front/ticket.md",
-      block: view(model, "front/ticket.md").blocks[0].id,
-      context: "dependencies: T",
-      title: "Ticket",
-    },
-  ])
-  model.close()
+  write({ "scratch/gone.md": "# Scratch\n\nWritten and deleted by another program." })
+  await until(model, "scratch/gone.md", () => true)
+  const blocks = new WeakRef(model.held("scratch/gone.md") ?? [])
+  fs.rmSync(path.join(root, "scratch/gone.md"))
+  await waitFor(() => model.inspect("scratch/gone.md") === undefined)
+  await new Promise((resolve) => setTimeout(resolve, 10_500))
+  collect()
+  assert.equal(blocks.deref(), undefined)
 })

@@ -15,7 +15,7 @@ parentPort?.on(
 
 function parsed(text: string, aliases: number, bytes: number): { json?: string; error?: string } {
   try {
-    const documents = parseAllDocuments(text, { merge: true })
+    const documents = parseAllDocuments(text, { merge: true, intAsBigInt: true })
     const all = Array.isArray(documents) ? documents : [documents]
     const errors = all.flatMap((document) => document.errors.map((error) => error.message))
     const values = all.map((document) => document.toJS({ maxAliasCount: aliases }))
@@ -42,7 +42,11 @@ function plain(this: Record<string, unknown>, key: string, value: unknown): unkn
     ? [...own]
     : own instanceof Uint8Array
       ? `${own.byteLength} bytes`
-      : value
+      : typeof value === "bigint"
+        ? Number.isSafeInteger(Number(value))
+          ? Number(value)
+          : (JSON as JSON & { rawJSON(text: string): unknown }).rawJSON(String(value))
+        : value
 }
 
 /**
@@ -53,7 +57,9 @@ function expanded(value: unknown, limit: number): number {
   const sizes = new Map<object, number>()
   const size = (node: unknown): number => {
     if (node === null || typeof node !== "object") {
-      return (JSON.stringify(node) ?? "null").length
+      return typeof node === "bigint"
+        ? String(node).length
+        : (JSON.stringify(node) ?? "null").length
     }
 
     const known = sizes.get(node)

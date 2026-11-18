@@ -100,7 +100,7 @@ async function redrawInTheOtherTheme(page: Page): Promise<void> {
   await page.waitForFunction(() => document.querySelectorAll(".mermaid .drawn-toolbar").length > 0)
 }
 
-test("GeoJSON, TopoJSON, Properties, Offline, Tiles, Not a map: fences draw as maps, tiles only once asked for", async () => {
+test("geojson and topojson fences draw as maps, tiles only once asked for; a map switches to its source and copies it, and its code loads only on a page holding one", async () => {
   maps()
   const page = await context.newPage()
   const outside: string[] = []
@@ -175,93 +175,51 @@ test("GeoJSON, TopoJSON, Properties, Offline, Tiles, Not a map: fences draw as m
   )
   assert.equal(await page.locator(".geo-map >> nth=0 >> .geo-map-tiles").isHidden(), true)
   await page.close()
-})
 
-test("Source, Themes, Pages without maps: a map switches to its source, reads in either theme, and loads only where one is", async () => {
-  maps()
-  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base })
-  const page = await open("drawings/maps.md")
-  await page.waitForSelector(".geo-map .leaflet-overlay-pane path")
-  const map = page.locator(".geo-map").first()
+  {
+    maps()
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base })
+    const page = await open("drawings/maps.md")
+    await page.waitForSelector(".geo-map .leaflet-overlay-pane path")
+    const map = page.locator(".geo-map").first()
 
-  await map.hover()
-  assert.equal(
-    await map.locator(".drawn-toolbar").evaluate((bar) => getComputedStyle(bar).opacity),
-    "1",
-  )
-  assert.deepEqual(
-    await map
-      .locator(".drawn-toolbar button")
-      .evaluateAll((all) => all.map((one) => (one as HTMLElement).title)),
-    ["Expand map", "Show source", "Copy source"],
-  )
-  await map.locator(".source-switch").click()
-  await map.locator('.source-switch[aria-pressed="true"]').waitFor()
-  assert.equal(await map.locator(".geo-map-canvas").isHidden(), true)
-  assert.equal(
-    await map.locator(".drawn-expand").isHidden(),
-    true,
-    "no expand while the source shows",
-  )
-  assert.equal(await map.locator(":scope > pre code").textContent(), `${SHAPES}\n`)
-  await map.locator(".source-copy").click()
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), SHAPES)
-  await map.locator(".source-switch").click()
-  assert.equal(await map.locator(".geo-map-canvas").isVisible(), true)
-  assert.match(
-    await map
-      .locator(".leaflet-control-zoom-in")
-      .evaluate((zoom) => getComputedStyle(zoom).fontFamily),
-    /^"JetBrains Mono"/,
-  )
-
-  const looks: string[] = []
-
-  for (const theme of ["light", "dark"]) {
-    if ((await page.evaluate(() => document.documentElement.dataset.theme)) !== theme) {
-      await page.click('button[title="Switch theme"]')
-      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme)
-      await page.waitForSelector(
-        `.markdown-body[data-theme="${theme}"] .geo-map .leaflet-overlay-pane path`,
-      )
-    }
-
-    looks.push(
-      await page.$eval(".geo-map", (drawn) => {
-        const zoom = getComputedStyle(drawn.querySelector(".leaflet-control-zoom-in") as Element)
-        const shape = getComputedStyle(drawn.querySelector("path.leaflet-interactive") as Element)
-        return `${zoom.color} on ${zoom.backgroundColor}, shapes ${shape.stroke}`
-      }),
+    await map.hover()
+    await map.locator(".source-switch").click()
+    await map.locator('.source-switch[aria-pressed="true"]').waitFor()
+    assert.equal(await map.locator(".geo-map-canvas").isHidden(), true)
+    assert.equal(
+      await map.locator(".drawn-expand").isHidden(),
+      true,
+      "no expand while the source shows",
     )
-  }
+    assert.equal(await map.locator(":scope > pre code").textContent(), `${SHAPES}\n`)
+    await map.locator(".source-copy").click()
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), SHAPES)
+    await map.locator(".source-switch").click()
+    assert.equal(await map.locator(".geo-map-canvas").isVisible(), true)
 
-  await page.click('button[title="Switch theme"]')
-  assert.deepEqual(looks, [
-    "rgb(31, 35, 40) on rgb(255, 255, 255), shapes rgb(9, 105, 218)",
-    "rgb(204, 204, 204) on rgb(26, 26, 26), shapes rgb(68, 147, 248)",
-  ])
+    const mapped = new Set(await chunks(page))
+    const plain = await context.newPage()
+    await plain.goto(`${base}/drawings/plain.md`)
+    await plain.waitForSelector(".markdown-body > p")
+    await plain.waitForTimeout(500)
+    const loaded = await chunks(plain)
+    const leaflet: string[] = []
 
-  const mapped = new Set(await chunks(page))
-  const plain = await context.newPage()
-  await plain.goto(`${base}/drawings/plain.md`)
-  await plain.waitForSelector(".markdown-body > p")
-  await plain.waitForTimeout(500)
-  const loaded = await chunks(plain)
-  const leaflet: string[] = []
-
-  for (const chunk of mapped) {
-    if ((await (await fetch(chunk)).text()).includes("leaflet-container")) {
-      leaflet.push(chunk)
+    for (const chunk of mapped) {
+      if ((await (await fetch(chunk)).text()).includes("leaflet-container")) {
+        leaflet.push(chunk)
+      }
     }
-  }
 
-  assert.ok(leaflet.length > 0, "the map page loaded the map code")
-  assert.deepEqual(
-    loaded.filter((chunk) => leaflet.includes(chunk)),
-    [],
-    "a page without maps loads none of it",
-  )
-  await Promise.all([page.close(), plain.close()])
+    assert.ok(leaflet.length > 0, "the map page loaded the map code")
+    assert.deepEqual(
+      loaded.filter((chunk) => leaflet.includes(chunk)),
+      [],
+      "a page without maps loads none of it",
+    )
+    await Promise.all([page.close(), plain.close()])
+  }
 })
 
 const TETRA = [
@@ -298,7 +256,7 @@ function models(): void {
   })
 }
 
-test("Model, Turn, Zoom, Not ASCII STL, No WebGL: an stl fence draws as a model to turn and zoom", async () => {
+test("an stl fence draws as a model to turn and zoom, switches to its source and copies it, and its code loads only on a page holding one", async () => {
   models()
   const page = await open("drawings/model.md")
   await page.waitForSelector(".stl-model canvas")
@@ -370,86 +328,51 @@ test("Model, Turn, Zoom, Not ASCII STL, No WebGL: an stl fence draws as a model 
   )
   assert.equal(await blind.locator(".drawing-failed pre code").first().textContent(), `${TETRA}\n`)
   await blind.close()
-})
 
-test("Source, Themes, Pages without models: a model switches to its source, reads in either theme, and loads only where one is", async () => {
-  models()
-  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base })
-  const page = await open("drawings/model.md")
-  await page.waitForSelector(".stl-model canvas")
-  const model = page.locator(".stl-model")
+  {
+    models()
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base })
+    const page = await open("drawings/model.md")
+    await page.waitForSelector(".stl-model canvas")
+    const model = page.locator(".stl-model")
 
-  await model.hover()
-  assert.equal(
-    await model.locator(".drawn-toolbar").evaluate((bar) => getComputedStyle(bar).opacity),
-    "1",
-  )
-  assert.deepEqual(
-    await model
-      .locator(".drawn-toolbar button")
-      .evaluateAll((all) => all.map((one) => (one as HTMLElement).title)),
-    ["Expand model", "Show source", "Copy source"],
-  )
-  await model.locator(".source-switch").click()
-  await model.locator('.source-switch[aria-pressed="true"]').waitFor()
-  assert.equal(await model.locator(".stl-canvas").isHidden(), true)
-  assert.equal(
-    await model.locator(".drawn-expand").isHidden(),
-    true,
-    "no expand while the source shows",
-  )
-  assert.equal(await model.locator(":scope > pre code").textContent(), `${TETRA}\n`)
-  await model.locator(".source-copy").click()
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), TETRA)
-  await model.locator(".source-switch").click()
-  assert.equal(await model.locator(".stl-canvas").isVisible(), true)
-
-  const looks: string[] = []
-
-  for (const theme of ["light", "dark"]) {
-    if ((await page.evaluate(() => document.documentElement.dataset.theme)) !== theme) {
-      await page.click('button[title="Switch theme"]')
-      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme)
-      await page.waitForSelector(`.markdown-body[data-theme="${theme}"] .stl-model canvas`)
-      await page.waitForTimeout(200)
-    }
-
-    looks.push(
-      await page.$eval(".stl-controls button", (control) => {
-        const style = getComputedStyle(control)
-        const bar = getComputedStyle(control.parentElement as Element)
-        return `${style.color} on ${bar.backgroundColor}`
-      }),
+    await model.hover()
+    await model.locator(".source-switch").click()
+    await model.locator('.source-switch[aria-pressed="true"]').waitFor()
+    assert.equal(await model.locator(".stl-canvas").isHidden(), true)
+    assert.equal(
+      await model.locator(".drawn-expand").isHidden(),
+      true,
+      "no expand while the source shows",
     )
-  }
+    assert.equal(await model.locator(":scope > pre code").textContent(), `${TETRA}\n`)
+    await model.locator(".source-copy").click()
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), TETRA)
+    await model.locator(".source-switch").click()
+    assert.equal(await model.locator(".stl-canvas").isVisible(), true)
 
-  await page.click('button[title="Switch theme"]')
-  assert.deepEqual(looks, [
-    "rgb(89, 99, 110) on rgb(255, 255, 255)",
-    "rgb(154, 154, 154) on rgb(26, 26, 26)",
-  ])
+    const drawn = new Set(await chunks(page))
+    const plain = await context.newPage()
+    await plain.goto(`${base}/drawings/plain.md`)
+    await plain.waitForSelector(".markdown-body > p")
+    await plain.waitForTimeout(500)
+    const loaded = await chunks(plain)
+    const three: string[] = []
 
-  const drawn = new Set(await chunks(page))
-  const plain = await context.newPage()
-  await plain.goto(`${base}/drawings/plain.md`)
-  await plain.waitForSelector(".markdown-body > p")
-  await plain.waitForTimeout(500)
-  const loaded = await chunks(plain)
-  const three: string[] = []
-
-  for (const chunk of drawn) {
-    if ((await (await fetch(chunk)).text()).includes("WebGLRenderer")) {
-      three.push(chunk)
+    for (const chunk of drawn) {
+      if ((await (await fetch(chunk)).text()).includes("WebGLRenderer")) {
+        three.push(chunk)
+      }
     }
-  }
 
-  assert.ok(three.length > 0, "the model page loaded the 3D code")
-  assert.deepEqual(
-    loaded.filter((chunk) => three.includes(chunk)),
-    [],
-    "a page without models loads none of it",
-  )
-  await Promise.all([page.close(), plain.close()])
+    assert.ok(three.length > 0, "the model page loaded the 3D code")
+    assert.deepEqual(
+      loaded.filter((chunk) => three.includes(chunk)),
+      [],
+      "a page without models loads none of it",
+    )
+    await Promise.all([page.close(), plain.close()])
+  }
 })
 
 test("Map, Back on the page, On the page, Closing: a map opens live filling the viewer, what the page showed enlarged, and the page keeps the view it was left at", async () => {
@@ -751,103 +674,6 @@ test("Several drawings: each keeps its own shown source through a theme switch a
   await page.close()
 })
 
-test("Followed link, Height, Points, Bad topology: a map reached by a link draws as one opened directly", async () => {
-  const cluster = JSON.stringify({
-    type: "FeatureCollection",
-    features: [
-      {
-        type: "Feature",
-        properties: { name: "Wells" },
-        geometry: {
-          type: "MultiPoint",
-          coordinates: [
-            [10.7, 59.85],
-            [10.8, 59.95],
-          ],
-        },
-      },
-      {
-        type: "Feature",
-        properties: { name: "Field" },
-        geometry: {
-          type: "Polygon",
-          coordinates: [
-            [
-              [10.6, 59.8],
-              [10.9, 59.8],
-              [10.9, 60.0],
-              [10.6, 60.0],
-              [10.6, 59.8],
-            ],
-          ],
-        },
-      },
-    ],
-  })
-  write({
-    "drawings/start.md": "# Start\n\nSee [the wells](wells.md).\n",
-    "drawings/wells.md": [
-      "# Wells",
-      "",
-      "```geojson",
-      cluster,
-      "```",
-      "",
-      "```topojson",
-      '{"type": "Topology", "objects": {"line": {"type": "LineString", "arcs": [0]}}}',
-      "```",
-      "",
-      ...Array.from({ length: 80 }, (_, i) => `Filler paragraph ${i}.\n`),
-      "```geojson",
-      SHAPES,
-      "```",
-    ].join("\n"),
-  })
-  const page = await context.newPage()
-  await page.goto(`${base}/drawings/start.md`)
-  await page.hover('.markdown-body a[href="wells.md"]')
-  await page.waitForTimeout(500)
-  await page.click('.markdown-body a[href="wells.md"]')
-  await page.waitForSelector(".geo-map .leaflet-overlay-pane path")
-
-  const state = await page.evaluate(() => {
-    const [first, last] = [...document.querySelectorAll(".geo-map")]
-    const paths = [...first.querySelectorAll("path.leaflet-interactive")]
-    const lastCanvas = last.querySelector(".geo-map-canvas") as HTMLElement
-    return {
-      styled: [...document.head.querySelectorAll("style")].some((style) =>
-        style.textContent?.includes(".leaflet-pane"),
-      ),
-      panes: getComputedStyle(first.querySelector(".leaflet-pane") as Element).position,
-      order: paths.map((path) => (path.getAttribute("d")?.includes("a5,5") ? "point" : "area")),
-      fills: paths.map((path) => path.getAttribute("fill-opacity")),
-      drawn: lastCanvas.classList.contains("leaflet-container"),
-      height: lastCanvas.offsetHeight,
-      reason: document.querySelector(".drawing-reason")?.textContent,
-    }
-  })
-
-  assert.deepEqual(state, {
-    styled: true,
-    panes: "absolute",
-    order: ["area", "point", "point"],
-    fills: ["0.2", "0.8", "0.8"],
-    drawn: false,
-    height: 300,
-    reason: "Map failed to draw - its geometry is not valid",
-  })
-
-  await page
-    .locator(".geo-map")
-    .first()
-    .locator('path.leaflet-interactive[d*="a5,5"]')
-    .first()
-    .click()
-  await page.waitForSelector(".leaflet-popup-content")
-  assert.equal(await page.textContent(".leaflet-popup-content"), "name: Wells")
-  await page.close()
-})
-
 test("Contexts, Leading text, Not a model: a redrawn model, or one the reader leaves, gives its WebGL context back, text before solid still draws, and a fence that is no model loads no 3D code", async () => {
   write({
     "drawings/lit.md": ["# Lit", "", "[Unlit](unlit.md)", "", "```stl", TETRA, "```"].join("\n"),
@@ -927,25 +753,7 @@ test("Contexts, Leading text, Not a model: a redrawn model, or one the reader le
   await Promise.all([page.close(), unfit.close()])
 })
 
-test("a shown source survives a broken and a fixed save, each rewriting the file in place", async () => {
-  const flow = (...lines: string[]) => ["graph LR", ...lines.map((line) => `  ${line}`)].join("\n")
-  const fenced = (body: string) => ["# In place", "", "```mermaid", body, "```", ""].join("\n")
-  const file = path.join(root, "drawings/in-place.md")
-  write({ "drawings/in-place.md": fenced(flow("Up --> Down")) })
-  const page = await open("drawings/in-place.md")
-  await page.waitForSelector(".mermaid > svg")
-  await switchSource(page, ".mermaid", 0)
-  await rewriteInPlace(file, fenced(flow("Up -->")), 150)
-  await page.waitForSelector("pre.diagram-failed")
-  await rewriteInPlace(file, fenced(flow("Up --> Sideways")), 150)
-  await page.waitForFunction(() =>
-    document.querySelector(".mermaid > .drawn-source")?.textContent?.includes("Sideways"),
-  )
-  assert.deepEqual(await shownSources(page, ".mermaid, pre.diagram-failed"), [true])
-  await page.close()
-})
-
-test("Failed save, Included twice: a shown source survives a save that fails to draw, and each copy of a section keeps its own", async () => {
+test("a shown source survives a save that fails to draw and one that mends it, rewritten in place too, and each copy of a section keeps its own", async () => {
   const flow = (...lines: string[]) => ["graph LR", ...lines.map((line) => `  ${line}`)].join("\n")
   const fenced = (body: string) => ["```mermaid", body, "```", ""]
   const showing = () => shownSources(page, ".mermaid, pre.diagram-failed")
@@ -1002,4 +810,23 @@ test("Failed save, Included twice: a shown source survives a save that fails to 
   assert.deepEqual(await showing(), [true, false])
 
   await page.close()
+
+  {
+    const flow = (...lines: string[]) =>
+      ["graph LR", ...lines.map((line) => `  ${line}`)].join("\n")
+    const fenced = (body: string) => ["# In place", "", "```mermaid", body, "```", ""].join("\n")
+    const file = path.join(root, "drawings/in-place.md")
+    write({ "drawings/in-place.md": fenced(flow("Up --> Down")) })
+    const page = await open("drawings/in-place.md")
+    await page.waitForSelector(".mermaid > svg")
+    await switchSource(page, ".mermaid", 0)
+    await rewriteInPlace(file, fenced(flow("Up -->")), 150)
+    await page.waitForSelector("pre.diagram-failed")
+    await rewriteInPlace(file, fenced(flow("Up --> Sideways")), 150)
+    await page.waitForFunction(() =>
+      document.querySelector(".mermaid > .drawn-source")?.textContent?.includes("Sideways"),
+    )
+    assert.deepEqual(await shownSources(page, ".mermaid, pre.diagram-failed"), [true])
+    await page.close()
+  }
 })

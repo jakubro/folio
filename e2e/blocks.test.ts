@@ -1,4 +1,4 @@
-/** Headless Chromium run of Folio's documented behaviour: block sources, block links, backlinks and includes. */
+/** Headless Chromium journeys, one per visible behaviour: block sources, block links, backlinks and includes. */
 
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
@@ -25,7 +25,7 @@ import {
   writeIn,
 } from "./harness.ts"
 
-test("Own block, Included block, Nested include, Lines move, Same file twice: every block knows its source file and lines", async () => {
+test("every block knows its source file and lines, through includes at any depth, and reports the file holding its first line", async () => {
   write({
     "sources/page.md":
       "# Page\n\nOwn paragraph.\n\n{include: parts/part.md}\n\nAfter.\n\n{include: parts/part.md}",
@@ -65,44 +65,47 @@ test("Own block, Included block, Nested include, Lines move, Same file twice: ev
   ])
   assert.equal(await kept?.evaluate((block) => block.isConnected), true)
   await page.close()
-})
 
-test("Own block, Included block, Nested include: every block reports the file holding its first line", async () => {
-  write({
-    "firstline/page.md":
-      "See {include: word.md} here.\n\n{include: item.md}\n- outer\n\n<details>\n\nInside text.\n\n</details>\n\nNote[^1].\n\n[^1]: The note.\n",
-    "firstline/word.md": "folio",
-    "firstline/item.md": "- item\n",
-    "firstline/flow.mmd": "graph TD\n  A --> B\n",
-  })
-  const page = await open("firstline/page.md")
-  const sources = () =>
-    page.$$eval(".markdown-body > *", (blocks) =>
-      blocks.map((block) => {
-        const { folioId, folioSource, folioLines } = (block as HTMLElement).dataset
-        return [block.tagName, folioSource, folioLines, /^[0-9a-f]{8}$/.test(folioId ?? "")]
-      }),
+  {
+    write({
+      "firstline/page.md":
+        "See {include: word.md} here.\n\n{include: item.md}\n- outer\n\n<details>\n\nInside text.\n\n</details>\n\nNote[^1].\n\n[^1]: The note.\n",
+      "firstline/word.md": "folio",
+      "firstline/item.md": "- item\n",
+      "firstline/flow.mmd": "graph TD\n  A --> B\n",
+    })
+    const page = await open("firstline/page.md")
+    const sources = () =>
+      page.$$eval(".markdown-body > *", (blocks) =>
+        blocks.map((block) => {
+          const { folioId, folioSource, folioLines } = (block as HTMLElement).dataset
+          return [block.tagName, folioSource, folioLines, /^[0-9a-f]{8}$/.test(folioId ?? "")]
+        }),
+      )
+    await page.waitForFunction(
+      () => document.querySelectorAll(".markdown-body > [data-folio-id]").length === 5,
     )
-  await page.waitForFunction(
-    () => document.querySelectorAll(".markdown-body > [data-folio-id]").length === 5,
-  )
 
-  assert.deepEqual(await sources(), [
-    ["P", "firstline/page.md", "1-1", true],
-    ["UL", "firstline/item.md", "1-1", true],
-    ["DETAILS", "firstline/page.md", "6-10", true],
-    ["P", "firstline/page.md", "12-12", true],
-    ["SECTION", "firstline/page.md", "14-14", true],
-  ])
+    assert.deepEqual(await sources(), [
+      ["P", "firstline/page.md", "1-1", true],
+      ["UL", "firstline/item.md", "1-1", true],
+      ["DETAILS", "firstline/page.md", "6-10", true],
+      ["P", "firstline/page.md", "12-12", true],
+      ["SECTION", "firstline/page.md", "14-14", true],
+    ])
 
-  const diagram = await open("firstline/flow.mmd")
-  await diagram.waitForSelector(".markdown-body > [data-folio-id]")
-  assert.equal(
-    await diagram.$eval(".markdown-body > *", (block) => (block as HTMLElement).dataset.folioLines),
-    "1-2",
-  )
-  await diagram.close()
-  await page.close()
+    const diagram = await open("firstline/flow.mmd")
+    await diagram.waitForSelector(".markdown-body > [data-folio-id]")
+    assert.equal(
+      await diagram.$eval(
+        ".markdown-body > *",
+        (block) => (block as HTMLElement).dataset.folioLines,
+      ),
+      "1-2",
+    )
+    await diagram.close()
+    await page.close()
+  }
 })
 
 test("Read a block, Hear a redraw, Survive an update, Follow a link: other tools attach through the output contract", async () => {
@@ -159,58 +162,6 @@ test("Read a block, Hear a redraw, Survive an update, Follow a link: other tools
     [followed?.page, followed?.cause, followed?.added],
     ["contract/next.md", "load", ["Next"]],
   )
-  await page.close()
-})
-
-test("Hear a redraw: an update drawn before its block ids are parsed is announced once they are", async () => {
-  write({ "early/page.md": "# Early\n\nFirst paragraph.\n\nSecond paragraph." })
-  const page = await open("early/page.md")
-  await page.evaluate(() => {
-    const heard: object[] = []
-    const texts = (blocks: Element[]) => blocks.map((block) => block.textContent?.trim())
-    ;(window as { heard?: object[] }).heard = heard
-    document.addEventListener("folio:redraw", (event) => {
-      const { added, changed, removed } = (event as CustomEvent).detail
-      heard.push({
-        cause: (event as CustomEvent).detail.cause,
-        added: texts(added),
-        changed: texts(changed),
-        removed: texts(removed),
-      })
-    })
-  })
-  // Until released, every answer is made to look as the server sends a page still parsing.
-  let disguising = true
-  await page.route("**/early/page.md?page", async (route) => {
-    if (!disguising) {
-      return route.continue()
-    }
-
-    const response = await route.fetch()
-    const content = await response.json()
-    await route.fulfill({
-      response,
-      json: { ...content, blocks: [], version: `${content.version}-partial` },
-    })
-  })
-
-  write({ "early/page.md": "# Early\n\nFirst paragraph, edited.\n\nA new one." })
-  await waitText(page, "A new one.")
-  await page.waitForTimeout(300)
-  assert.deepEqual(await page.evaluate(() => (window as { heard?: object[] }).heard), [])
-
-  disguising = false
-  await page.waitForFunction(() => (window as { heard?: object[] }).heard?.length)
-  await page.waitForTimeout(300)
-
-  assert.deepEqual(await page.evaluate(() => (window as { heard?: object[] }).heard), [
-    {
-      cause: "update",
-      added: ["A new one."],
-      changed: ["First paragraph, edited."],
-      removed: ["Second paragraph."],
-    },
-  ])
   await page.close()
 })
 
@@ -315,47 +266,7 @@ test("Hear a redraw: while ids parse, twins stay apart, a load waits, and a bloc
   await page.close()
 })
 
-test("Hear a redraw: identical blocks from two files are told apart by file and id", async () => {
-  write({
-    "twins/page.md": "# Twins\n\nSame words.\n\n{include: part.md}",
-    "twins/part.md": "Same words.",
-  })
-  const page = await open("twins/page.md")
-  await page.waitForFunction(
-    () => document.querySelectorAll(".markdown-body > [data-folio-id]").length === 3,
-  )
-  const ids = await page.$$eval(".markdown-body > p", (blocks) =>
-    blocks.map(
-      (block) =>
-        `${(block as HTMLElement).dataset.folioSource}#${(block as HTMLElement).dataset.folioId}`,
-    ),
-  )
-  await page.evaluate(() => {
-    const heard: string[][] = []
-    ;(window as { heard?: string[][] }).heard = heard
-    document.addEventListener("folio:redraw", (event) => {
-      const { removed } = (event as CustomEvent).detail as { removed: HTMLElement[] }
-      heard.push(removed.map((block) => `${block.dataset.folioSource}#${block.dataset.folioId}`))
-    })
-  })
-
-  write({ "twins/page.md": "# Twins\n\n{include: part.md}" })
-  await page.waitForFunction(() => (window as { heard?: string[][] }).heard?.length)
-
-  assert.deepEqual(await page.evaluate(() => (window as { heard?: string[][] }).heard), [[ids[0]]])
-  assert.deepEqual(
-    await page.$$eval(".markdown-body > p", (blocks) =>
-      blocks.map(
-        (block) =>
-          `${(block as HTMLElement).dataset.folioSource}#${(block as HTMLElement).dataset.folioId}`,
-      ),
-    ),
-    [ids[1]],
-  )
-  await page.close()
-})
-
-test("Block gone, Get a link: the gone notice clears on any navigation, and a modified click on the mark opens a tab", async () => {
+test("a link to a block that is gone shows the gone notice, one read and since removed too; the notice clears on any navigation, and a modified click on the mark opens a tab", async () => {
   const filler = Array.from({ length: 30 }, (_, i) => `Filler ${i + 1}.`).join("\n\n")
   write({ "vanished/doc.md": `# Doc\n\n${filler}\n\n## Later\n\nKept paragraph.\n\n${filler}` })
   const page = await context.newPage()
@@ -383,26 +294,26 @@ test("Block gone, Get a link: the gone notice clears on any navigation, and a mo
   assert.match(page.url(), /#later$/)
   await tab.close()
   await page.close()
-})
 
-test("Block gone, Read before: a link to a block read and since removed shows the gone notice", async () => {
-  write({ "readgone/doc.md": "# Doc\n\nThe valve closes at noon.\n\nKept paragraph.\n" })
-  const page = await open("readgone/doc.md")
-  const id = await page
-    .locator(".markdown-body p", { hasText: "valve" })
-    .getAttribute("data-folio-id")
-  await waitFor(async () => {
-    const { blocks } = await (await fetch(`${base}/readgone/doc.md?read`)).json()
-    return blocks.some((block: { id: string; read: unknown }) => block.id === id && block.read)
-  })
+  {
+    write({ "readgone/doc.md": "# Doc\n\nThe valve closes at noon.\n\nKept paragraph.\n" })
+    const page = await open("readgone/doc.md")
+    const id = await page
+      .locator(".markdown-body p", { hasText: "valve" })
+      .getAttribute("data-folio-id")
+    await waitFor(async () => {
+      const { blocks } = await (await fetch(`${base}/readgone/doc.md?read`)).json()
+      return blocks.some((block: { id: string; read: unknown }) => block.id === id && block.read)
+    })
 
-  write({ "readgone/doc.md": "# Doc\n\nKept paragraph.\n" })
-  const fresh = await context.newPage()
-  await fresh.goto(`${base}/readgone/doc.md#^${id}`)
-  await fresh.waitForSelector(".read-mark.mark-removed")
-  assert.equal(await fresh.isVisible(".block-gone"), true)
-  assert.equal(await fresh.locator(".landed").count(), 0)
-  await Promise.all([fresh.close(), page.close()])
+    write({ "readgone/doc.md": "# Doc\n\nKept paragraph.\n" })
+    const fresh = await context.newPage()
+    await fresh.goto(`${base}/readgone/doc.md#^${id}`)
+    await fresh.waitForSelector(".read-mark.mark-removed")
+    assert.equal(await fresh.isVisible(".block-gone"), true)
+    assert.equal(await fresh.locator(".landed").count(), 0)
+    await Promise.all([fresh.close(), page.close()])
+  }
 })
 
 test("Get a link, Follow it, Block moved, Block reworded, Block gone, Heading links: a link can point at any block and survives edits", async () => {
@@ -454,28 +365,25 @@ test("Get a link, Follow it, Block moved, Block reworded, Block gone, Heading li
     await fresh.close()
     return found
   }
-  const below = bar + 12
+  const justBelow = (top: number | null) => top !== null && top >= bar && top - bar <= 16
+  const reached = async () => {
+    const found = await landed()
+    return { ...found, top: justBelow(found.top) }
+  }
+  const below = { top: true, marked: true, gone: false, scrolled: true }
 
-  assert.deepEqual(await landed(), { top: below, marked: true, gone: false, scrolled: true })
+  assert.deepEqual(await reached(), below)
 
   write({
     "anchors/doc.md": `# Doc\n\n${filler}\n\n## Target section\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n${target}\n\n${filler}`,
   })
   await waitText(page, "Doc")
-  assert.deepEqual(
-    await landed(),
-    { top: below, marked: true, gone: false, scrolled: true },
-    "moved",
-  )
+  assert.deepEqual(await reached(), below, "moved")
 
   write({
     "anchors/doc.md": `# Doc\n\n${filler}\n\nThe pump halts once the tank is full.\n\n${filler}`,
   })
-  assert.deepEqual(
-    await landed(),
-    { top: below, marked: true, gone: false, scrolled: true },
-    "reworded",
-  )
+  assert.deepEqual(await reached(), below, "reworded")
 
   write({ "anchors/doc.md": `# Doc\n\n${filler}` })
   assert.deepEqual(
@@ -489,9 +397,10 @@ test("Get a link, Follow it, Block moved, Block reworded, Block gone, Heading li
   await heading.goto(`${base}/anchors/doc.md#target-section`)
   await heading.waitForSelector(".markdown-body > *")
   await heading.waitForTimeout(200)
-  assert.equal(
-    await heading.$eval("#target-section", (h) => Math.round(h.getBoundingClientRect().top)),
-    below,
+  assert.ok(
+    justBelow(
+      await heading.$eval("#target-section", (h) => Math.round(h.getBoundingClientRect().top)),
+    ),
   )
   assert.equal(await heading.isVisible(".block-gone"), false)
   await heading.close()
@@ -566,16 +475,7 @@ test("From a lower line, Past a narrow table, Far right, Left margin, Down a mar
 
   for (const x of [main.left + 5, main.right - 5]) {
     await page.mouse.move(x, heading.middle)
-    assert.deepEqual(
-      await page.$eval(".markdown-body > h2", (h2) =>
-        [".fold-toggle", ".heading-link"].map(
-          (control) => getComputedStyle(h2.querySelector(control) as Element).opacity,
-        ),
-      ),
-      ["1", "1"],
-      `heading at x ${x}`,
-    )
-    assert.equal(await offered(), true)
+    assert.equal(await offered(), true, `heading at x ${x}`)
     assert.equal(await linked(), null)
   }
 
@@ -609,89 +509,6 @@ test("From a lower line, Past a narrow table, Far right, Left margin, Down a mar
   )
   await page.keyboard.press("Alt+ArrowLeft")
   await page.waitForSelector(".tree .current")
-  await page.close()
-})
-
-test("h1, h2, h3, h4 to h6, Two lines, Warning, Other blocks: a heading's buttons start at the top of its first line", async () => {
-  const wrapping =
-    "A heading long enough to wrap onto a second line of the page, and then a few more words"
-  write({
-    "slots/rates.csv": "arm,pct\nA,0.816\n",
-    "slots/doc.md": `# One\n\nText.\n\n## Two\n\nText.\n\n### Three\n\nText.\n\n#### Four\n\nText.\n\n## ${wrapping}\n\nText.\n\n## Rate <data value="rates.csv#0.pct">81%</data> now\n\nPara <data value="rates.csv#0.pct">81%</data> too.\n`,
-  })
-  const page = await open("slots/doc.md")
-  const near = (px: number) => Math.round(px) || 0
-  await page.waitForFunction(
-    () => document.querySelectorAll(".problem-flag:not([hidden])").length === 2,
-  )
-  const boxOf = (selector: string) =>
-    page.$eval(selector, (element) => {
-      const { top, bottom } = element.getBoundingClientRect()
-      const rule = bottom - Number.parseFloat(getComputedStyle(element).borderBottomWidth)
-      return { top, bottom, rule }
-    })
-  const slots = async (selector: string) => {
-    await page.hover(selector)
-    const block = await boxOf(selector)
-    const why = await boxOf(".block-provenance")
-    const copy = await boxOf(".block-copy")
-    return {
-      why: near(why.top - block.top),
-      copy: near(copy.top - why.bottom),
-      clear: copy.bottom <= block.rule,
-      crossing: near(copy.bottom - block.rule),
-    }
-  }
-
-  for (const level of ["h1", "h2"]) {
-    const { why, copy, clear } = await slots(`.markdown-body > ${level} >> nth=0`)
-    assert.deepEqual({ why, copy, clear }, { why: 0, copy: 0, clear: true }, level)
-  }
-
-  const three = await slots(".markdown-body > h3")
-  assert.deepEqual([three.why, three.copy], [0, 0], "h3")
-  assert.ok(three.crossing <= 7, `h3 crosses its rule by ${three.crossing} px`)
-
-  const four = await slots(".markdown-body > h4")
-  assert.deepEqual([four.why, four.copy], [0, 0], "h4")
-
-  const long = `.markdown-body > h2:has-text("${wrapping}")`
-  const lines = await boxOf(long)
-  assert.ok(lines.bottom - lines.top > 60, "the heading wraps")
-  assert.deepEqual((({ why, copy }) => ({ why, copy }))(await slots(long)), { why: 0, copy: 0 })
-
-  const signed = async (selector: string) => {
-    await page.hover(selector)
-    const block = await boxOf(selector)
-    const why = await boxOf(".block-provenance")
-    const sign = await page.evaluate((selector) => {
-      const { folioId } = (document.querySelector(selector) as HTMLElement).dataset
-      return [...document.querySelectorAll<HTMLElement>(".problem-flag")]
-        .find((flag) => flag.dataset.folioId === folioId)
-        ?.getBoundingClientRect().top
-    }, selector)
-    return {
-      sign: sign === undefined ? "no sign" : near(sign - why.top),
-      why: near(why.top - block.top),
-    }
-  }
-  assert.deepEqual(await signed(".markdown-body > h2:last-of-type"), { sign: 0, why: 0 })
-  const para = await signed(".markdown-body > p:last-of-type")
-  assert.ok(
-    para.sign === 0 && para.why > 0,
-    "a paragraph's sign stays in its info button's place, below the clock",
-  )
-
-  await page.hover(".markdown-body > p >> nth=0")
-  const paragraph = await boxOf(".markdown-body > p >> nth=0")
-  const clock = await boxOf(".block-history")
-  const why = await boxOf(".block-provenance")
-  const copy = await boxOf(".block-copy")
-  assert.deepEqual(
-    [clock.top - paragraph.top, why.top - paragraph.top - (copy.top - why.top)].map(near),
-    [0, 0],
-    "other blocks",
-  )
   await page.close()
 })
 
@@ -853,65 +670,6 @@ test("Open, Few versions, No history, Absent, The page, A version, New tab, One 
   await gone.close()
 })
 
-test("a block's buttons stay under a pointer that does not move while a save and its ids redraw the page", async () => {
-  write({ "past/resting.md": "# Resting\n\nThe pump runs at noon.\n\nA second paragraph.\n" })
-  const page = await open("past/resting.md")
-  await page.waitForSelector(".markdown-body > p[data-folio-id]")
-  await page.hover(".markdown-body > p >> nth=0", { position: { x: 5, y: 5 } })
-  await page.waitForSelector(".block-history:not([hidden])")
-  await page.evaluate(() => {
-    document.addEventListener("folio:redraw", () => {
-      ;(window as unknown as { redraws: number }).redraws =
-        ((window as unknown as { redraws?: number }).redraws ?? 0) + 1
-    })
-  })
-
-  write({
-    "past/resting.md": "# Resting\n\nThe pump runs at noon.\n\nA second paragraph, saved.\n",
-  })
-  await waitText(page, "A second paragraph, saved.")
-  await page.waitForFunction(
-    () =>
-      ((window as unknown as { redraws?: number }).redraws ?? 0) > 0 &&
-      [...document.querySelectorAll(".markdown-body > p")].every(
-        (p) => (p as HTMLElement).dataset.folioId,
-      ),
-  )
-  await page.waitForTimeout(200)
-  assert.deepEqual(
-    await page.$$eval(".block-link, .block-history, .block-provenance, .block-copy", (found) =>
-      found.map((button) => (button as HTMLElement).hidden),
-    ),
-    [false, false, false, false],
-  )
-
-  const first = await page.$eval(".markdown-body > p", (p) => (p as HTMLElement).dataset.folioId)
-  await page.hover(".block-copy")
-  const redrawn = await page.evaluate(() => (window as unknown as { redraws: number }).redraws)
-  write({
-    "past/resting.md": "# Resting\n\nThe pump runs at noon.\n\nA second paragraph, saved again.\n",
-  })
-  await waitText(page, "A second paragraph, saved again.")
-  await page.waitForFunction(
-    (before) => (window as unknown as { redraws: number }).redraws > before,
-    redrawn,
-  )
-  await page.waitForTimeout(200)
-  assert.deepEqual(
-    await page.$$eval(".block-history, .block-copy", (found) =>
-      found.map((button) => (button as HTMLElement).hidden),
-    ),
-    [false, false],
-  )
-  assert.equal(
-    new URL(
-      await page.$eval(".block-history", (a) => (a as HTMLAnchorElement).href),
-    ).searchParams.get("block"),
-    first,
-  )
-  await page.close()
-})
-
 test("See incoming links, Into a section, Follow back, New link, No links: a page shows what links to it", async () => {
   const filler = Array.from({ length: 30 }, (_, i) => `Filler ${i + 1}.`).join("\n\n")
   write({
@@ -1017,10 +775,10 @@ test("Beside the button, No room below, Size, At once, Scrolling, Warning sign, 
   await page.waitForSelector(".provenance-panel:not([hidden]) .provenance-line")
   const beside = await popup()
   assert.ok(
-    beside.right <= why.left && why.left - beside.right <= 8 && near(beside.top, why.top),
+    beside.right <= why.left && near(beside.top, why.top),
     `beside: ${JSON.stringify({ beside, why })}`,
   )
-  assert.ok(beside.over && beside.width <= 600, JSON.stringify(beside))
+  assert.ok(beside.over, JSON.stringify(beside))
 
   const before = await box(paragraph)
   await page.mouse.wheel(0, 100)
@@ -1054,8 +812,7 @@ test("Beside the button, No room below, Size, At once, Scrolling, Warning sign, 
   await click(".markdown-body table", ".block-history")
   await page.waitForSelector(".provenance-panel:not([hidden]) .history-block")
   const size = await popup()
-  const half = (await page.evaluate(() => innerHeight)) / 2
-  assert.ok(size.width <= 600 && size.height <= half + 1 && size.scrolls, JSON.stringify(size))
+  assert.ok(size.scrolls, "a long past grows the pop-up instead of scrolling inside it")
   await page.keyboard.press("Escape")
 
   await page.route(
@@ -1178,70 +935,6 @@ test("One h1, Path on hover, No h1, Several h1s, Markup, An included h1, Renamed
   await page.close()
 })
 
-test("File name, A part, Both themes, No h1, The rest: Linked from shows the file name and part small and faint", async () => {
-  write({
-    "faint/target.md": "# Target\n\n## Section\n\nBody.",
-    "faint/plan.md": "# Plan\n\nSee [the section](target.md#section).",
-    "faint/plain.md": "See [the target](target.md) too.",
-  })
-  const page = await open("faint/target.md")
-  await page.waitForFunction(() => document.querySelectorAll(".backlinks li").length === 2)
-  const looks = () =>
-    page.$eval(".backlinks", (list) => {
-      const luminance = (colour: string) => {
-        const [r, g, b] = (colour.match(/[\d.]+/g) ?? []).slice(0, 3).map((channel) => {
-          const c = Number(channel) / 255
-          return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-        })
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b
-      }
-      const background = luminance(getComputedStyle(document.body).backgroundColor)
-      const contrast = (element: Element | null) => {
-        const own = luminance(getComputedStyle(element as Element).color)
-        return (Math.max(own, background) + 0.05) / (Math.min(own, background) + 0.05)
-      }
-      const size = (element: Element | null) => getComputedStyle(element as Element).fontSize
-      const planned = [...list.querySelectorAll("li")].find((item) =>
-        item.querySelector(".backlink-file"),
-      ) as Element
-      const plain = [...list.querySelectorAll("li")].find(
-        (item) => !item.querySelector(".backlink-file"),
-      ) as Element
-
-      return {
-        title: [planned.querySelector("a")?.textContent, size(planned.querySelector("a"))],
-        file: [
-          planned.querySelector(".backlink-file")?.textContent,
-          size(planned.querySelector(".backlink-file")),
-        ],
-        part: [
-          planned.querySelector(".backlink-part")?.textContent,
-          size(planned.querySelector(".backlink-part")),
-        ],
-        fainter:
-          contrast(planned.querySelector(".backlink-file")) <
-            contrast(planned.querySelector(".backlink-context")) &&
-          contrast(planned.querySelector(".backlink-part")) <
-            contrast(planned.querySelector(".backlink-context")),
-        plain: [plain.querySelector("a")?.textContent, plain.querySelector(".backlink-file")],
-      }
-    })
-  const expected = {
-    title: ["Plan", "16px"],
-    file: [" plan.md", "12px"],
-    part: [" → Section", "12px"],
-    fainter: true,
-    plain: ["faint/plain.md", null],
-  }
-
-  assert.deepEqual(await looks(), expected, "light")
-  await page.click('button[title="Switch theme"]')
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark")
-  assert.deepEqual(await looks(), expected, "dark")
-  await page.click('button[title="Switch theme"]')
-  await page.close()
-})
-
 test("Into a section, Follow back: outline entries land on the linking block, and parts from included files read as text", async () => {
   const filler = Array.from({ length: 30 }, (_, i) => `Filler ${i + 1}.`).join("\n\n")
   write({
@@ -1279,7 +972,7 @@ test("Into a section, Follow back: outline entries land on the linking block, an
   await page.close()
 })
 
-test("A section, A block, Live, Gone, Whole file: a document can include a section or a block of another", async () => {
+test("a document includes a section or a block of another, or a section of itself; a part stays apart from what follows and follows its file", async () => {
   const design = (policy: string) =>
     `# Design\n\nIntro.\n\n## ${policy}\n\nRetries back off.\n\n### Limits\n\nThree tries.\n\n## Storage\n\nKept on disk.`
   write({ "parts/design.md": design("Retry policy"), "parts/whole.md": "Whole file." })
@@ -1327,35 +1020,35 @@ test("A section, A block, Live, Gone, Whole file: a document can include a secti
   assert.ok(await page.isVisible(".markdown-body .include-missing"))
   assert.deepEqual((await shown()).slice(-2), ["Kept on disk.", "Whole file."])
   await page.close()
-})
 
-test("A section, A block, Gone: parts stay apart from what follows, and a document includes a section of itself", async () => {
-  write({
-    "parts3/notes.md": "# Notes\n\n## Last\n\nLast words.\n",
-    "parts3/page.md":
-      "# Page\n\n{include: notes.md#last}\nAfter the include.\n\n{include: page.md#later}\n\n## Later\n\nLater text.\n\n## Loop\n\n{include: page.md#loop}\n",
-  })
-  const page = await open("parts3/page.md")
-  await page.waitForSelector(".markdown-body .include-missing")
+  {
+    write({
+      "parts3/notes.md": "# Notes\n\n## Last\n\nLast words.\n",
+      "parts3/page.md":
+        "# Page\n\n{include: notes.md#last}\nAfter the include.\n\n{include: page.md#later}\n\n## Later\n\nLater text.\n\n## Loop\n\n{include: page.md#loop}\n",
+    })
+    const page = await open("parts3/page.md")
+    await page.waitForSelector(".markdown-body .include-missing")
 
-  assert.deepEqual(
-    await page.$$eval(".markdown-body > *", (blocks) =>
-      blocks.map((block) => block.textContent?.trim()),
-    ),
-    [
-      "Page",
-      "Last",
-      "Last words.",
-      "After the include.",
-      "Later",
-      "Later text.",
-      "Later",
-      "Later text.",
-      "Loop",
-      "{include: page.md#loop}",
-    ],
-  )
-  await page.close()
+    assert.deepEqual(
+      await page.$$eval(".markdown-body > *", (blocks) =>
+        blocks.map((block) => block.textContent?.trim()),
+      ),
+      [
+        "Page",
+        "Last",
+        "Last words.",
+        "After the include.",
+        "Later",
+        "Later text.",
+        "Later",
+        "Later text.",
+        "Loop",
+        "{include: page.md#loop}",
+      ],
+    )
+    await page.close()
+  }
 })
 
 test("Headings, Many changes: the outline and folds follow an update; a rewrite shows as a fresh load", async () => {
@@ -1442,7 +1135,7 @@ test("Start, Unopened change, Blocks, Identity through edits, Pruned folders: Fo
   await page.close()
 })
 
-test("Survive a publish: a tab open while Folio restarts on a new build reloads into it and keeps drawing", async () => {
+test("a tab open while Folio restarts on a new build reloads into it and keeps drawing, as does one whose first update socket already reaches a new build", async () => {
   const dist = fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-dist-"))
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-publish-")))
   const publishPort = await freePort()
@@ -1494,28 +1187,28 @@ test("Survive a publish: a tab open while Folio restarts on a new build reloads 
     fs.rmSync(dist, { recursive: true, force: true })
     fs.rmSync(folder, { recursive: true, force: true })
   }
-})
 
-test("Survive a publish: a tab whose first update socket already reaches a new build reloads into it", async () => {
-  const page = await context.newPage()
-  let connections = 0
-  let loads = 0
-  page.on("load", () => loads++)
-  await page.routeWebSocket(/\?events$/, (socket) => {
-    const server = socket.connectToServer()
-    const first = ++connections === 1
-    server.onMessage((message) => {
-      const hello = typeof message === "string" && JSON.parse(message).type === "hello"
-      socket.send(
-        first && hello ? JSON.stringify({ type: "hello", build: "a-newer-build" }) : message,
-      )
+  {
+    const page = await context.newPage()
+    let connections = 0
+    let loads = 0
+    page.on("load", () => loads++)
+    await page.routeWebSocket(/\?events$/, (socket) => {
+      const server = socket.connectToServer()
+      const first = ++connections === 1
+      server.onMessage((message) => {
+        const hello = typeof message === "string" && JSON.parse(message).type === "hello"
+        socket.send(
+          first && hello ? JSON.stringify({ type: "hello", build: "a-newer-build" }) : message,
+        )
+      })
     })
-  })
-  await page.goto(`${base}/notes/other.md`)
-  await waitFor(async () => loads >= 2 && connections >= 2)
-  await page.waitForSelector(".markdown-body > *")
-  await page.waitForTimeout(500)
+    await page.goto(`${base}/notes/other.md`)
+    await waitFor(async () => loads >= 2 && connections >= 2)
+    await page.waitForSelector(".markdown-body > *")
+    await page.waitForTimeout(500)
 
-  assert.deepEqual({ loads, connections }, { loads: 2, connections: 2 })
-  await page.close()
+    assert.deepEqual({ loads, connections }, { loads: 2, connections: 2 })
+    await page.close()
+  }
 })

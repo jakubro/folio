@@ -6,7 +6,13 @@ import { Backlinks } from "./backlinks.ts"
 import { BlockLinks, fragmentOf, landOn } from "./blocklinks.ts"
 import { copyButton } from "./copy.ts"
 import { reconcile } from "./drawings.ts"
-import { componentVersions, embedVersions, redrawComponents, redrawEmbeds } from "./embeds.ts"
+import {
+  componentVersions,
+  embedVersions,
+  redrawComponents,
+  redrawEmbeds,
+  waitingIn,
+} from "./embeds.ts"
 import { blocksOf, foldable, foldedUnder, reveal, unfoldAll } from "./folds.ts"
 import { button, ICONS } from "./icons.ts"
 import { type Change, Live, type Subscription } from "./live.ts"
@@ -235,7 +241,7 @@ outline.onSection = (heading) => related.section(heading)
 blockLinks.copies = copies
 blockLinks.copyOf = (block) =>
   blockMarkdown(shownText(), shownBlocks(), block, (table) => tables.viewed(table))
-reading.held = (block) => marks.holding(block)
+reading.held = (block) => marks.holding(block) || waitingIn(marks.subjectOf(block) ?? block)
 reading.hidden = (block) => foldedUnder(block) !== undefined
 reading.embedsOf = (block) => embedVersions(marks.subjectOf(block) ?? block)
 reading.changedSpan = (block) => marks.changedSpan(block)
@@ -1111,6 +1117,16 @@ async function destination(url: URL): Promise<Destination | undefined> {
 let pageUpdating = Promise.resolve()
 
 async function changed(change: Change): Promise<void> {
+  // A document gone while shown follows its move; an address opened after it left says where it went.
+  if (
+    change.kind === "page" &&
+    change.path === urlPath &&
+    change.moved !== undefined &&
+    viewName !== "not-found"
+  ) {
+    return go(new URL(href(change.moved), location.href), "replace")
+  }
+
   if (
     viewName === "not-found" &&
     change.kind === "page" &&

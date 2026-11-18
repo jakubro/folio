@@ -5,6 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
 import { Data } from "../src/server/data.ts"
+import { documentsOf } from "../src/server/documents.ts"
 import { healthOf } from "../src/server/health.ts"
 import { Indexer } from "../src/server/indexer.ts"
 import { Model } from "../src/server/model.ts"
@@ -140,6 +141,51 @@ test("a marked view is written as markdown and rewritten as its result moves, no
   }
 })
 
+test("a view of a result cut short says so after its table, and stops saying it once whole", async () => {
+  const many = (rows: number) => `n\n${Array.from({ length: rows }, (_, at) => at).join("\n")}\n`
+  const { model, data, saved, read, write } = await served({
+    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: views/**")}\n`,
+    "views/rows.md":
+      "# Rows\n\n<!-- folio view: #all -->\n<!-- /folio view -->\n\n```sql query all\nselect n from 'big.csv'\n```\n",
+    "views/big.csv": many(25_000),
+  })
+  const names = ["views/rows.md"]
+  const tail = (name: string) =>
+    read(name).split("<!-- /folio view -->")[0].trimEnd().split("\n").at(-1)
+  const tableRows = (name: string) =>
+    read(name)
+      .split("\n")
+      .filter((line) => line.startsWith("| ") && !line.startsWith("| --")).length - 1
+
+  try {
+    for (let tries = 0; !names.every((name) => read(name).includes("| ---")); tries++) {
+      assert.ok(
+        tries < 1200,
+        JSON.stringify(names.map((name) => [name, read(name).length, saved.problems(name)])),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+
+    await saved.settled()
+    assert.equal(tableRows("views/rows.md"), 10_000)
+    assert.equal(tail("views/rows.md"), "The first 10000 rows of a longer result.")
+
+    write("views/big.csv", many(3))
+
+    for (let tries = 0; tableRows("views/rows.md") !== 3; tries++) {
+      assert.ok(tries < 1200, `${tableRows("views/rows.md")} rows`)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+
+    await saved.settled()
+    assert.equal(tail("views/rows.md"), "| 2 |")
+    assert.deepEqual(saved.problems("views/rows.md"), [])
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
 test("a hand edit of a view is replaced and reported until the document next changes; a broken view is left as it was", async () => {
   const { model, data, read, write, until } = await served({
     "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '**'")}\n`,
@@ -177,6 +223,72 @@ test("a hand edit of a view is replaced and reported until the document next cha
     assert.deepEqual(await views(), [
       "rota.md:5 The view #open cannot be written: No data file at missing.csv.",
     ])
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
+test("a region another program kept replacing is written again once it holds Folio's text, a later edit then only replaced", async () => {
+  const { model, data, saved, read, write, until } = await served({
+    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '**'")}\n`,
+    "rota.md": PLAN,
+    "tasks.csv": "name,size,done\nwire,3,false\n",
+  })
+  const stopped = () =>
+    saved.problems("rota.md").some(({ what }) => what.startsWith("Another program keeps replacing"))
+
+  try {
+    await until(() => read("rota.md").includes("| wire | 3 |"))
+    const written = read("rota.md")
+
+    for (const size of [301, 302, 303, 304]) {
+      write("rota.md", written.replace("| wire | 3 |", `| wire | ${size} |`))
+      await until(() => read("rota.md") === written || stopped())
+    }
+
+    assert.ok(stopped())
+    write("rota.md", written)
+    await until(() => !stopped())
+    write("rota.md", written.replace("| wire | 3 |", "| wire | 305 |"))
+    await until(() => read("rota.md") === written)
+    assert.equal(stopped(), false)
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
+test("a view over a pattern that leaves a file out is left as it was and names the file, then written once the file reads", async () => {
+  const { model, data, read, write, until } = await served({
+    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '**'")}\n`,
+    "rota.md": PLAN.replace("'tasks.csv'", "'tasks/*.json'").replace(
+      "where not done order by name",
+      "order by name",
+    ),
+    "tasks/a.json": '[{"name": "wire", "size": 3}]',
+    "tasks/b.json": '[{"name": "bolt", "size": 2}]',
+  })
+  const views = async () =>
+    (await healthOf(model, data).state()).problems
+      .filter(({ kind }) => kind === "view")
+      .map(({ what }) => what)
+
+  try {
+    await until(() => read("rota.md").includes("| bolt | 2 |"))
+    const written = read("rota.md")
+
+    write("tasks/b.json", '[{"name":')
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    assert.equal(read("rota.md"), written)
+    assert.deepEqual(
+      (await views()).map((what) => what.includes("tasks/b.json")),
+      [true],
+    )
+
+    write("tasks/b.json", '[{"name": "bolt", "size": 5}]')
+    await until(() => read("rota.md").includes("| bolt | 5 |"))
+    assert.deepEqual(await views(), [])
   } finally {
     model.close()
     await data.close()
@@ -241,7 +353,7 @@ test("an edit landing while a view's result is worked out is never written over"
   }
 })
 
-test("a declared digest is written into the folder and kept current; a new period starts a new one or moves the declared one on", async () => {
+test("a declared digest is written into the folder and kept current, a new period starting a new one or moving the declared one on; a folder that declares none has none written", async () => {
   const { root, model, data } = await servedFolder(indexer, {
     "FOLIO.md": `# Digests\n\n${fence("digests:\n  - path: digests/{week}.md\n    period: week\n  - path: today.md\n    period: day")}\n`,
     "notes/a.md": "# A\n\nFirst.\n",
@@ -289,25 +401,110 @@ test("a declared digest is written into the folder and kept current; a new perio
     model.close()
     await data.close()
   }
+
+  {
+    const { root, model, data } = await servedFolder(indexer, {
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '**'")}\n`,
+      "notes/a.md": "# A\n\n<!-- folio view: digest -->\n<!-- /folio view -->\n",
+    })
+    const saved = new Saved(model, data, 0)
+    saved.start()
+
+    try {
+      const before = (fs.readdirSync(root, { recursive: true }) as string[]).sort()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await saved.settled()
+      assert.deepEqual((fs.readdirSync(root, { recursive: true }) as string[]).sort(), before)
+      assert.match(
+        saved.problems("notes/a.md")[0]?.what ?? "",
+        /written only into a document declared under digests/,
+      )
+    } finally {
+      model.close()
+      await data.close()
+    }
+  }
 })
 
-test("a folder that declares no digest has none written", async () => {
-  const { root, model, data } = await servedFolder(indexer, {
-    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '**'")}\n`,
-    "notes/a.md": "# A\n\n<!-- folio view: digest -->\n<!-- /folio view -->\n",
-  })
-  const saved = new Saved(model, data, 0)
-  saved.start()
+test("a digest path starting with a slash is read from the served folder, declared at the root or below it", async () => {
+  const day = (() => {
+    const today = new Date()
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
+  })()
+
+  for (const declared of ["FOLIO.md", "notes/FOLIO.md"]) {
+    const { root, model, data } = await servedFolder(indexer, {
+      "FOLIO.md": "# Root\n",
+      [declared]: `# Digests\n\n${fence("digests:\n  - path: /abs/{day}.md\n    period: day")}\n`,
+      "notes/a.md": "# A\n\nFirst.\n",
+    })
+    const { read, until } = clocked(root, new Saved(model, data, 0))
+    const digest = `abs/${day}.md`
+
+    try {
+      await until(
+        () =>
+          fs.existsSync(path.join(root, digest)) &&
+          read(digest).includes("[a.md](../notes/a.md) - "),
+      )
+      assert.doesNotMatch(
+        read(digest),
+        new RegExp(`\\[${day}\\.md\\]`),
+        `${declared}: lists itself`,
+      )
+      assert.doesNotMatch(read(digest), /\]\(\.\.\/\.\./, `${declared}: a link climbs out`)
+      assert.deepEqual(
+        (await healthOf(model, data).state()).problems.filter(({ path: at }) => at === digest),
+        [],
+      )
+    } finally {
+      model.close()
+      await data.close()
+    }
+  }
+})
+
+test("no digest lists another digest or itself, whatever link leads to it", async () => {
+  const day = (() => {
+    const today = new Date()
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
+  })()
+  const { root, model, data } = await servedFolder(
+    indexer,
+    {
+      "FOLIO.md": `# Digests\n\n${fence("digests:\n  - path: linkdir/{day}.md\n    period: day\n  - path: other/{day}.md\n    period: day\n  - path: today.md\n    period: day")}\n`,
+      "realdir/kept.md": "# Kept\n",
+      "notes/a.md": "# A\n\nFirst.\n",
+      "notes/digest.md": "# Digest\n\n<!-- folio view: digest -->\n<!-- /folio view -->\n",
+      [`other/${day}.md`]: "# Digest\n\n<!-- folio view: digest -->\n<!-- /folio view -->\n",
+    },
+    (at) => {
+      fs.symlinkSync("realdir", path.join(at, "linkdir"))
+      fs.symlinkSync("notes/digest.md", path.join(at, "today.md"))
+      fs.symlinkSync(`other/${day}.md`, path.join(at, "latest.md"))
+    },
+  )
+  const { read, until } = clocked(root, new Saved(model, data, 0))
 
   try {
-    const before = (fs.readdirSync(root, { recursive: true }) as string[]).sort()
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    await saved.settled()
-    assert.deepEqual((fs.readdirSync(root, { recursive: true }) as string[]).sort(), before)
-    assert.match(
-      saved.problems("notes/a.md")[0]?.what ?? "",
-      /written only into a document declared under digests/,
+    await until(
+      () =>
+        fs.existsSync(path.join(root, `realdir/${day}.md`)) &&
+        fs.existsSync(path.join(root, `other/${day}.md`)) &&
+        read(`realdir/${day}.md`).includes("[a.md]") &&
+        read(`other/${day}.md`).includes("[a.md]") &&
+        read("notes/digest.md").includes("[a.md]"),
     )
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await until(() => true)
+
+    for (const digest of [`realdir/${day}.md`, `other/${day}.md`, "notes/digest.md"]) {
+      assert.doesNotMatch(
+        read(digest),
+        new RegExp(`\\[(?:${day}|latest|today|digest)\\.md\\]`),
+        `${digest} lists a digest`,
+      )
+    }
   } finally {
     model.close()
     await data.close()
@@ -453,7 +650,7 @@ function clocked(root: string, saved: Saved) {
   }
 }
 
-test("a view whose result moves with each of its own writes is stopped and reported, not rewritten forever", async () => {
+test("a view whose result moves with each of its own writes is stopped and reported, not rewritten forever - though each flush to disk is slow, other files keep changing, or a link to the document sits beside it", async () => {
   const { root, model, data } = await servedFolder(indexer, {
     "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '*.md'")}\n`,
     "loop.md": LOOP,
@@ -476,65 +673,265 @@ test("a view whose result moves with each of its own writes is stopped and repor
     model.close()
     await data.close()
   }
+
+  {
+    const { root, model, data } = await servedFolder(indexer, {
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '*.md'")}\n`,
+      "loop.md": LOOP,
+    })
+    fs.symlinkSync("loop.md", path.join(root, "loop.txt"))
+    const saved = new Saved(model, data, 0)
+    saved.start()
+
+    try {
+      for (let tries = 0; saved.problems("loop.md").length === 0; tries++) {
+        assert.ok(
+          tries < 400,
+          `the view never stopped: ${fs.readFileSync(path.join(root, "loop.md"), "utf8").match(/\| (\d+) \|/)?.[1]}`,
+        )
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+
+      assert.match(saved.problems("loop.md")[0].what, /changes with every write into this document/)
+    } finally {
+      model.close()
+      await data.close()
+    }
+  }
+
+  {
+    const { root, model, data } = await servedFolder(indexer, {
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: 'v/*.md'")}\n`,
+      "v/loop.md": LOOP.replace("x.path = 'loop.md'", "x.path = 'v/loop.md'"),
+      "busy.md": "# Busy\n\nChange 0.\n",
+      "busy.txt": "0\n",
+    })
+    const saved = new Saved(model, data, 0)
+    let ticks = 0
+    const busy = setInterval(() => {
+      ticks++
+      fs.writeFileSync(path.join(root, "busy.md"), `# Busy\n\nChange ${ticks}.\n`)
+      fs.writeFileSync(path.join(root, "busy.txt"), `${ticks}\n`)
+    }, 700)
+    saved.start()
+
+    try {
+      for (let tries = 0; saved.problems("v/loop.md").length === 0; tries++) {
+        assert.ok(
+          tries < 1200,
+          `the view never stopped: ${fs.readFileSync(path.join(root, "v/loop.md"), "utf8").match(/\| (\d+) \|/)?.[1]}`,
+        )
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+
+      assert.match(
+        saved.problems("v/loop.md")[0].what,
+        /changes with every write into this document/,
+      )
+      const stopped = fs.readFileSync(path.join(root, "v/loop.md"), "utf8")
+      assert.ok(Number(stopped.match(/\| (\d+) \|/)?.[1]) <= 4, stopped)
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+      assert.equal(fs.readFileSync(path.join(root, "v/loop.md"), "utf8"), stopped)
+    } finally {
+      clearInterval(busy)
+      model.close()
+      await data.close()
+    }
+  }
+
+  {
+    const { model, data } = await servedFolder(indexer, {
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '*.md'")}\n`,
+      "loop.md": LOOP,
+    })
+    const probe = await fs.promises.open(path.join(model.root, "loop.md"), "r")
+    const handles = Object.getPrototypeOf(probe) as { sync: () => Promise<void> }
+    await probe.close()
+    const flush = handles.sync
+    handles.sync = async function (this: unknown) {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      return flush.call(this)
+    }
+    const saved = new Saved(model, data, 0)
+    saved.start()
+
+    try {
+      for (let tries = 0; saved.problems("loop.md").length === 0; tries++) {
+        assert.ok(tries < 600, "the view never stopped")
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+
+      assert.match(saved.problems("loop.md")[0].what, /changes with every write into this document/)
+    } finally {
+      handles.sync = flush
+      model.close()
+      await data.close()
+    }
+  }
 })
 
-test("a view whose result moves with each of its own writes is stopped though each flush to disk is slow", async () => {
-  const { model, data } = await servedFolder(indexer, {
-    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '*.md'")}\n`,
-    "loop.md": LOOP,
+test("a view of a data file that keeps changing in a busy folder is rewritten each time, never stopped", async () => {
+  const { model, data, saved, read, write } = await served({
+    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
+    "rota.md": "# Rota\n\n<!-- folio view: tick.csv -->\n<!-- /folio view -->\n",
+    "tick.csv": "n\n0\n",
+    "busy.md": "# Busy\n",
   })
-  const probe = await fs.promises.open(path.join(model.root, "loop.md"), "r")
-  const handles = Object.getPrototypeOf(probe) as { sync: () => Promise<void> }
-  await probe.close()
-  const flush = handles.sync
-  handles.sync = async function (this: unknown) {
-    await new Promise((resolve) => setTimeout(resolve, 150))
-    return flush.call(this)
-  }
-  const saved = new Saved(model, data, 0)
-  saved.start()
+  let ticks = 0
+  const busy = setInterval(() => write("busy.md", `# Busy\n\nChange ${++ticks}.\n`), 300)
 
   try {
-    for (let tries = 0; saved.problems("loop.md").length === 0; tries++) {
-      assert.ok(tries < 600, "the view never stopped")
-      await new Promise((resolve) => setTimeout(resolve, 25))
+    for (let n = 1; n <= 4; n++) {
+      write("tick.csv", `n\n${n}\n`)
+
+      for (let tries = 0; !read("rota.md").includes(`| ${n} |`); tries++) {
+        assert.ok(tries < 400, `${n} never written: ${JSON.stringify(saved.problems("rota.md"))}`)
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
     }
 
-    assert.match(saved.problems("loop.md")[0].what, /changes with every write into this document/)
+    assert.deepEqual(saved.problems("rota.md"), [])
   } finally {
-    handles.sync = flush
+    clearInterval(busy)
     model.close()
     await data.close()
   }
 })
 
-test("a view reading its own document is stopped too when a hard link or a link to the document sits beside it", async () => {
+test("two Folios serving a folder and its subfolder stop trading one view for good, and the one replaced lists it", async () => {
+  const index =
+    "# Index\n\n<!-- folio view: #paths -->\n<!-- /folio view -->\n\n```sql query paths\nselect path from folio.documents order by path\n```\n"
+  const outer = await servedFolder(indexer, {
+    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '**/*.md'")}\n`,
+    "sub/FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '*.md'")}\n`,
+    "sub/index.md": index,
+    "sub/notes.md": "# Notes\n",
+  })
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-saved-inner-"))
+  const innerRoot = path.join(outer.root, "sub")
+  const innerModel = new Model(innerRoot, store, indexer, () => {})
+  const innerData = new Data(innerRoot, store)
+  innerData.useBlocks((at, text) => innerModel.blocksReady(at, text))
+  innerData.useDocuments(documentsOf(innerModel))
+  await innerModel.start()
+  const outerSaved = new Saved(outer.model, outer.data, 0)
+  const innerSaved = new Saved(innerModel, innerData, 0)
+  const file = path.join(innerRoot, "index.md")
+  const clock = Date.now
+  let last = fs.readFileSync(file, "utf8")
+  let writes = 0
+  const watching = setInterval(() => {
+    const now = fs.readFileSync(file, "utf8")
+    writes += now === last ? 0 : 1
+    last = now
+  }, 10)
+  outerSaved.start()
+  innerSaved.start()
+  const listed = () =>
+    [...outerSaved.problems("sub/index.md"), ...innerSaved.problems("index.md")].filter(
+      ({ what }) => /Another program keeps replacing the view #paths/.test(what),
+    )
+
+  try {
+    for (let tries = 0; listed().length === 0; tries++) {
+      assert.ok(tries < 1200, `never stopped after ${writes} writes`)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+
+    const stopped = fs.readFileSync(file, "utf8")
+    await new Promise((resolve) => setTimeout(resolve, 3000))
+    assert.equal(fs.readFileSync(file, "utf8"), stopped)
+    assert.ok(writes <= 8, `${writes} writes`)
+
+    const settled = writes
+    Date.now = () => clock() + 60_000
+
+    for (const step of [1, 2, 3, 4]) {
+      fs.writeFileSync(path.join(innerRoot, "notes.md"), `# Notes\n\n${step}\n`)
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+
+    assert.equal(writes, settled)
+  } finally {
+    Date.now = clock
+    clearInterval(watching)
+    outer.model.close()
+    await outer.data.close()
+    innerModel.close()
+    await innerData.close()
+  }
+})
+
+test("a view stopped for moving with its own writes is written again once its query no longer reads the document", async () => {
   const { root, model, data } = await servedFolder(indexer, {
     "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '*.md'")}\n`,
     "loop.md": LOOP,
   })
-  fs.linkSync(path.join(root, "loop.md"), path.join(root, "loop.keep"))
-  fs.symlinkSync("loop.md", path.join(root, "loop.txt"))
   const saved = new Saved(model, data, 0)
+  const file = path.join(root, "loop.md")
   saved.start()
 
   try {
     for (let tries = 0; saved.problems("loop.md").length === 0; tries++) {
-      assert.ok(
-        tries < 400,
-        `the view never stopped: ${fs.readFileSync(path.join(root, "loop.md"), "utf8").match(/\| (\d+) \|/)?.[1]}`,
-      )
+      assert.ok(tries < 400, "the view never stopped")
       await new Promise((resolve) => setTimeout(resolve, 25))
     }
 
-    assert.match(saved.problems("loop.md")[0].what, /changes with every write into this document/)
+    fs.writeFileSync(
+      file,
+      fs.readFileSync(file, "utf8").replace(/select coalesce.*$/m, "select 41 + 1 as n"),
+    )
+
+    for (let tries = 0; !fs.readFileSync(file, "utf8").includes("| 42 |"); tries++) {
+      assert.ok(tries < 400, JSON.stringify(saved.problems("loop.md")))
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+
+    await saved.settled()
+    assert.deepEqual(saved.problems("loop.md"), [])
   } finally {
     model.close()
     await data.close()
   }
 })
 
-test("a result holding a view's own markers or a fence stays inside its region, and the file never grows", async () => {
+test("a region is found where the page reads one: never inside code, always outside it, in any line ending", async () => {
+  const tabbed = "# Code\n\n```\n\t```\n<!-- folio view: t.csv -->\n<!-- /folio view -->\n```\n"
+  const ticked = "# Ticked\n\n```a`b\n\n<!-- folio view: t.csv -->\n<!-- /folio view -->\n"
+  const returns =
+    "# Returns\r\rBy hand.\r\r<!-- folio view: t.csv -->\r<!-- /folio view -->\r\rAfter.\r"
+  const { model, data, saved, read, until } = await served({
+    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: 'v/*.md'")}\n`,
+    "v/tabbed.md": tabbed,
+    "v/ticked.md": ticked,
+    "v/returns.md": returns,
+    "v/t.csv": "name\nwire\n",
+  })
+
+  try {
+    await until(
+      () => read("v/ticked.md").includes("| wire |") && read("v/returns.md").includes("| wire |"),
+    )
+    assert.equal(read("v/tabbed.md"), tabbed)
+    assert.equal(
+      read("v/ticked.md"),
+      ticked.replace("t.csv -->\n", "t.csv -->\n\n| name |\n| --- |\n| wire |\n\n"),
+    )
+    assert.equal(
+      read("v/returns.md"),
+      returns.replace("t.csv -->\r", "t.csv -->\r\r| name |\r| --- |\r| wire |\r\r"),
+    )
+
+    for (const name of ["v/tabbed.md", "v/ticked.md", "v/returns.md"]) {
+      assert.deepEqual(saved.problems(name), [])
+    }
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
+test("a result holding a view's own markers, a fence, a marker across a line separator or an opening HTML comment is written escaped, stays inside its region, and the file never grows", async () => {
   const doc = [
     "# Odd",
     "",
@@ -577,6 +974,41 @@ test("a result holding a view's own markers or a fence stays inside its region, 
   } finally {
     model.close()
     await data.close()
+  }
+
+  {
+    const doc =
+      "# Odd\n\n<!-- folio view: odd.json#separated -->\n<!-- /folio view -->\n\n<!-- folio view: odd.json#comment -->\n<!-- /folio view -->\n\nTail.\n"
+    const { model, data, saved, read, write, until } = await served({
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: odd.md")}\n`,
+      "odd.md": doc,
+      "odd.json": JSON.stringify({
+        separated: "<!-- folio view: a\u2028b -->",
+        comment: "<!-- a note left open",
+      }),
+    })
+
+    try {
+      await until(() => read("odd.md") !== doc)
+      const written = read("odd.md")
+      assert.equal(
+        written,
+        doc
+          .replace("#separated -->\n", "#separated -->\n\n\\<!-- folio view: a\u2028b -->\n\n")
+          .replace("#comment -->\n", "#comment -->\n\n\\<!-- a note left open\n\n"),
+      )
+
+      for (const name of ["one.md", "two.md"]) {
+        write(name, `# ${name}\n`)
+        await until(() => model.hashOf(name) !== undefined)
+      }
+
+      assert.equal(read("odd.md"), written)
+      assert.deepEqual(saved.problems("odd.md"), [])
+    } finally {
+      model.close()
+      await data.close()
+    }
   }
 })
 
@@ -627,7 +1059,7 @@ test("a file another program is still writing is written only once it is done, n
   }
 })
 
-test("a write keeps the bytes outside the region, the file's mode, owner and hard links", async () => {
+test("a write keeps the bytes outside the region, the file's mode and owner", async () => {
   const odd = Buffer.concat([
     Buffer.from("# Rota\n\nLatin-1 by hand: caf"),
     Buffer.from([0xe9, 0xff, 0xfe]),
@@ -641,7 +1073,6 @@ test("a write keeps the bytes outside the region, the file's mode, owner and har
       "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '*.md'")}\n`,
       "private.md": "# Private\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n",
       "script.md": "# Script\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n",
-      "linked.md": "# Linked\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n",
       "tasks.csv": "name\nwire\n",
     },
     (at) => {
@@ -651,7 +1082,6 @@ test("a write keeps the bytes outside the region, the file's mode, owner and har
       if (ROOT) {
         fs.chownSync(path.join(at, "private.md"), 4321, 4321)
       }
-      fs.linkSync(path.join(at, "linked.md"), path.join(at, "other-name.md"))
     },
   ).then(({ root, model, data }) => {
     const saved = new Saved(model, data, 0)
@@ -660,7 +1090,7 @@ test("a write keeps the bytes outside the region, the file's mode, owner and har
   })
 
   try {
-    for (const name of ["odd.md", "private.md", "script.md", "linked.md"]) {
+    for (const name of ["odd.md", "private.md", "script.md"]) {
       await until(() => read(name).includes("| wire |"))
     }
 
@@ -675,12 +1105,300 @@ test("a write keeps the bytes outside the region, the file's mode, owner and har
     assert.equal(mode("private.md"), "600")
     assert.equal(mode("script.md"), "755")
     assert.equal(fs.statSync(path.join(root, "private.md")).uid, ROOT ? 4321 : process.getuid?.())
-    assert.equal(
-      fs.statSync(path.join(root, "linked.md")).ino,
-      fs.statSync(path.join(root, "other-name.md")).ino,
-    )
-    assert.equal(fs.statSync(path.join(root, "linked.md")).nlink, 2)
   } finally {
+    model.close()
+    await data.close()
+  }
+})
+
+test("a document with another hard link, or an owner Folio cannot give a new file, is left as it is and listed", async () => {
+  const view = "# Linked\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n"
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "folio-saved-linked-"))
+  const { root, model, data } = await servedFolder(
+    indexer,
+    {
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '*.md'")}\n`,
+      "inside.md": view,
+      "outside.md": view,
+      "owned.md": view,
+      "plain.md": view,
+      "tasks.csv": "name\nwire\n",
+    },
+    (at) => {
+      fs.linkSync(path.join(at, "inside.md"), path.join(at, "inside.keep"))
+      fs.linkSync(path.join(at, "outside.md"), path.join(outside, "outside.md"))
+
+      if (ROOT) {
+        fs.chownSync(path.join(at, "owned.md"), 4321, 4321)
+      }
+    },
+  )
+  const probe = await fs.promises.open(path.join(root, "plain.md"), "r")
+  const handles = Object.getPrototypeOf(probe) as {
+    chown: (uid: number, gid: number) => Promise<void>
+  }
+  await probe.close()
+  const chown = handles.chown
+  handles.chown = () =>
+    Promise.reject(Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" }))
+  const { saved, read, until } = clocked(root, savedOf(model, data))
+  const left = ["inside.md", "outside.md", ...(ROOT ? ["owned.md"] : [])]
+
+  try {
+    await until(
+      () =>
+        read("plain.md").includes("| wire |") &&
+        left.every((name) => saved.problems(name).length > 0),
+    )
+
+    for (const name of left) {
+      assert.equal(read(name), view)
+    }
+
+    assert.equal(fs.readFileSync(path.join(root, "inside.keep"), "utf8"), view)
+    assert.equal(fs.readFileSync(path.join(outside, "outside.md"), "utf8"), view)
+    assert.equal(fs.statSync(path.join(root, "inside.md")).nlink, 2)
+    assert.deepEqual(
+      (await healthOf(model, data).state()).problems
+        .filter(({ kind }) => kind === "view")
+        .map(({ path: at, line, what }) => `${at}:${line} ${what}`)
+        .sort(),
+      [
+        "inside.md:3 The views are not written into this document: it has another hard link.",
+        "outside.md:3 The views are not written into this document: it has another hard link.",
+        ...(ROOT
+          ? [
+              "owned.md:3 The views are not written into this document: Folio cannot give a new file its owner.",
+            ]
+          : []),
+      ],
+    )
+    assert.deepEqual(
+      fs.readdirSync(root).filter((name) => name.endsWith(".folio")),
+      [],
+    )
+  } finally {
+    handles.chown = chown
+    model.close()
+    await data.close()
+  }
+})
+
+test("a copy of a private document is readable by Folio's user alone from the moment it holds the text", async () => {
+  const { root, model, data, read, until } = await servedFolder(
+    indexer,
+    {
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: secret.md")}\n`,
+      "secret.md": "# Secret\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n",
+      "tasks.csv": "name\nwire\n",
+    },
+    (at) => fs.chmodSync(path.join(at, "secret.md"), 0o600),
+  ).then(({ root, model, data }) => ({
+    ...clocked(root, new Saved(model, data, 0)),
+    root,
+    model,
+    data,
+  }))
+  const probe = await fs.promises.open(path.join(root, "secret.md"), "r")
+  const handles = Object.getPrototypeOf(probe) as {
+    writeFile: (...all: unknown[]) => Promise<void>
+  }
+  await probe.close()
+  const writeFile = handles.writeFile
+  const modes: number[] = []
+  handles.writeFile = async function (this: unknown, ...all: unknown[]) {
+    await writeFile.apply(this, all)
+
+    for (const name of fs.readdirSync(root).filter((found) => found.endsWith(".folio"))) {
+      modes.push(fs.statSync(path.join(root, name)).mode & 0o777)
+    }
+  }
+  const mask = process.umask(0o022)
+
+  try {
+    await until(() => read("secret.md").includes("| wire |"))
+    assert.ok(modes.length > 0, "a copy was written")
+    assert.deepEqual(
+      modes.filter((mode) => (mode & 0o077) !== 0),
+      [],
+    )
+  } finally {
+    process.umask(mask)
+    handles.writeFile = writeFile
+    model.close()
+    await data.close()
+  }
+})
+
+test("a save renamed over the document while Folio prepares its text is kept, and the view is written on top", async () => {
+  const doc = "# Rota\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n"
+  const theirs =
+    "# Rota\n\nSaved by an editor.\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n"
+
+  for (const moment of ["writeFile", "sync"] as const) {
+    const { root, model, data, read, write, until } = await served({
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
+      "rota.md": doc,
+      "tasks.csv": "name\nwire\n",
+    })
+    const probe = await fs.promises.open(path.join(root, "rota.md"), "r")
+    const handles = Object.getPrototypeOf(probe) as Record<
+      typeof moment,
+      (...all: unknown[]) => Promise<void>
+    >
+    await probe.close()
+    const original = handles[moment]
+    let saved = false
+
+    try {
+      await until(() => read("rota.md").includes("| wire |"))
+      handles[moment] = async function (this: unknown, ...all: unknown[]) {
+        await original.apply(this, all)
+
+        if (!saved) {
+          saved = true
+          const temporary = path.join(root, "rota.md.tmp")
+          fs.writeFileSync(temporary, theirs)
+          fs.renameSync(temporary, path.join(root, "rota.md"))
+        }
+      }
+      write("tasks.csv", "name\nseal\n")
+      await until(() => saved && read("rota.md").includes("| seal |"))
+      assert.equal(
+        read("rota.md"),
+        theirs.replace(
+          "<!-- folio view: tasks.csv -->\n",
+          "<!-- folio view: tasks.csv -->\n\n| name |\n| --- |\n| seal |\n\n",
+        ),
+        `saved at ${moment}`,
+      )
+    } finally {
+      handles[moment] = original
+      model.close()
+      await data.close()
+    }
+  }
+})
+
+test("a program writing the document in place as Folio swaps in its view keeps exactly what it wrote", async () => {
+  const doc = "# Rota\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n"
+  const theirs = "# Rota\n\nRewritten in place by another program.\n"
+  const programs = [
+    { flags: "w", pieces: [theirs], kept: () => theirs },
+    { flags: "a", pieces: ["Appended.\n"], kept: (before: string) => `${before}Appended.\n` },
+    { flags: "w", pieces: [theirs.slice(0, 20), theirs.slice(20)], kept: () => theirs },
+  ]
+
+  for (const { flags, pieces, kept } of programs) {
+    const { root, model, data, read, write, until } = await served({
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
+      "rota.md": doc,
+      "tasks.csv": "name\nwire\n",
+    })
+    const file = path.join(root, "rota.md")
+    const opened = path.join(
+      fs.mkdtempSync(path.join(os.tmpdir(), "folio-saved-opened-")),
+      "opened",
+    )
+    const rename = fs.renameSync
+    let before: string | undefined
+
+    try {
+      await until(() => read("rota.md").includes("| wire |"))
+      fs.renameSync = (from, to) => {
+        if (before === undefined && String(from).endsWith(".folio") && String(to) === file) {
+          before = fs.readFileSync(file, "utf8")
+          spawn(process.execPath, [
+            "-e",
+            `const fs = require("node:fs");
+             const [file, opened, pieces, flags] = process.argv.slice(1);
+             const handle = fs.openSync(file, flags);
+             fs.writeFileSync(opened, "");
+             const parts = JSON.parse(pieces);
+             let at = 0;
+             const next = () => {
+               if (at === parts.length) { fs.closeSync(handle); return; }
+               fs.writeSync(handle, parts[at++]);
+               setTimeout(next, 300);
+             };
+             setTimeout(next, 50);`,
+            file,
+            opened,
+            JSON.stringify(pieces),
+            flags,
+          ])
+
+          for (const until = Date.now() + 5000; !fs.existsSync(opened) && Date.now() < until; ) {
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+          }
+        }
+
+        rename(from, to)
+      }
+      write("tasks.csv", "name\nseal\n")
+      await until(() => before !== undefined && read("rota.md") === kept(before))
+      assert.deepEqual(
+        fs.readdirSync(root).filter((name) => name.endsWith(".folio")),
+        [],
+      )
+    } finally {
+      fs.renameSync = rename
+      model.close()
+      await data.close()
+    }
+  }
+})
+
+test("a file written at a digest's path while Folio creates the digest there is kept as written", async () => {
+  const { root, model, data } = await servedFolder(indexer, {
+    "FOLIO.md": `# Saved\n\n${fence("digests:\n  - path: today.md\n    period: day")}\n`,
+    "notes.md": "# Notes\n",
+  })
+  const probe = await fs.promises.open(path.join(root, "notes.md"), "r")
+  const handles = Object.getPrototypeOf(probe) as {
+    writeFile: (...all: unknown[]) => Promise<void>
+  }
+  await probe.close()
+  const writeFile = handles.writeFile
+  const open = fs.promises.open
+  const copies = new WeakSet<object>()
+  const mine = "# Mine\n\nWritten here first.\n"
+  let created = false
+  fs.promises.open = (async (at: fs.PathLike, ...rest: unknown[]) => {
+    const handle = await (open as (...all: unknown[]) => Promise<fs.promises.FileHandle>)(
+      at,
+      ...rest,
+    )
+
+    if (path.dirname(String(at)) === root && String(at).endsWith(".folio")) {
+      copies.add(handle)
+    }
+
+    return handle
+  }) as typeof fs.promises.open
+  handles.writeFile = async function (this: object, ...all: unknown[]) {
+    if (!created && copies.has(this)) {
+      created = true
+      fs.writeFileSync(path.join(root, "today.md"), mine)
+    }
+
+    return writeFile.apply(this, all)
+  }
+  const { saved, read, until } = clocked(root, new Saved(model, data, 0))
+
+  try {
+    await until(() => created)
+    await saved.settled()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await saved.settled()
+    assert.equal(read("today.md"), mine)
+    assert.deepEqual(
+      fs.readdirSync(root).filter((name) => name.endsWith(".folio")),
+      [],
+    )
+  } finally {
+    fs.promises.open = open
+    handles.writeFile = writeFile
     model.close()
     await data.close()
   }
@@ -756,7 +1474,7 @@ test("a stocktake reading the folder's documents ends complete after fifty parts
   }
 })
 
-test("a file turned to CRLF is no hand edit, and its region is written in CRLF", async () => {
+test("a file turned to CRLF is no hand edit and its region is written in CRLF; a carriage return inside a result is a line break written once", async () => {
   const { model, data, saved, read, write, until } = await served({
     "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
     "rota.md": PLAN,
@@ -779,64 +1497,93 @@ test("a file turned to CRLF is no hand edit, and its region is written in CRLF",
     model.close()
     await data.close()
   }
-})
 
-test("a Folio killed while writing leaves no copy in the folder once it starts again", async () => {
-  const { root, store, model, data } = await servedFolder(indexer, {
-    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
-    "rota.md": PLAN,
-    "tasks.csv": "name,size,done\nwire,3,false\n",
-  })
-  model.close()
-  await data.close()
-  assert.equal(await killedWhileWriting(root, store), "SIGKILL")
-  const leftovers = () => fs.readdirSync(root).filter((name) => name.endsWith(".folio"))
-  assert.equal(leftovers().length, 1, "the killed Folio left its copy")
-  const { read, until, close } = await restarted(root, store)
+  {
+    const doc =
+      "# Odd\n\n<!-- folio view: odd.json#crlf -->\n<!-- /folio view -->\n\n<!-- folio view: odd.json#cr -->\n<!-- /folio view -->\n"
+    const { root, model, data, saved, read, write, until } = await served({
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: odd.md")}\n`,
+      "odd.md": doc,
+      "odd.json": JSON.stringify({ crlf: "first\r\nsecond", cr: "x\r```" }),
+    })
 
-  try {
-    await until(() => read("rota.md").includes("| wire | 3 |"))
-    assert.deepEqual(leftovers(), [])
-  } finally {
-    await close()
+    try {
+      await until(() => read("odd.md") !== doc)
+      const written = read("odd.md")
+      assert.equal(
+        written,
+        doc
+          .replace("#crlf -->\n", "#crlf -->\n\nfirst\nsecond\n\n")
+          .replace("#cr -->\n", "#cr -->\n\nx\n\\```\n\n"),
+      )
+      const { mtimeMs } = fs.statSync(path.join(root, "odd.md"))
+
+      write("other.md", "# Other\n")
+      await until(() => model.hashOf("other.md") !== undefined)
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      await saved.settled()
+      assert.equal(fs.statSync(path.join(root, "odd.md")).mtimeMs, mtimeMs, "not written again")
+      assert.deepEqual(saved.problems("odd.md"), [])
+    } finally {
+      model.close()
+      await data.close()
+    }
   }
 })
 
-test("a Folio killed halfway through writing over a hard-linked document finishes the write when it starts again, unless the document changed since", async () => {
-  const written = PLAN.replace(
-    "<!-- folio view: #open -->\n",
-    "<!-- folio view: #open -->\n\n| name | size |\n| --- | --- |\n| wire | 3 |\n\n",
-  )
+test("a Folio killed at any moment of a write leaves the document whole and no copy in the folder, and keeps an edit made since", async () => {
+  const doc =
+    "# Rota\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n\nLast line, kept by hand.\n"
+  const filled = (text: string) =>
+    text.includes("| wire |")
+      ? text
+      : text.replace(
+          "<!-- folio view: tasks.csv -->\n",
+          "<!-- folio view: tasks.csv -->\n\n| name |\n| --- |\n| wire |\n\n",
+        )
+  const appended = "Appended by another program.\n"
 
-  for (const edit of [undefined, "Edited by hand after Folio stopped."]) {
-    const { root, store, model, data } = await servedFolder(indexer, {
-      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
-      "rota.md": PLAN,
-      "tasks.csv": "name,size,done\nwire,3,false\n",
-    })
-    model.close()
-    await data.close()
-    fs.linkSync(path.join(root, "rota.md"), path.join(root, "rota.keep"))
-    assert.equal(await killedWhileWriting(root, store, "in-place"), "SIGKILL")
-    const half = fs.readFileSync(path.join(root, "rota.md"), "utf8")
-    assert.ok(half !== PLAN && half !== written, "the killed Folio cut its write short")
-
-    if (edit) {
-      fs.writeFileSync(path.join(root, "rota.md"), PLAN.replace("Kept by hand.", edit))
-    }
-
-    const { read, until, close } = await restarted(root, store)
-
-    try {
-      await until(() => read("rota.md").includes("| wire | 3 |"))
-      assert.equal(read("rota.md"), edit ? written.replace("Kept by hand.", edit) : written)
-      assert.equal(read("rota.keep"), read("rota.md"))
-      assert.deepEqual(
-        fs.readdirSync(root).filter((name) => name.endsWith(".folio")),
-        [],
+  for (const at of [undefined, "swapped", "edited"]) {
+    for (const trimmed of [false, true]) {
+      const { root, store, model, data } = await servedFolder(
+        indexer,
+        {
+          "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
+          "rota.md": doc,
+          "tasks.csv": "name\nwire\n",
+        },
+        (folder) => fs.chmodSync(path.join(folder, "rota.md"), 0o600),
       )
-    } finally {
-      await close()
+      model.close()
+      await data.close()
+      assert.equal(await killedWhileWriting(root, store, ...(at ? [at] : [])), "SIGKILL")
+      const file = path.join(root, "rota.md")
+      const copies = () => fs.readdirSync(root).filter((name) => name.endsWith(".folio"))
+      const killed = fs.readFileSync(file, "utf8")
+      assert.ok(copies().length > 0, "the killed Folio left its copies")
+      assert.ok(killed === doc || killed === filled(doc), `whole: ${JSON.stringify(killed)}`)
+
+      for (const name of copies()) {
+        assert.equal(fs.statSync(path.join(root, name)).mode & 0o077, 0, `${name} is private`)
+      }
+
+      if (trimmed) {
+        fs.writeFileSync(file, killed.replace("Last line, kept by hand.\n", ""))
+      }
+
+      const kept = trimmed
+        ? killed.replace("Last line, kept by hand.\n", "")
+        : at === "edited"
+          ? `${doc}${appended}`
+          : killed
+      const { read, until, close } = await restarted(root, store)
+
+      try {
+        await until(() => read("rota.md") === filled(kept))
+        assert.deepEqual(copies(), [])
+      } finally {
+        await close()
+      }
     }
   }
 })
@@ -871,39 +1618,7 @@ test("an empty region that cannot be written is left empty, a marker after a BOM
   }
 })
 
-test("a carriage return inside a result is a line break written once, never rewritten pass after pass", async () => {
-  const doc =
-    "# Odd\n\n<!-- folio view: odd.json#crlf -->\n<!-- /folio view -->\n\n<!-- folio view: odd.json#cr -->\n<!-- /folio view -->\n"
-  const { root, model, data, saved, read, write, until } = await served({
-    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: odd.md")}\n`,
-    "odd.md": doc,
-    "odd.json": JSON.stringify({ crlf: "first\r\nsecond", cr: "x\r```" }),
-  })
-
-  try {
-    await until(() => read("odd.md") !== doc)
-    const written = read("odd.md")
-    assert.equal(
-      written,
-      doc
-        .replace("#crlf -->\n", "#crlf -->\n\nfirst\nsecond\n\n")
-        .replace("#cr -->\n", "#cr -->\n\nx\n\\```\n\n"),
-    )
-    const { mtimeMs } = fs.statSync(path.join(root, "odd.md"))
-
-    write("other.md", "# Other\n")
-    await until(() => model.hashOf("other.md") !== undefined)
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-    await saved.settled()
-    assert.equal(fs.statSync(path.join(root, "odd.md")).mtimeMs, mtimeMs, "not written again")
-    assert.deepEqual(saved.problems("odd.md"), [])
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
-test("a data file changing beside a view that reads the folder's documents is no echo of Folio's own write", async () => {
+test("a change beside or under a view is no echo of Folio's own write: a data file changing beside a view of the documents, or a change landing while Folio checks for writers", async () => {
   const doc = [
     "# Status",
     "",
@@ -943,9 +1658,59 @@ test("a data file changing beside a view that reads the folder's documents is no
     model.close()
     await data.close()
   }
+
+  {
+    const doc = [
+      "# Status",
+      "",
+      "<!-- folio view: #status -->",
+      "<!-- /folio view -->",
+      "",
+      "```sql query status",
+      "select (select count(*) from folio.documents d) * 1000 + (select max(n) from 'tick.csv' t) as total",
+      "```",
+      "",
+    ].join("\n")
+    const { root, model, data } = await servedFolder(indexer, {
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: status.md")}\n`,
+      "status.md": doc,
+      "tick.csv": "n\n0\n",
+    })
+    const readdir = fs.readdirSync
+    let ticks = 0
+    // Another program saves the CSV while each write's scan for writers runs, as on a busy host.
+    fs.readdirSync = ((at: fs.PathLike, ...rest: unknown[]) => {
+      if (String(at) === "/proc" && ticks < 12) {
+        ticks++
+        fs.writeFileSync(path.join(root, "tick.csv"), `n\n${ticks}\n`)
+      }
+
+      return (readdir as (...all: unknown[]) => unknown)(at, ...rest)
+    }) as typeof fs.readdirSync
+    const saved = new Saved(model, data, 0, Date.now, onThisThread)
+    const read = () => fs.readFileSync(path.join(root, "status.md"), "utf8")
+    saved.start()
+
+    try {
+      for (let tries = 0; !read().includes("| 2012 |"); tries++) {
+        assert.ok(
+          tries < 400,
+          `stopped at ${read().match(/\| (\d+) \|/)?.[1]}: ${JSON.stringify(saved.problems("status.md"))}`,
+        )
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+
+      await saved.settled()
+      assert.deepEqual(saved.problems("status.md"), [])
+    } finally {
+      fs.readdirSync = readdir
+      model.close()
+      await data.close()
+    }
+  }
 })
 
-test("a program holding a file open to append is waited for even when Folio wrote the file last", async () => {
+test("a program holding a file open to append is waited for, even when Folio wrote the file last, and on a kernel naming no inode", async () => {
   const { root, model, data, read, write, until } = await served({
     "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
     "rota.md": PLAN,
@@ -969,6 +1734,47 @@ test("a program holding a file open to append is waited for even when Folio wrot
   } finally {
     model.close()
     await data.close()
+  }
+
+  {
+    const { root, model, data, read, write, until } = await served(
+      {
+        "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
+        "rota.md": PLAN,
+        "tasks.csv": "name,size,done\nwire,3,false\n",
+      },
+      onThisThread,
+    )
+    const file = path.join(root, "rota.md")
+
+    try {
+      await until(() => read("rota.md").includes("| wire | 3 |"))
+      const started = Date.now()
+      const writer = spawn(process.execPath, [
+        "-e",
+        `const fs = require("node:fs");
+       const handle = fs.openSync(process.argv[1], "a");
+       setTimeout(() => { fs.writeSync(handle, "Appended late.\\n"); fs.closeSync(handle); }, 2500);`,
+        file,
+      ])
+      const restore = rewritingFdinfo([[writer.pid, file]], (info) =>
+        info.replace(/^ino:.*\n/m, ""),
+      )
+
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        write("tasks.csv", "name,size,done\nwire,3,false\nseal,1,false\n")
+        await until(() => read("rota.md").includes("| seal | 1 |"))
+        assert.ok(Date.now() - started >= 2500, `written ${Date.now() - started} ms in, while held`)
+        assert.match(read("rota.md"), /Appended late\.\n/)
+      } finally {
+        restore()
+        writer.kill()
+      }
+    } finally {
+      model.close()
+      await data.close()
+    }
   }
 })
 
@@ -1018,47 +1824,7 @@ test("a program writing another file that shares the document's inode number hol
   }
 })
 
-test("on a kernel naming no inode, a program appending through another hard link is waited for", async () => {
-  const { root, model, data, read, write, until } = await served(
-    {
-      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
-      "rota.md": PLAN,
-      "tasks.csv": "name,size,done\nwire,3,false\n",
-    },
-    onThisThread,
-  )
-  const keep = path.join(root, "rota.keep")
-
-  try {
-    await until(() => read("rota.md").includes("| wire | 3 |"))
-    fs.linkSync(path.join(root, "rota.md"), keep)
-    const started = Date.now()
-    const writer = spawn(process.execPath, [
-      "-e",
-      `const fs = require("node:fs");
-       const handle = fs.openSync(process.argv[1], "a");
-       setTimeout(() => { fs.writeSync(handle, "Appended late.\\n"); fs.closeSync(handle); }, 2500);`,
-      keep,
-    ])
-    const restore = rewritingFdinfo([[writer.pid, keep]], (info) => info.replace(/^ino:.*\n/m, ""))
-
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 300))
-      write("tasks.csv", "name,size,done\nwire,3,false\nseal,1,false\n")
-      await until(() => read("rota.md").includes("| seal | 1 |"))
-      assert.ok(Date.now() - started >= 2500, `written ${Date.now() - started} ms in, while held`)
-      assert.match(read("rota.md"), /Appended late\.\n/)
-    } finally {
-      restore()
-      writer.kill()
-    }
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
-test("a file dated in the future is still written, and one Folio cannot write is reported without stopping the others", async () => {
+test("a file dated in the future is still written; a document Folio cannot write, or a digest it cannot create, is reported without stopping the others", async () => {
   const { root, model, data, saved, read, write, until } = await served({
     "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: '*.md'")}\n`,
     "ahead.md": "# Ahead\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n",
@@ -1100,10 +1866,36 @@ test("a file dated in the future is still written, and one Folio cannot write is
     model.close()
     await data.close()
   }
+
+  {
+    const { root, model, data } = await servedFolder(indexer, {
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md\ndigests:\n  - path: notes.txt/{day}.md\n    period: day\n  - path: taken.md\n    period: day")}\n`,
+      "notes.txt": "a plain file where the digest's folder would be\n",
+      "taken.md/kept.txt": "a folder where the digest would be\n",
+      "rota.md": "# Rota\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n",
+      "tasks.csv": "name\nwire\n",
+    })
+    const { saved, read, until } = clocked(root, new Saved(model, data, 0))
+
+    try {
+      await until(() => read("rota.md").includes("| wire |"))
+      await until(() => saved.problems("FOLIO.md").length === 2)
+      assert.deepEqual(
+        saved.problems("FOLIO.md").map(({ what }) => what.replace(/\d{4}-\d\d-\d\d/, "DAY")),
+        [
+          "The digest notes.txt/DAY.md cannot be created: EEXIST.",
+          "The digest taken.md cannot be created: EISDIR.",
+        ],
+      )
+    } finally {
+      model.close()
+      await data.close()
+    }
+  }
 })
 
 test("a view is worked out as soon as the change it shows is heard", async () => {
-  let checked = 0
+  const checked: number[] = []
   const { model, data, read, write, until } = await served(
     {
       "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
@@ -1111,7 +1903,7 @@ test("a view is worked out as soon as the change it shows is heard", async () =>
       "tasks.csv": "name,size,done\nwire,3,false\n",
     },
     () => {
-      checked = Date.now()
+      checked.push(Date.now())
       return Promise.resolve(false)
     },
   )
@@ -1124,7 +1916,9 @@ test("a view is worked out as soon as the change it shows is heard", async () =>
     const saved = Date.now()
     write("tasks.csv", "name,size,done\nwire,3,false\nseal,1,false\n")
     await until(() => read("rota.md").includes("| seal | 1 |"))
-    const waited = checked - (heard.find((at) => at >= saved) ?? Number.NaN)
+    const waited =
+      (checked.find((at) => at >= saved) ?? Number.NaN) -
+      (heard.find((at) => at >= saved) ?? Number.NaN)
     assert.ok(waited < 80, `the view was ready to write ${waited} ms after its change was heard`)
   } finally {
     model.close()
@@ -1177,74 +1971,69 @@ test("a slow flush to disk never holds Folio's thread while a view is written", 
   }
 })
 
-test("a change landing while Folio checks for writers is no echo of its own write", async () => {
-  const doc = [
-    "# Status",
-    "",
-    "<!-- folio view: #status -->",
-    "<!-- /folio view -->",
-    "",
-    "```sql query status",
-    "select (select count(*) from folio.documents d) * 1000 + (select max(n) from 'tick.csv' t) as total",
-    "```",
-    "",
-  ].join("\n")
-  const { root, model, data } = await servedFolder(indexer, {
-    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: status.md")}\n`,
-    "status.md": doc,
-    "tick.csv": "n\n0\n",
-  })
-  const readdir = fs.readdirSync
-  let ticks = 0
-  // Another program saves the CSV while each write's scan for writers runs, as on a busy host.
-  fs.readdirSync = ((at: fs.PathLike, ...rest: unknown[]) => {
-    if (String(at) === "/proc" && ticks < 12) {
-      ticks++
-      fs.writeFileSync(path.join(root, "tick.csv"), `n\n${ticks}\n`)
-    }
-
-    return (readdir as (...all: unknown[]) => unknown)(at, ...rest)
-  }) as typeof fs.readdirSync
-  const saved = new Saved(model, data, 0, Date.now, onThisThread)
-  const read = () => fs.readFileSync(path.join(root, "status.md"), "utf8")
-  saved.start()
-
-  try {
-    for (let tries = 0; !read().includes("| 2012 |"); tries++) {
-      assert.ok(
-        tries < 400,
-        `stopped at ${read().match(/\| (\d+) \|/)?.[1]}: ${JSON.stringify(saved.problems("status.md"))}`,
-      )
-      await new Promise((resolve) => setTimeout(resolve, 25))
-    }
-
-    await saved.settled()
-    assert.deepEqual(saved.problems("status.md"), [])
-  } finally {
-    fs.readdirSync = readdir
-    model.close()
-    await data.close()
-  }
-})
-
-test("a digest that cannot be created is listed and stops no other view", async () => {
-  const { root, model, data } = await servedFolder(indexer, {
-    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md\ndigests:\n  - path: notes.txt/{day}.md\n    period: day\n  - path: taken.md\n    period: day")}\n`,
-    "notes.txt": "a plain file where the digest's folder would be\n",
-    "taken.md/kept.txt": "a folder where the digest would be\n",
-    "rota.md": "# Rota\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n",
-    "tasks.csv": "name\nwire\n",
-  })
+test("a pass writes only the files a save entry names, each once, one a link reaches in a skipped folder too, and none whose mode forbids writing it", async () => {
+  const view = (name: string) => `# ${name}\n\n<!-- folio view: t.csv -->\n<!-- /folio view -->\n`
+  const { root, model, data } = await servedFolder(
+    indexer,
+    {
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: views/**")}\n`,
+      "views/plain.md": view("Plain"),
+      "views/t.csv": "n\nplain\n",
+      "private/secret.md": view("Secret"),
+      "private/t.csv": "n\nprivate\n",
+      "views/a/t.csv": "n\nthrough the link\n",
+      "views/b/doc.md": view("Doc"),
+      "views/b/t.csv": "n\nas itself\n",
+      "views/ro.md": view("Read only"),
+      "views/.drafts/notes.md":
+        "# Notes\n\n<!-- folio view: ../data/n.csv -->\n<!-- /folio view -->\n",
+      "data/n.csv": "n\nfirst\n",
+    },
+    (at) => {
+      fs.symlinkSync("../private/secret.md", path.join(at, "views/link.md"))
+      fs.symlinkSync(".drafts/notes.md", path.join(at, "views/notes.md"))
+      fs.symlinkSync("../b/doc.md", path.join(at, "views/a/link.md"))
+      fs.chmodSync(path.join(at, "views/ro.md"), 0o444)
+    },
+  )
   const { saved, read, until } = clocked(root, new Saved(model, data, 0))
 
   try {
-    await until(() => read("rota.md").includes("| wire |"))
-    await until(() => saved.problems("FOLIO.md").length === 2)
+    await until(
+      () =>
+        read("views/plain.md").includes("| plain |") &&
+        read("views/b/doc.md").includes("| as itself |") &&
+        read("views/.drafts/notes.md").includes("| first |") &&
+        saved.problems("views/ro.md").length > 0,
+    )
+
+    for (const unrelated of ["one", "two", "three"]) {
+      fs.writeFileSync(path.join(root, "views/other.md"), `# Other\n\n${unrelated}\n`)
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      await saved.settled()
+    }
+
+    fs.writeFileSync(path.join(root, "data/n.csv"), "n\nsecond\n")
+    await until(() => read("views/.drafts/notes.md").includes("| second |"))
+    fs.appendFileSync(path.join(root, "views/.drafts/notes.md"), "\nEdited by hand.\n")
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    fs.writeFileSync(path.join(root, "data/n.csv"), "n\nthird\n")
+    await until(() => read("views/.drafts/notes.md").includes("| third |"))
+
+    assert.equal(read("private/secret.md"), view("Secret"))
+    assert.equal(read("views/ro.md"), view("Read only"))
+    assert.ok(read("views/b/doc.md").includes("| as itself |"))
+    assert.ok(!read("views/b/doc.md").includes("| through the link |"))
     assert.deepEqual(
-      saved.problems("FOLIO.md").map(({ what }) => what.replace(/\d{4}-\d\d-\d\d/, "DAY")),
+      ["views/b/doc.md", "views/a/link.md", "views/link.md", "views/notes.md", "views/ro.md"].map(
+        (at) => saved.problems(at).map(({ what }) => what),
+      ),
       [
-        "The digest notes.txt/DAY.md cannot be created: EEXIST.",
-        "The digest taken.md cannot be created: EISDIR.",
+        [],
+        [],
+        [],
+        [],
+        ["The views are not written into this document: its mode forbids writing it."],
       ],
     )
   } finally {
@@ -1253,26 +2042,40 @@ test("a digest that cannot be created is listed and stops no other view", async 
   }
 })
 
-test("a copy noted by a Folio stopped before copies were named apart is swept too, and a lone CR in a cell keeps its row", async () => {
-  const { root, store, model, data } = await servedFolder(indexer, {
-    "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: rota.md")}\n`,
-    "rota.md":
-      "# Rota\n\n<!-- folio view: #q -->\n<!-- /folio view -->\n\n```sql query q\nselect 'wire' as name, 'one' || chr(13) || 'two' as note\n```\n",
-  })
-  const left = path.join(root, ".rota.md.0b1e2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.folio")
-  fs.writeFileSync(left, "half a copy")
-  fs.writeFileSync(
-    path.join(store, "writing.json"),
-    JSON.stringify({ [left]: { pid: 2 ** 22 + 7, start: "1" } }),
+test("a copy of a group-readable document takes its owner while still readable by Folio's user alone", {
+  skip: !ROOT && "changing a file's group to one Folio's user is not in needs root",
+}, async () => {
+  const { root, model, data } = await servedFolder(
+    indexer,
+    {
+      "FOLIO.md": `# Saved\n\n${fence("save:\n  - where: shared.md")}\n`,
+      "shared.md": "# Shared\n\n<!-- folio view: tasks.csv -->\n<!-- /folio view -->\n",
+      "tasks.csv": "name\nwire\n",
+    },
+    (at) => {
+      fs.chownSync(path.join(at, "shared.md"), 0, 4321)
+      fs.chmodSync(path.join(at, "shared.md"), 0o640)
+    },
   )
-  const { saved, read, until } = clocked(root, new Saved(model, data, 0))
+  const probe = await fs.promises.open(path.join(root, "shared.md"), "r")
+  const handles = Object.getPrototypeOf(probe) as {
+    chown: (this: fs.promises.FileHandle, ...all: unknown[]) => Promise<void>
+  }
+  await probe.close()
+  const chown = handles.chown
+  const modes: number[] = []
+  handles.chown = async function (this: fs.promises.FileHandle, ...all: unknown[]) {
+    modes.push((await this.stat()).mode & 0o777)
+    return chown.apply(this, all)
+  }
+  const { read, until } = clocked(root, new Saved(model, data, 0))
 
   try {
-    await until(() => read("rota.md").includes("| wire |"))
-    assert.equal(fs.existsSync(left), false)
-    assert.match(read("rota.md"), /\n\| wire \| one two \|\n/)
-    assert.deepEqual(saved.problems("rota.md"), [])
+    await until(() => read("shared.md").includes("| wire |"))
+    assert.deepEqual(modes, [0o600])
+    assert.equal(fs.statSync(path.join(root, "shared.md")).mode & 0o777, 0o640)
   } finally {
+    handles.chown = chown
     model.close()
     await data.close()
   }

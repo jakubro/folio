@@ -9,6 +9,7 @@ import { type Block, titleOf } from "./blocks.ts"
 import { conventionsOf } from "./conventions.ts"
 import { Embedder, type Preparing } from "./embedder.ts"
 import type { Model } from "./model.ts"
+import { storeFailed, storeWrote } from "./store.ts"
 
 export type RelatedState =
   | Preparing
@@ -92,6 +93,7 @@ export class Related {
   #generation = 0
   #timer: NodeJS.Timeout | undefined
   #retry: NodeJS.Timeout | undefined
+  #telling: NodeJS.Timeout | undefined
   #indexed = ""
   #told = 0
   #failedAt = 0
@@ -178,6 +180,7 @@ export class Related {
 
   /** Resolves once every vector embedded so far is on disk, so a start after it embeds none of them again. */
   async close(): Promise<void> {
+    clearTimeout(this.#telling)
     this.#embedder.close()
     await this.#writing
   }
@@ -329,14 +332,23 @@ export class Related {
 
   #set(state: RelatedState | undefined): void {
     const changed = state?.status !== this.#state?.status
+    const wait = changed ? 0 : this.#told + TELL_MS - Date.now()
     this.#state = state
+    clearTimeout(this.#telling)
 
-    if (changed || Date.now() - this.#told >= TELL_MS) {
-      this.#told = Date.now()
+    if (wait > 0) {
+      this.#telling = setTimeout(() => this.#tell(), wait)
+      this.#telling.unref()
+    } else {
+      this.#tell()
+    }
+  }
 
-      for (const listener of this.#listeners) {
-        listener()
-      }
+  #tell(): void {
+    this.#told = Date.now()
+
+    for (const listener of this.#listeners) {
+      listener()
     }
   }
 
@@ -368,7 +380,10 @@ export class Related {
         await fs.promises.mkdir(path.dirname(this.#file), { recursive: true })
         await fs.promises.appendFile(this.#file, records)
       })
-      .catch((error: Error) => this.#model.log(`related: ${error.message}`, "warning"))
+      .then(
+        () => storeWrote(this.#model.log, this.#model.store, "related"),
+        (error: unknown) => storeFailed(this.#model.log, this.#model.store, "related", error),
+      )
   }
 
   #compact(live: Set<string>): void {
@@ -394,7 +409,10 @@ export class Related {
         await fs.promises.writeFile(`${this.#file}.tmp`, records)
         await fs.promises.rename(`${this.#file}.tmp`, this.#file)
       })
-      .catch((error: Error) => this.#model.log(`related: ${error.message}`, "warning"))
+      .then(
+        () => storeWrote(this.#model.log, this.#model.store, "related"),
+        (error: unknown) => storeFailed(this.#model.log, this.#model.store, "related", error),
+      )
   }
 }
 
@@ -464,9 +482,7 @@ function entriesOf(urlPath: string, blocks: Block[] | undefined, by: string[]): 
 }
 
 function plain(markdown: string): string {
-  return markdown
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<[^>]*>/g, " ")
+  return withoutTags(withLinksAsText(markdown))
     .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/gm, "")
     .replace(/^[ \t]*>[ \t]?/gm, "")
     .replace(/[*_`~|#]+|-{3,}/g, " ")
@@ -495,4 +511,55 @@ function dot(a: Float32Array, b: Float32Array): number {
   }
 
   return sum
+}
+
+/** Each `[text](address)` or `![text](address)` as its text alone, as `/!?\[([^\]]*)\]\([^)]*\)/g` replaces. */
+function withLinksAsText(markdown: string): string {
+  let out = ""
+  let at = 0
+
+  for (let open = markdown.indexOf("[", at); open >= 0; open = markdown.indexOf("[", at)) {
+    const close = markdown.indexOf("]", open + 1)
+
+    if (close < 0) {
+      break
+    }
+
+    const end = markdown[close + 1] === "(" ? markdown.indexOf(")", close + 2) : -1
+
+    if (markdown[close + 1] === "(" && end < 0) {
+      break
+    }
+
+    if (end < 0) {
+      out += markdown.slice(at, close + 1)
+      at = close + 1
+      continue
+    }
+
+    const start = open - 1 >= at && markdown[open - 1] === "!" ? open - 1 : open
+    out += markdown.slice(at, start) + markdown.slice(open + 1, close)
+    at = end + 1
+  }
+
+  return out + markdown.slice(at)
+}
+
+/** Each tag as one space, as `/<[^>]*>/g` replaces. */
+function withoutTags(markdown: string): string {
+  let out = ""
+  let at = 0
+
+  for (let open = markdown.indexOf("<", at); open >= 0; open = markdown.indexOf("<", at)) {
+    const close = markdown.indexOf(">", open + 1)
+
+    if (close < 0) {
+      break
+    }
+
+    out += `${markdown.slice(at, open)} `
+    at = close + 1
+  }
+
+  return out + markdown.slice(at)
 }

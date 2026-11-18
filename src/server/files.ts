@@ -16,6 +16,13 @@ export type Format =
   | "duckdb"
   | "sql"
 
+export interface Glob {
+  test(path: string): boolean
+}
+
+/** `folders` and `folder` are the two halves of `**` + `/`: nothing, or anything ending in a slash. */
+type Step = "folders" | "folder" | "any" | "name" | "one" | { literal: string }
+
 export interface Entry {
   name: string
   kind: Kind | "folder"
@@ -54,6 +61,7 @@ const FORMATS: Record<string, Format> = {
 const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
 const WALKED = new Map<string, { file: string } | { folders: [string, number | undefined][] }>()
 const SETTLED_MS = 1000
+const REGULAR = fs.constants.O_RDONLY | fs.constants.O_NONBLOCK
 
 function kindOf(name: string): Kind | undefined {
   return KINDS[path.extname(name).toLowerCase()] ?? (formatOf(name) && "data")
@@ -68,29 +76,47 @@ export function formatOf(name: string): Format | undefined {
   return FORMATS[path.extname(name).toLowerCase()]
 }
 
-/** A path pattern as a regular expression: `**` crosses folders, `*` and `?` stay within one. */
-export function globOf(glob: string): RegExp {
-  let source = ""
+/**
+ * A path pattern: `**` crosses folders, `*` and `?` stay within one. It is matched by stepping every place
+ * in the pattern a path could have reached at once, so no pattern costs more than its length a character.
+ */
+export function globOf(glob: string): Glob {
+  const steps: Step[] = []
 
   for (let at = 0; at < glob.length; at++) {
-    const character = glob[at]
-
     if (glob.startsWith("**/", at)) {
-      source += "(?:.*/)?"
+      steps.push("folders", "folder")
       at += 2
     } else if (glob.startsWith("**", at)) {
-      source += ".*"
+      steps.push("any")
       at += 1
-    } else if (character === "*") {
-      source += "[^/]*"
-    } else if (character === "?") {
-      source += "[^/]"
+    } else if (glob[at] === "*") {
+      steps.push("name")
+    } else if (glob[at] === "?") {
+      steps.push("one")
     } else {
-      source += character.replace(/[.+^${}()|[\]\\]/g, "\\$&")
+      steps.push({ literal: glob[at] })
     }
   }
 
-  return new RegExp(`^${source.replace(/^\.\//, "")}$`)
+  return { test: (text) => globbed(steps, text) }
+}
+
+/** A digest path whose `{day}` and `{week}` each stand for one or more name characters, matched as globOf does. */
+export function templateOf(template: string): Glob {
+  const steps: Step[] = []
+
+  for (const [index, part] of template.split(/\{(?:day|week)\}/).entries()) {
+    if (index > 0) {
+      steps.push("one", "name")
+    }
+
+    for (let at = 0; at < part.length; at++) {
+      steps.push({ literal: part[at] })
+    }
+  }
+
+  return { test: (text) => globbed(steps, text) }
 }
 
 export function isPruned(name: string): boolean {
@@ -126,6 +152,99 @@ export function confine(root: string, urlPath: string): string | undefined {
   }
 
   return isInside(root, real) ? real : undefined
+}
+
+/**
+ * Refused before it is opened, so a pipe's writer is never woken, and checked again once opened without
+ * waiting, so a file swapped for a pipe meanwhile is refused too.
+ */
+export function openRegular(file: string): number {
+  if (!fs.statSync(file).isFile()) {
+    throw irregular(file)
+  }
+
+  const handle = fs.openSync(file, REGULAR)
+
+  if (!fs.fstatSync(handle).isFile()) {
+    fs.closeSync(handle)
+    throw irregular(file)
+  }
+
+  return handle
+}
+
+export function readRegular(file: string): Buffer {
+  const handle = openRegular(file)
+
+  try {
+    return fs.readFileSync(handle)
+  } finally {
+    fs.closeSync(handle)
+  }
+}
+
+export function readRegularText(file: string): string {
+  return readRegular(file).toString("utf8")
+}
+
+export async function readRegularOff(file: string): Promise<string> {
+  if (!(await fs.promises.stat(file)).isFile()) {
+    throw irregular(file)
+  }
+
+  const handle = await fs.promises.open(file, REGULAR)
+
+  try {
+    if (!(await handle.stat()).isFile()) {
+      throw irregular(file)
+    }
+
+    return await handle.readFile("utf8")
+  } finally {
+    await handle.close()
+  }
+}
+
+/** A pipe, a socket or a device: a folder is not counted. */
+export function isIrregular(file: string): boolean {
+  const stat = statOf(file)
+  return stat !== undefined && !stat.isFile() && !stat.isDirectory()
+}
+
+/** What the file system says of a path, or undefined for any path it cannot look at - missing or not. */
+export function statOf(file: string): fs.Stats | undefined {
+  try {
+    return fs.statSync(file)
+  } catch {
+    return undefined
+  }
+}
+
+export function lstatOf(file: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(file)
+  } catch {
+    return undefined
+  }
+}
+
+/** Why a path cannot be looked at, worded to follow it in a sentence; undefined when it is only missing. */
+export function unseenWhy(file: string): string | undefined {
+  try {
+    fs.statSync(file)
+    return undefined
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    return code === "ELOOP"
+      ? "whose links loop"
+      : code === "ENAMETOOLONG"
+        ? "whose name is too long for a file"
+        : code === "EACCES" || code === "EPERM"
+          ? "where Folio may not look"
+          : file.includes("\0")
+            ? "a path no file can have"
+            : undefined
+  }
 }
 
 /** Resolve a URL path to a renderable file inside root, judged by the extension of its real target. */
@@ -350,7 +469,9 @@ export function linkTarget(
   }
 
   const hash = url.indexOf("#")
-  const address = (hash < 0 ? url : url.slice(0, hash)).replace(/\?.*$/, "")
+  const unhashed = hash < 0 ? url : url.slice(0, hash)
+  const query = unhashed.indexOf("?")
+  const address = query < 0 ? unhashed : unhashed.slice(0, query)
   let decoded: string
 
   try {
@@ -397,4 +518,74 @@ function readdir(dir: string): fs.Dirent[] {
   } catch {
     return []
   }
+}
+
+function globbed(steps: Step[], text: string): boolean {
+  let places = reached(steps, [0])
+
+  for (let at = 0; at < text.length && places.size > 0; at++) {
+    const character = text[at]
+    const next: number[] = []
+
+    for (const place of places) {
+      const step = steps[place]
+
+      // `**` crosses folders but not a line break.
+      if (step === "folders" || step === "folder") {
+        if (character !== "\n") {
+          next.push(step === "folders" ? place + 1 : place)
+        }
+
+        if (character === "/") {
+          next.push(step === "folders" ? place + 2 : place + 1)
+        }
+      } else if (step === "any") {
+        if (character !== "\n") {
+          next.push(place)
+        }
+      } else if (step === "name") {
+        if (character !== "/") {
+          next.push(place)
+        }
+      } else if (step === "one") {
+        if (character !== "/") {
+          next.push(place + 1)
+        }
+      } else if (step !== undefined && step.literal === character) {
+        next.push(place + 1)
+      }
+    }
+
+    places = reached(steps, next)
+  }
+
+  return places.has(steps.length)
+}
+
+function reached(steps: Step[], from: number[]): Set<number> {
+  const places = new Set<number>()
+  const queue = [...from]
+
+  while (queue.length > 0) {
+    const place = queue.pop() as number
+
+    if (places.has(place)) {
+      continue
+    }
+
+    places.add(place)
+    const step = steps[place]
+
+    if (step === "folders") {
+      queue.push(place + 2)
+    } else if (step === "any" || step === "name") {
+      queue.push(place + 1)
+    }
+  }
+
+  return places
+}
+
+function irregular(file: string): Error {
+  return Object.assign(new Error(`${file} is not a regular file`), { code: "ENOTREG" })
 }

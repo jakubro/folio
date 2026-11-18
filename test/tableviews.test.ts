@@ -9,22 +9,56 @@ import {
   wanted,
 } from "../src/client/tableviews.ts"
 
-test("cells written as numbers read as numbers, separators, signs, percent and currency included", () => {
+test("a cell written as one number reads as it: separators between groups of three, a sign, a percent sign and a currency mark included", () => {
+  const cells: [string, number][] = [
+    ["12", 12],
+    ["1,204", 1204],
+    ["-3.5", -3.5],
+    ["+7", 7],
+    ["\u22122", -2],
+    ["40%", 40],
+    ["$9.99", 9.99],
+    ["1e3", 1000],
+    [" 8 ", 8],
+    ["1 234", 1234],
+    ["1_000", 1000],
+    ["1,234,567.5", 1234567.5],
+    ["-$1,204", -1204],
+    ["12,345%", 12345],
+    ["$ 100", 100],
+    ["100 %", 100],
+    ["- 5", -5],
+    ["$ 1,204", 1204],
+  ]
+
   assert.deepEqual(
-    ["12", "1,204", "-3.5", "+7", "\u22122", "40%", "$9.99", "1e3", " 8 "].map(numberOf),
-    [12, 1204, -3.5, 7, -2, 40, 9.99, 1000, 8],
+    cells.map(([cell]) => numberOf(cell)),
+    cells.map(([, number]) => number),
   )
 })
 
-test("cells holding text, dates or several numbers are not numbers", () => {
-  assert.deepEqual(["", "A-12", "2026-10-14", "1.2.3", "12 apples", "n/a"].map(numberOf), [
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-  ])
+test("a cell holding text, a date or several numbers is no number, and reads as text at once however long", () => {
+  const started = Date.now()
+  const cells = [
+    "",
+    "A-12",
+    "2026-10-14",
+    "1.2.3",
+    "12 apples",
+    "n/a",
+    "3 4",
+    "1,5",
+    "12,34",
+    "1,23,456",
+    `1${" ".repeat(40_000)}x`,
+    `${"1".repeat(40_000)}x`,
+  ]
+
+  assert.deepEqual(
+    cells.map(numberOf),
+    cells.map(() => undefined),
+  )
+  assert.ok(Date.now() - started < 200, `read in ${Date.now() - started} ms`)
 })
 
 test("numbers sort by value, not as text", () => {
@@ -52,33 +86,6 @@ test("numbers come before text, and blank cells come last in either direction", 
     [...cells].sort((a, b) => compareCells(a, b, true)),
     ["b", "a", "3", "1", ""],
   )
-})
-
-test("separators count only between groups of three digits, so several numbers in a cell are text", () => {
-  assert.deepEqual(["3 4", "1,5", "12,34", "1,23,456"].map(numberOf), [
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-  ])
-  assert.deepEqual(
-    ["1 234", "1_000", "1,234,567.5", "-$1,204", "12,345%"].map(numberOf),
-    [1234, 1000, 1234567.5, -1204, 12345],
-  )
-})
-
-test("a sign, a currency mark or a percent sign set apart by a space still leaves a number", () => {
-  assert.deepEqual(["$ 100", "100 %", "- 5", "$ 1,204"].map(numberOf), [100, 100, -5, 1204])
-})
-
-test("a cell of many spaces or digits before a letter reads as text at once", () => {
-  const started = Date.now()
-
-  assert.deepEqual([`1${" ".repeat(40_000)}x`, `${"1".repeat(40_000)}x`].map(numberOf), [
-    undefined,
-    undefined,
-  ])
-  assert.ok(Date.now() - started < 200, `read in ${Date.now() - started} ms`)
 })
 
 test("a filter's values: quotes ask for a whole cell as written, * and ? for a pattern of it, other text is found within", () => {
@@ -157,6 +164,10 @@ test("a filter reads escapes, wildcards and values parted by bars", () => {
       typing: kept("open |"),
       lone: kept('"').length,
       records: cells.filter(matcherOf('"no*"', false)),
+      equalOnly: kept('"open"'),
+      equalWhateverCase: kept('"OPEN"'),
+      beforeTheClosingQuote: kept('"op'),
+      spacesAround: [" Open ", "reopened"].filter(matcherOf('"open"', true)),
     },
     {
       quoteAtStart: ['{"id": 3}'],
@@ -178,6 +189,10 @@ test("a filter reads escapes, wildcards and values parted by bars", () => {
       typing: ["open", "reopened", '"open"'],
       lone: cells.length,
       records: [],
+      equalOnly: ["open"],
+      equalWhateverCase: ["open"],
+      beforeTheClosingQuote: ["open", "reopened", '"open"'],
+      spacesAround: [" Open "],
     },
   )
 })

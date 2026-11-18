@@ -10,6 +10,7 @@ import type { Embedded } from "./data.ts"
 import { isInside } from "./files.ts"
 import { type Commit, commits, gitText, repositoryOf, tracked } from "./git.ts"
 import type { Log } from "./http.ts"
+import { storeFailed, storeWrote } from "./store.ts"
 import { writers } from "./writers.ts"
 
 export interface Version {
@@ -26,6 +27,22 @@ interface Save {
   at: number
   id: string
   removed?: boolean
+  /** The text Folio kept when it first knew the document, which says nothing of when it was made. */
+  first?: boolean
+  /** The file's birth when it is later than the time a save keeps, as a copy's is. */
+  born?: number
+}
+
+interface Head {
+  /** Each stay at a place the document left, from when it began there to when it left. */
+  eras: Era[]
+  since?: number
+}
+
+interface Era {
+  place: string
+  from?: number
+  until?: number
 }
 
 export interface Paired {
@@ -66,6 +83,7 @@ const LOG = "saves.log"
 const PER_DOCUMENT = 500
 const TOTAL_BYTES = 512 * 1024 * 1024
 const REMOVED = "0".repeat(40)
+const NO_HEAD: Head = { eras: [] }
 const gzip = promisify(zlib.gzip)
 const gunzip = promisify(zlib.gunzip)
 
@@ -92,12 +110,15 @@ export class History {
   }
 
   /** Keep a document's new text; each save older than 30 days is thinned to the last of its day. */
-  saved(urlPath: string, text: string, at = Date.now()): Promise<void> {
-    return this.#queue(() => this.#store(urlPath, text, at))
+  saved(urlPath: string, text: string, at = Date.now(), born?: number): Promise<void> {
+    return this.#queue(() => this.#store(urlPath, text, at, false, born))
   }
 
   removed(urlPath: string, at = Date.now()): Promise<void> {
-    return this.#queue(() => this.#append(urlPath, { at, id: REMOVED, removed: true }))
+    return this.#queue(async () => {
+      await this.#append(urlPath, { at, id: REMOVED, removed: true })
+      this.#lines.delete(urlPath)
+    })
   }
 
   /** Newest first. */
@@ -120,7 +141,7 @@ export class History {
     // git times a commit to the second.
     // A commit holding a save of that second comes right after it, so the two are one version.
     // Any other commit opens its second, before the saves made later in it.
-    for (const commit of await this.#commits(file, log?.was ?? [])) {
+    for (const commit of await this.#commits(file, log ?? NO_HEAD)) {
       const saved = saves.find(
         ({ id, at }) => id === commit.blob && at >= commit.at && at < commit.at + 1000,
       )
@@ -172,10 +193,14 @@ export class History {
     }
 
     // Only a blob git lists for this file or a place it moved from, so no other file's text is read through it.
-    const was = (await readLog(this.#folder(urlPath)))?.was ?? []
+    const head = (await readLog(this.#folder(urlPath))) ?? NO_HEAD
 
-    for (const at of [file, ...this.#places(was)]) {
-      if ((await commits(at, this.#root)).some((commit) => commit.blob === id)) {
+    for (const { file: at, from, until } of [{ file }, ...this.#places(head)]) {
+      const own = (await commits(at, this.#root)).filter(
+        (commit) => commit.at > (from ?? head.since ?? -1) && commit.at <= (until ?? Infinity),
+      )
+
+      if (own.some((commit) => commit.blob === id)) {
         return gitText(at, id)
       }
     }
@@ -191,7 +216,9 @@ export class History {
       const log = await readLog(path.join(documents, name))
       const at = Math.max(-1, ...(log?.saves ?? []).map((save) => save.at))
 
-      if (log?.was.includes(urlPath) && (!latest || at > latest.at)) {
+      const was = log?.eras.some(({ place }) => place === urlPath) && log.path !== urlPath
+
+      if (log && was && (!latest || at > latest.at)) {
         latest = { path: log.path, at }
       }
     }
@@ -203,20 +230,28 @@ export class History {
    * Carry a document's history to where it moved: its saves, the results its embeds showed, and the
    * place it was, whose commits stay part of it.
    */
-  rename(from: string, to: string): Promise<void> {
+  rename(from: string, to: string, at = Date.now()): Promise<void> {
     return this.#queue(async () => {
       const [old, held] = await Promise.all([
         readLog(this.#folder(from)),
         readLog(this.#folder(to)),
       ])
-      const saves = [...(old?.saves ?? []).filter((save) => !save.removed), ...(held?.saves ?? [])]
+      // Back at a place it left, its stays there are kept as they were, and whatever lived there since is not it.
+      const back = old?.eras.some(({ place }) => place === to) === true
+      const there = back ? undefined : held
+      const saves = [...(old?.saves ?? []).filter((save) => !save.removed), ...(there?.saves ?? [])]
         .sort((a, b) => a.at - b.at)
         .filter(
           (save, index, all) =>
             index === 0 || save.at !== all[index - 1].at || save.id !== all[index - 1].id,
         )
-      const was = [...new Set([...(old?.was ?? []), from, ...(held?.was ?? [])])].filter(
-        (place) => place !== to,
+      const left: Era = {
+        place: from,
+        ...(old?.since !== undefined && { from: old.since }),
+        until: at,
+      }
+      const eras = [...(there?.eras ?? []), ...(old?.eras ?? []), left].filter(
+        (era) => back || era.place !== to,
       )
       const source = this.#folder(from)
       const target = this.#folder(to)
@@ -229,8 +264,11 @@ export class History {
         }
       }
 
-      await this.#write(to, saves, was)
+      await this.#write(to, saves, { eras, since: back ? at : held?.since })
       await fs.promises.rm(source, { recursive: true, force: true })
+      // What is made at the old place later is another document, its history starting then.
+      await this.#write(from, [], { eras: [], since: at })
+      this.#lines.delete(from)
 
       const values = path.join(this.#dir, "values", hash(from))
       const moved = path.join(this.#dir, "values", hash(to))
@@ -357,7 +395,7 @@ export class History {
       const last = held.at(-1)
 
       if (last && same(last, result)) {
-        return
+        return false
       }
 
       await fs.promises.mkdir(path.dirname(file), { recursive: true })
@@ -395,7 +433,7 @@ export class History {
    */
   async sweep(now = Date.now()): Promise<void> {
     const documents = path.join(this.#dir, "documents")
-    const held: { urlPath: string; saves: Save[]; sizes: Map<string, number>; was: string[] }[] = []
+    const held: { urlPath: string; saves: Save[]; sizes: Map<string, number>; head: Head }[] = []
 
     for (const name of await fs.promises.readdir(documents).catch(() => [])) {
       const dir = path.join(documents, name)
@@ -410,10 +448,10 @@ export class History {
           }
         }
 
-        held.push({ urlPath: log.path, saves: bounded(log.saves, now), sizes, was: log.was })
+        held.push({ urlPath: log.path, saves: bounded(log.saves, now), sizes, head: log })
 
         if (held.at(-1)?.saves.length !== log.saves.length) {
-          await this.#queue(() => this.#write(log.path, bounded(log.saves, now), log.was))
+          await this.#queue(() => this.#write(log.path, bounded(log.saves, now), log))
         }
       }
     }
@@ -437,8 +475,8 @@ export class History {
       touched.add(document)
     }
 
-    for (const { urlPath, saves, was } of touched) {
-      await this.#queue(() => this.#write(urlPath, saves, was))
+    for (const { urlPath, saves, head } of touched) {
+      await this.#queue(() => this.#write(urlPath, saves, head))
     }
   }
 
@@ -446,16 +484,30 @@ export class History {
    * Keep the text a document had when Folio first knew it, unless git tracks it or Folio already
    * keeps its saves: queued before any later save, so an edit soon after start never replaces it.
    */
-  firstSeen(urlPath: string, text: string, at: number): Promise<void> {
+  firstSeen(urlPath: string, text: string, at: number, born?: number): Promise<void> {
     const file = path.join(this.#root, urlPath)
 
     return this.#queue(async () => {
-      if (fs.existsSync(this.#folder(urlPath)) || (await this.#tracked(file))) {
-        return
+      if ((await this.#saves(urlPath)).length > 0 || (await this.#tracked(file))) {
+        return false
       }
 
-      await this.#store(urlPath, text, at)
+      await this.#store(urlPath, text, at, true, born)
     })
+  }
+
+  /** The birth each save recorded, by its id and time. */
+  async births(urlPath: string): Promise<Map<string, number>> {
+    return new Map(
+      (await this.#saves(urlPath)).flatMap(({ id, at, born }) =>
+        born === undefined ? [] : [[`${id}\0${at}`, born] as const],
+      ),
+    )
+  }
+
+  async firstKnown(urlPath: string): Promise<{ id: string; at: number } | undefined> {
+    const first = (await this.#saves(urlPath)).find((save) => save.first)
+    return first && { id: first.id, at: first.at }
   }
 
   async lastDigest(): Promise<number | undefined> {
@@ -586,14 +638,18 @@ export class History {
 
     if (lines > 2 * PER_DOCUMENT) {
       const log = await readLog(this.#folder(urlPath))
-      await this.#write(urlPath, bounded(log?.saves ?? [], save.at), log?.was ?? [])
+      await this.#write(urlPath, bounded(log?.saves ?? [], save.at), log ?? NO_HEAD)
     }
   }
 
-  async #write(urlPath: string, saves: Save[], was: string[]): Promise<void> {
+  async #write(urlPath: string, saves: Save[], { eras, since }: Head): Promise<void> {
     const dir = this.#folder(urlPath)
     const kept = new Set(saves.map(({ id }) => `${id}.gz`))
-    const head = was.length > 0 ? { path: urlPath, was } : { path: urlPath }
+    const head = {
+      path: urlPath,
+      ...(eras.length > 0 && { eras }),
+      ...(since !== undefined && { since }),
+    }
     const lines = [head, ...saves].map((line) => `${JSON.stringify(line)}\n`)
 
     await fs.promises.mkdir(dir, { recursive: true })
@@ -607,7 +663,13 @@ export class History {
     }
   }
 
-  async #store(urlPath: string, text: string, at: number): Promise<void> {
+  async #store(
+    urlPath: string,
+    text: string,
+    at: number,
+    first = false,
+    born?: number,
+  ): Promise<void> {
     const id = blobId(text)
     const dir = this.#folder(urlPath)
     const file = path.join(dir, `${id}.gz`)
@@ -618,7 +680,12 @@ export class History {
       await fs.promises.writeFile(file, await gzip(text))
     }
 
-    await this.#append(urlPath, { at, id })
+    await this.#append(urlPath, {
+      at,
+      id,
+      ...(first && { first }),
+      ...(born !== undefined && born > at && { born }),
+    })
   }
 
   /** Each repository's tracked files are listed once, the first time a file in it is asked about. */
@@ -639,10 +706,16 @@ export class History {
     return (await files).has(file)
   }
 
-  #queue(work: () => Promise<void>): Promise<void> {
-    this.#writes = this.#writes
-      .then(work)
-      .catch((error: Error) => this.#log(`history: ${error.message}`))
+  /** Work answering false wrote nothing, so it says nothing of whether the store can be written again. */
+  #queue(work: () => Promise<unknown>): Promise<void> {
+    this.#writes = this.#writes.then(work).then(
+      (wrote) => {
+        if (wrote !== false) {
+          storeWrote(this.#log, this.#dir, "history")
+        }
+      },
+      (error: unknown) => storeFailed(this.#log, this.#dir, "history", error),
+    )
     return this.#writes
   }
 
@@ -670,21 +743,31 @@ export class History {
     }
   }
 
-  async #commits(file: string, was: string[]): Promise<Commit[]> {
-    const found = await commits(file, this.#root)
+  async #commits(file: string, head: Head): Promise<Commit[]> {
+    const own = (await commits(file, this.#root)).filter(({ at }) => at > (head.since ?? -1))
+    const first = Math.min(...own.filter(({ blob }) => blob !== REMOVED).map(({ at }) => at))
+    // After a move away, the commit removing the old file from here is the move, not this document's.
+    const found =
+      head.since === undefined ? own : own.filter(({ blob, at }) => blob !== REMOVED || at > first)
 
     // The commit removing it from a place it moved from is the move, not the document's end.
-    for (const place of this.#places(was)) {
-      found.push(...(await commits(place, this.#root)).filter(({ blob }) => blob !== REMOVED))
+    for (const { file: place, from, until } of this.#places(head)) {
+      found.push(
+        ...(await commits(place, this.#root)).filter(
+          ({ blob, at }) => blob !== REMOVED && at > from && at <= until,
+        ),
+      )
     }
 
     return found
   }
 
-  #places(was: string[]): string[] {
-    return was.flatMap((place) => {
+  #places({ eras }: Head): { file: string; from: number; until: number }[] {
+    return eras.flatMap(({ place, from, until }) => {
       const file = path.join(this.#root, place)
-      return isInside(this.#root, file) ? [file] : []
+      return isInside(this.#root, file)
+        ? [{ file, from: from ?? -1, until: until ?? Number.POSITIVE_INFINITY }]
+        : []
     })
   }
 
@@ -778,9 +861,7 @@ function bounded(saves: Save[], now: number): Save[] {
 }
 
 /** A document's log: its path, then one save a line; a line cut short by a crash is skipped. */
-async function readLog(
-  dir: string,
-): Promise<{ path: string; saves: Save[]; was: string[] } | undefined> {
+async function readLog(dir: string): Promise<({ path: string; saves: Save[] } & Head) | undefined> {
   const text = await fs.promises.readFile(path.join(dir, LOG), "utf8").catch(() => undefined)
   const [head, ...lines] = (text ?? "").split("\n").filter(Boolean)
   const parse = (line: string) => {
@@ -797,8 +878,26 @@ async function readLog(
     : {
         path: header.path,
         saves: lines.map(parse).filter((save) => save?.id !== undefined),
-        was: header.was ?? [],
+        eras: header.eras ?? erasOf(header),
+        ...(header.since !== undefined && { since: header.since }),
       }
+}
+
+/** The places a log kept before stays were listed, one stay at each. */
+function erasOf({
+  was = [],
+  movedAt = {},
+  startedAt = {},
+}: {
+  was?: string[]
+  movedAt?: Record<string, number>
+  startedAt?: Record<string, number>
+}): Era[] {
+  return was.map((place) => ({
+    place,
+    ...(startedAt[place] !== undefined && { from: startedAt[place] }),
+    ...(movedAt[place] !== undefined && { until: movedAt[place] }),
+  }))
 }
 
 function thin(saves: Save[], now: number): Save[] {

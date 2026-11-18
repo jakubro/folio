@@ -5,7 +5,9 @@
 
 import fs from "node:fs"
 import path from "node:path"
+import type { Log } from "./http.ts"
 import type { Model } from "./model.ts"
+import { storeFailed, storeWrote } from "./store.ts"
 
 export interface Looking {
   page: string
@@ -19,7 +21,7 @@ export function presenceOf(model: Model): Presence {
   let presence = PRESENCES.get(model)
 
   if (!presence) {
-    presence = new Presence(path.join(model.store, "sharing.json"))
+    presence = new Presence(path.join(model.store, "sharing.json"), model.log)
     PRESENCES.set(model, presence)
   }
 
@@ -28,12 +30,14 @@ export function presenceOf(model: Model): Presence {
 
 export class Presence {
   readonly #file: string
+  readonly #log: Log
   readonly #tabs = new Map<number, Looking>()
   readonly #listeners = new Set<(paused: boolean) => void>()
   #paused: boolean
 
-  constructor(file: string) {
+  constructor(file: string, log: Log) {
     this.#file = file
+    this.#log = log
 
     try {
       this.#paused = JSON.parse(fs.readFileSync(file, "utf8")).paused === true
@@ -52,8 +56,15 @@ export class Presence {
     }
 
     this.#paused = paused
-    fs.mkdirSync(path.dirname(this.#file), { recursive: true })
-    fs.writeFileSync(this.#file, JSON.stringify({ paused }))
+    const store = path.dirname(this.#file)
+
+    try {
+      fs.mkdirSync(store, { recursive: true })
+      fs.writeFileSync(this.#file, JSON.stringify({ paused }))
+      storeWrote(this.#log, store, "sharing")
+    } catch (error) {
+      storeFailed(this.#log, store, "sharing", error)
+    }
 
     for (const listener of this.#listeners) {
       listener(paused)

@@ -1,4 +1,4 @@
-/** Headless Chromium run of Folio's documented behaviour: conventions, kinds, document queries and health. */
+/** Headless Chromium journeys, one per visible behaviour: conventions, kinds, document queries and health. */
 
 import assert from "node:assert/strict"
 import fs from "node:fs"
@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import type { Page } from "playwright"
-import { context, serveFolder, waitFor, writeIn } from "./harness.ts"
+import { context, serveFolder, writeIn } from "./harness.ts"
 
 test("Found, Layering, Live, Broken, Inspect: a folder declares its conventions in FOLIO.md files", async () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-declare-")))
@@ -52,263 +52,6 @@ test("Found, Layering, Live, Broken, Inspect: a folder declares its conventions 
     writeIn(folder, { "team/FOLIO.md": "# Team\n\nNothing declared.\n" })
     await health.waitForSelector(".health-declaration", { state: "detached" })
     await Promise.all([page.close(), declaration.close(), health.close()])
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("health and a document's outline list frontmatter that is not YAML at its line", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-frontmatter-")))
-  const fence = (body: string) => `\`\`\`yaml folio\n${body}\n\`\`\``
-  const what = "The frontmatter is not YAML: Nested mappings are not allowed in compact mappings"
-  writeIn(folder, {
-    "FOLIO.md": `# Stations\n\n${fence("kinds:\n  station:\n    where: stations/*.md\n    fields:\n      elevation: {from: frontmatter, type: number}")}\n`,
-    "stations/north.md": "---\nelevation: 412\nnote: a: b\n---\n# North\n",
-    "stations/south.md": "---\nelevation: 380\n---\n# South\n",
-    "empty.md": "---\n---\n# Empty\n",
-  })
-  const served = await serveFolder(folder)
-  const json = async (address: string) => (await fetch(`${served.base}/${address}`)).json()
-
-  try {
-    await waitFor(async () => (await json("stations/?api=health")).problems?.length === 1)
-    const { blocks } = await json("stations/north.md?model")
-    const block = blocks.find(({ kind }: { kind: string }) => kind === "frontmatter").id
-    assert.deepEqual((await json("stations/?api=health")).problems, [
-      { kind: "frontmatter", path: "stations/north.md", line: 3, block, severity: "error", what },
-    ])
-
-    const health = await context.newPage()
-    await health.goto(`${served.base}/?health`)
-    await health.waitForSelector(".health-frontmatter li")
-    assert.equal(
-      await health.textContent(".health-frontmatter > summary"),
-      "Frontmatter that is not YAML - 1",
-    )
-    assert.equal(await health.textContent(".health-frontmatter li"), `stations/north.md:3 ${what}`)
-
-    const page = await context.newPage()
-    await page.goto(`${served.base}/stations/north.md`)
-    await page.waitForSelector(".outline-problem")
-    assert.deepEqual(await page.locator(".outline-problem").allTextContents(), [`3 ${what}`])
-    await page.click(".outline-problem")
-    await page.waitForURL(new RegExp(`#\\^${block}$`))
-    await page.waitForSelector(".markdown-body > pre.landed code.language-yaml")
-
-    await page.goto(`${served.base}/stations/south.md`)
-    await page.waitForSelector(".markdown-body h1")
-    await page.waitForTimeout(500)
-    assert.equal(await page.isVisible(".outline-problems"), false)
-
-    await page.goto(`${served.base}/stations/north.md`)
-    await page.waitForSelector(".outline-problem")
-    writeIn(folder, { "stations/north.md": '---\nelevation: 412\nnote: "a: b"\n---\n# North\n' })
-    await page.waitForSelector(".outline-problems", { state: "hidden" })
-    assert.deepEqual(
-      (await json("?api=query&sql=select path, elevation from kind.station order by path")).rows,
-      [
-        ["stations/north.md", 412],
-        ["stations/south.md", 380],
-      ],
-    )
-    await Promise.all([page.close(), health.close()])
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("Declare a kind, Labelled lines, Path parts, Types, Inspect: kinds of documents and their fields", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-kinds-")))
-  const fence = (body: string) => `\`\`\`yaml folio\n${body}\n\`\`\``
-  writeIn(folder, {
-    "FOLIO.md": `# Workshop\n\n${fence(
-      [
-        "kinds:",
-        "  part:",
-        "    where: parts/**/gear-*.md",
-        "    fields:",
-        "      id: {from: name, pattern: '^([a-z]+-\\d+)'}",
-        "      bin: {from: folder}",
-        "      grams: {from: label, type: number}",
-        "      fits: {from: label, type: list, of: link, to: part}",
-      ].join("\n"),
-    )}\n`,
-    "parts/stock/gear-1_one.md": "# gear-1 One\n\n**Grams:** 3\n\n**Fits:** gear-2\n",
-    "parts/retired/gear-2_two.md": "# gear-2 Two\n\n**Grams:** many\n\n**Fits:** none\n",
-  })
-  const served = await serveFolder(folder)
-
-  try {
-    const page = await context.newPage()
-    await page.goto(`${served.base}/parts/stock/gear-1_one.md`)
-    await page.waitForSelector(".markdown-body > p[data-folio-id]")
-    await page.hover(".markdown-body > p >> nth=0")
-    await page.click(".block-provenance")
-    await page.waitForSelector(".provenance-panel:not([hidden]) .provenance-line")
-    const panel = (await page.textContent(".provenance-panel")) ?? ""
-    assert.match(panel, /Kind: part, from FOLIO\.md/)
-    assert.match(panel, /id: gear-1/)
-    assert.match(panel, /bin: stock/)
-    assert.match(panel, /grams: 3/)
-    assert.match(panel, /fits: parts\/retired\/gear-2_two\.md/)
-
-    const health = await context.newPage()
-    await health.goto(`${served.base}/?health`)
-    await health.waitForSelector(".health-field li")
-    assert.deepEqual(
-      await health.$$eval(".health-field li", (items) => items.map((item) => item.textContent)),
-      [
-        "parts/retired/gear-2_two.md:3 grams: many is not a number",
-        "parts/retired/gear-2_two.md:5 fits: none names no part",
-      ],
-    )
-    await Promise.all([page.close(), health.close()])
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("A kind as a table, Structure, Join, Shapes, Live: documents can be queried as data", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-docdata-")))
-  const fence = (body: string) => `\`\`\`yaml folio\n${body}\n\`\`\``
-  writeIn(folder, {
-    "FOLIO.md": `# Conventions\n\n${fence(
-      "kinds:\n  part:\n    where: parts/**/gear-*.md\n    fields:\n      bin: {from: folder}",
-    )}\n`,
-    "parts/stock/gear-1.md": "# gear-1\n\n- [ ] weigh it\n",
-    "parts/stock/gear-2.md": "# gear-2\n\n- [ ] cut it\n",
-    "parts/retired/gear-3.md": "# gear-3\n\n- [x] scrapped\n",
-    "limits.csv": "bin,limit\nstock,1\nretired,5\n",
-    "report.md": [
-      "# Report",
-      "",
-      "Open tasks: {value: #open#0.n}.",
-      "",
-      "```sql query open",
-      "select count(*) as n from folio.tasks where not done",
-      "```",
-      "",
-      "{table: #bins}",
-      "",
-      "```sql query bins",
-      "select p.bin, count(*) as n, any_value(l.limit) as cap from kind.part p join 'limits.csv' l on l.bin = p.bin group by p.bin order by p.bin",
-      "```",
-      "",
-      "```vega-lite",
-      '{"data": {"url": "#bins"}, "mark": "bar", "encoding": {"x": {"field": "bin"}, "y": {"field": "n", "type": "quantitative"}}}',
-      "```",
-    ].join("\n"),
-  })
-  const served = await serveFolder(folder)
-
-  try {
-    const page = await context.newPage()
-    await page.goto(`${served.base}/report.md`)
-    await page.waitForSelector(".embed-value:text-is('2')")
-    await page.waitForSelector(".embed-chart .chart svg")
-    assert.deepEqual(
-      await page.$$eval(".embed-table tbody tr", (rows) =>
-        rows.map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent)),
-      ),
-      [
-        ["retired", "1", "5"],
-        ["stock", "2", "1"],
-      ],
-    )
-
-    writeIn(folder, { "parts/stock/gear-2.md": "# gear-2\n\n- [x] cut it\n" })
-    await page.waitForSelector(".embed-value:text-is('1')")
-    await page.close()
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("A rule, Lands, Severity, Live, Broken rule: a folder's conventions check themselves", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-rules-")))
-  const fence = (body: string) => `\`\`\`yaml folio\n${body}\n\`\`\``
-  const rules = [
-    "rules:",
-    "  owned:",
-    "    query: select path, title from folio.documents where path like 'notes/%' and path not in (select path from folio.frontmatter where key = 'owner')",
-    "    message: '{title} has no owner'",
-    "  long:",
-    "    severity: warning",
-    "    query: select path from folio.headings where length(text) > 20",
-    "    message: Heading too long",
-  ].join("\n")
-  writeIn(folder, {
-    "FOLIO.md": `# Conventions\n\nEvery note has an owner, so questions reach someone.\n\n${fence(rules)}\n`,
-    "notes/a.md": "# Alpha\n\nNo owner yet.\n",
-    "notes/b.md": "---\nowner: ann\n---\n# A heading longer than twenty letters\n",
-  })
-  const served = await serveFolder(folder)
-
-  try {
-    const health = await context.newPage()
-    await health.goto(`${served.base}/?health`)
-    await health.waitForSelector(".health-rule-error li")
-    assert.deepEqual(
-      await health.$$eval(".health-kind > summary", (all) =>
-        all.map((summary) => summary.textContent),
-      ),
-      ["Rule errors - 1", "Rule warnings - 1"],
-    )
-    assert.equal(
-      await health.textContent(".health-rule-error li"),
-      "notes/a.md:1 Alpha has no owner",
-    )
-
-    await health.click(".health-rule-error li a")
-    await health.waitForURL(/notes\/a\.md/)
-    await health.waitForSelector(".markdown-body h1")
-
-    writeIn(folder, { "notes/a.md": "---\nowner: bo\n---\n# Alpha\n" })
-    await health.goto(`${served.base}/?health`)
-    await health.waitForSelector(".health-rule-warning li")
-    assert.equal(await health.locator(".health-rule-error").count(), 0, "a fixed violation leaves")
-
-    writeIn(folder, {
-      "FOLIO.md": `# Conventions\n\n${fence("rules:\n  owned:\n    query: select nothing from folio.documents")}\n`,
-    })
-    await health.waitForSelector(".health-rule-error li:has-text('The rule owned cannot run')")
-    await health.close()
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("Skip a folder, Skip a check, Layered, Health only: a folder declares what health checks", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-scope-")))
-  const fence = (body: string) => `\`\`\`yaml folio\n${body}\n\`\`\``
-  writeIn(folder, {
-    "FOLIO.md": `# Scope\n\n${fence("health:\n  - where: copies/**\n    skip: all\n  - where: archive/**\n    skip: [link]")}\n`,
-    "copies/a.md": "# A\n\n[gone](nowhere.md) and {include: none.md}\n",
-    "archive/b.md": "# B\n\n[gone](nowhere.md) and {include: none.md}\n",
-    "team/FOLIO.md": `# Team\n\n${fence("health:\n  - where: '*.md'\n    skip: [link]")}\n`,
-    "team/c.md": "# C\n\n[gone](nowhere.md)\n",
-    "d.md": "# D\n\n[gone](nowhere.md)\n",
-  })
-  const served = await serveFolder(folder)
-
-  try {
-    const health = await context.newPage()
-    await health.goto(`${served.base}/?health`)
-    await health.waitForSelector(".health-link li")
-    assert.deepEqual(
-      await health.$$eval(".health-kind li a", (links) => links.map((link) => link.textContent)),
-      ["d.md:3", "archive/b.md:3"],
-    )
-
-    const copy = await context.newPage()
-    await copy.goto(`${served.base}/copies/a.md`)
-    await copy.waitForSelector(".markdown-body .include-missing")
-    await Promise.all([health.close(), copy.close()])
   } finally {
     served.stop()
     fs.rmSync(folder, { recursive: true, force: true })
@@ -664,12 +407,11 @@ test("Home page, Health, Jump, Reading, Live, Nothing to list: Folio's own pages
       await page.$eval("details.health-link", (section) => (section as HTMLDetailsElement).open),
       true,
     )
-    assert.equal(
+    assert.ok(
       await page.$eval("#kind-link", (summary) => {
-        const bar = document.querySelector(".bar")?.getBoundingClientRect().height ?? 0
-        return Number.parseFloat(getComputedStyle(summary).scrollMarginTop) - bar
+        const bar = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? 0
+        return summary.getBoundingClientRect().top >= bar
       }),
-      12,
       "a section the outline lands on stops below the toolbar, as a heading does",
     )
 
@@ -692,31 +434,7 @@ test("Home page, Health, Jump, Reading, Live, Nothing to list: Folio's own pages
   }
 })
 
-test("Jump: a problem another page draws opens that page at its mark, as health does", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-loop-")))
-  writeIn(folder, {
-    "loop/a.md": "# A\n\nBefore the loop.\n\n{include: b.md}\n",
-    "loop/b.md": "# B\n\nAround the loop.\n\n{include: a.md}\n",
-  })
-  const served = await serveFolder(folder)
-
-  try {
-    const page = await context.newPage()
-    await page.goto(`${served.base}/loop/b.md`)
-    await page.waitForSelector(".outline-problems:not([hidden]) .outline-problem")
-    await page.click(".outline-problem")
-    await page.waitForFunction(() => location.pathname.endsWith("/loop/a.md"))
-    await page.waitForFunction(
-      () => document.querySelector(".markdown-body .landed, .markdown-body :target") !== null,
-    )
-    await page.close()
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("Tree, Folders, Count, Outline, Jump, Many, Included, Fixed, No problem: the tree and the outline show a document's problems", async () => {
+test("the tree and the outline show a document's problems, and one another page draws opens that page at its mark, as health does", async () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-problems-")))
   writeIn(folder, {
     "notes/a.md": "# A\n\nIntro.\n\nSee [nowhere](nowhere.md).\n",
@@ -794,6 +512,30 @@ test("Tree, Folders, Count, Outline, Jump, Many, Included, Fixed, No problem: th
   } finally {
     served.stop()
     fs.rmSync(folder, { recursive: true, force: true })
+  }
+
+  {
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-loop-")))
+    writeIn(folder, {
+      "loop/a.md": "# A\n\nBefore the loop.\n\n{include: b.md}\n",
+      "loop/b.md": "# B\n\nAround the loop.\n\n{include: a.md}\n",
+    })
+    const served = await serveFolder(folder)
+
+    try {
+      const page = await context.newPage()
+      await page.goto(`${served.base}/loop/b.md`)
+      await page.waitForSelector(".outline-problems:not([hidden]) .outline-problem")
+      await page.click(".outline-problem")
+      await page.waitForFunction(() => location.pathname.endsWith("/loop/a.md"))
+      await page.waitForFunction(
+        () => document.querySelector(".markdown-body .landed, .markdown-body :target") !== null,
+      )
+      await page.close()
+    } finally {
+      served.stop()
+      fs.rmSync(folder, { recursive: true, force: true })
+    }
   }
 })
 

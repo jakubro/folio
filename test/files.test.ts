@@ -3,7 +3,14 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
-import { confine, listing, neighbours, renderable } from "../src/server/files.ts"
+import {
+  confine,
+  globOf,
+  listing,
+  neighbours,
+  renderable,
+  templateOf,
+} from "../src/server/files.ts"
 
 function fixture(files: Record<string, string>): string {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-files-")))
@@ -119,7 +126,7 @@ test("a folder listed again shows a subfolder once a page appears deep inside it
   assert.deepEqual(listing(root, "")?.[0], { name: "deep", kind: "folder" })
 })
 
-test("a folder whose only page is a link is listed by where the link leads now, its answer kept or not", async () => {
+test("a folder whose only page is a link is listed by where the link leads now, its answer kept or not, and dropped once the link leads to no page or sits behind a linked folder", async () => {
   const outside = fixture({ "far.md": "" })
   const root = fixture({ "a.md": "", "away/target.md": "", "away/notes.txt": "" })
 
@@ -139,32 +146,34 @@ test("a folder whose only page is a link is listed by where the link leads now, 
   await settled()
   fs.writeFileSync(path.join(root, "away/later.md"), "")
   assert.deepEqual(folders(), ["away", "dangling"])
-})
 
-test("a folder listed again is dropped once its page becomes a link to no page or sits behind a linked folder", () => {
-  const root = fixture({
-    "a.md": "",
-    "away/notes.txt": "",
-    "away/table.csv": "a\n1\n",
-    "linked/page.md": "",
-    "plain/page.md": "",
-    "moved/inner/page.md": "",
-  })
-  const folders = (data = false) =>
-    (listing(root, "", data) ?? []).filter(({ kind }) => kind === "folder").map(({ name }) => name)
+  {
+    const root = fixture({
+      "a.md": "",
+      "away/notes.txt": "",
+      "away/table.csv": "a\n1\n",
+      "linked/page.md": "",
+      "plain/page.md": "",
+      "moved/inner/page.md": "",
+    })
+    const folders = (data = false) =>
+      (listing(root, "", data) ?? [])
+        .filter(({ kind }) => kind === "folder")
+        .map(({ name }) => name)
 
-  assert.deepEqual(folders(), ["linked", "moved", "plain"])
-  assert.deepEqual(folders(true), ["away", "linked", "moved", "plain"])
+    assert.deepEqual(folders(), ["linked", "moved", "plain"])
+    assert.deepEqual(folders(true), ["away", "linked", "moved", "plain"])
 
-  fs.rmSync(path.join(root, "linked/page.md"))
-  fs.symlinkSync(path.join(root, "away/table.csv"), path.join(root, "linked/page.md"))
-  fs.rmSync(path.join(root, "plain/page.md"))
-  fs.symlinkSync(path.join(root, "away/notes.txt"), path.join(root, "plain/page.md"))
-  fs.renameSync(path.join(root, "moved/inner"), path.join(root, "away/inner"))
-  fs.symlinkSync(path.join(root, "away/inner"), path.join(root, "moved/inner"))
+    fs.rmSync(path.join(root, "linked/page.md"))
+    fs.symlinkSync(path.join(root, "away/table.csv"), path.join(root, "linked/page.md"))
+    fs.rmSync(path.join(root, "plain/page.md"))
+    fs.symlinkSync(path.join(root, "away/notes.txt"), path.join(root, "plain/page.md"))
+    fs.renameSync(path.join(root, "moved/inner"), path.join(root, "away/inner"))
+    fs.symlinkSync(path.join(root, "away/inner"), path.join(root, "moved/inner"))
 
-  assert.deepEqual(folders(), ["away"])
-  assert.deepEqual(folders(true), ["away", "linked"])
+    assert.deepEqual(folders(), ["away"])
+    assert.deepEqual(folders(true), ["away", "linked"])
+  }
 })
 
 test("listing refuses files, missing folders and folders outside the root", () => {
@@ -265,3 +274,39 @@ test("neighbours answer pages only, and nothing for a page the tree does not lis
 function settled(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 1100))
 }
+
+test("a path pattern matches what it says in time proportional to the path, however many ** it holds", () => {
+  const cases: [string, string, boolean][] = [
+    ["logs/*.csv", "logs/a.csv", true],
+    ["logs/*.csv", "logs/old/a.csv", false],
+    ["docs/**/*.md", "docs/a/b/c.md", true],
+    ["docs/**/*.md", "docs/c.md", true],
+    ["docs/**/*.md", "docsx/c.md", false],
+    ["**/today.md", "today.md", true],
+    ["**/today.md", "a/b/today.md", true],
+    ["**/today.md", "a/btoday.md", false],
+    ["data/?.csv", "data/a.csv", true],
+    ["data/?.csv", "data/ab.csv", false],
+    ["a**b", "a/x/b", true],
+    ["a.b", "axb", false],
+  ]
+
+  assert.deepEqual(
+    cases.map(([pattern, at]) => globOf(pattern).test(at)),
+    cases.map(([, , matched]) => matched),
+  )
+
+  const started = performance.now()
+  assert.equal(globOf(`${"**a".repeat(16)}**b.csv`).test("a".repeat(4000)), false)
+  assert.equal(
+    templateOf(`notes/${"{day}".repeat(8)}.md`).test(`notes/${"a".repeat(76)}.txt`),
+    false,
+  )
+  assert.ok(performance.now() - started < 1000, `${performance.now() - started} ms`)
+  assert.deepEqual(
+    ["notes/2026-11-15.md", "notes/.md", "notes/a/b.md"].map((at) =>
+      templateOf("notes/{day}.md").test(at),
+    ),
+    [true, false, false],
+  )
+})

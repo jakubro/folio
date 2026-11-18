@@ -182,6 +182,10 @@ export function redrawEmbeds(
     })
 }
 
+export function waitingIn(within: HTMLElement): boolean {
+  return within.querySelector(".embed-waiting") !== null
+}
+
 export function componentVersions(within: HTMLElement): Record<string, string | null> {
   return Object.fromEntries(
     [...within.querySelectorAll<HTMLElement>('[data-embed="component"]')].flatMap((element) => {

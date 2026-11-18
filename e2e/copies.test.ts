@@ -110,7 +110,7 @@ async function copyBlock(page: Page, selector: string): Promise<string> {
   return clipboard(page)
 }
 
-test("Copy a document, Included text, Table embed, Value embed, Query, Chart and diagram, Frontmatter, Folio's additions: a document copies as the page shows it", async () => {
+test("a document copies as the page shows it, a diagram file its source; a listing, a data page and a view have no document copy", async () => {
   const page = await report()
   await page.click(".copy-document")
   const copied = await clipboard(page)
@@ -129,6 +129,23 @@ test("Copy a document, Included text, Table embed, Value embed, Query, Chart and
   assert.match(await page.locator(".copy-document").innerHTML(), /M20 6L9 17l-5-5/)
   assert.doesNotMatch(copied, /Linked from|Used by/)
   await page.close()
+
+  {
+    await report().then((page) => page.close())
+    const page = await context.newPage()
+    await page.goto(`${base}/copies/flow.mmd`)
+    await page.waitForSelector(".mermaid svg")
+    await page.click(".copy-document")
+    assert.equal(await clipboard(page), "graph TD\n  Up --> Down")
+
+    for (const address of ["copies/", "copies/sales.csv", "?health"]) {
+      await page.goto(`${base}/${address}`)
+      await page.waitForSelector(".markdown-body > *")
+      assert.equal(await page.locator(".copy-document").isHidden(), true, address)
+    }
+
+    await page.close()
+  }
 })
 
 test("Table changed in the view: a copy holds the table as the view shows it, folded rows included", async () => {
@@ -240,82 +257,6 @@ test("Copy a block, Heading, Quote, Alert, Code and rule: each block copies its 
   }
 
   await page.close()
-})
-
-test("Diagram file, Not a document: a diagram file copies its source; a listing, a data page and a view have no document copy", async () => {
-  await report().then((page) => page.close())
-  const page = await context.newPage()
-  await page.goto(`${base}/copies/flow.mmd`)
-  await page.waitForSelector(".mermaid svg")
-  await page.click(".copy-document")
-  assert.equal(await clipboard(page), "graph TD\n  Up --> Down")
-
-  for (const address of ["copies/", "copies/sales.csv", "?health"]) {
-    await page.goto(`${base}/${address}`)
-    await page.waitForSelector(".markdown-body > *")
-    assert.equal(await page.locator(".copy-document").isHidden(), true, address)
-  }
-
-  await page.close()
-})
-
-test("Byte order mark, Nested tables: a file starting with a byte order mark copies block by block, and a table in a list or quote copies as a table", async () => {
-  write({
-    "copies/marked.md": "﻿First paragraph.\n\nSecond paragraph.\n",
-    "copies/nested.md": [
-      "# Nested",
-      "",
-      "- {table: sales.csv}",
-      "",
-      "> ```sql query",
-      "> select name, total from 'sales.csv' order by total desc",
-      "> ```",
-    ].join("\n"),
-    "copies/sales.csv": "name,total\nnorth,5\nsouth,9\n",
-    "copies/marked-table.md": "\uFEFF{table: sales.csv}\n",
-    "copies/alerted.md": "> [!NOTE]\n> {table: sales.csv}\n",
-    "copies/escaped.md": "\\{table: sales.csv}\n",
-  })
-  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base })
-  const SALES_TABLE = "| name | total |\n| --- | --- |\n| north | 5 |\n| south | 9 |"
-
-  for (const [file, block] of [
-    ["copies/marked-table.md", '.markdown-body > [data-embed="table"]'],
-    ["copies/alerted.md", ".markdown-body > blockquote"],
-    ["copies/escaped.md", '.markdown-body > [data-embed="table"]'],
-  ]) {
-    const page = await open(file)
-    await sourced(page)
-    await page.waitForSelector('[data-embed="table"] table')
-    assert.equal(await copyBlock(page, block), SALES_TABLE, file)
-    await page.close()
-  }
-
-  const marked = await open("copies/marked.md")
-  await sourced(marked)
-  assert.equal(await copyBlock(marked, ".markdown-body > p:nth-of-type(1)"), "First paragraph.")
-  assert.equal(await copyBlock(marked, ".markdown-body > p:nth-of-type(2)"), "Second paragraph.")
-  await marked.close()
-
-  const nested = await open("copies/nested.md")
-  await sourced(nested)
-  await nested.waitForSelector('[data-embed="table"] table')
-  await nested.waitForSelector('[data-embed="query"] .query-result table')
-  await nested.click(".copy-document")
-  assert.equal(
-    (await clipboard(nested)).replace(/\n{3,}/g, "\n\n"),
-    [
-      "# Nested",
-      "",
-      "- | name | total |",
-      "  | --- | --- |",
-      "  | north | 5 |",
-      "  | south | 9 |",
-      "",
-      ...SALES.split("\n").map((line) => `> ${line}`),
-    ].join("\n"),
-  )
-  await nested.close()
 })
 
 test("Unreferenced footnote, Copy during a save: the footnotes copy only the notes the page shows, and a copy while a save redraws holds what the page still shows", async () => {

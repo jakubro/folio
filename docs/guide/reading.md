@@ -8,7 +8,7 @@ The pictures show an invented folder: a small network of weather stations, with 
 
 ![Folio showing a page with a formula, highlighted code and a flowchart, between the folder's file tree and the page's outline](../images/folio.png)
 
-**Live pages** - save a file and every tab showing it updates in place, keeping your place in it; only the blocks that changed are redrawn. A page also follows the files it includes and the images it shows. The circular-arrows button pauses a tab while you edit, and catches it up when you press it again.
+**Live pages** - save a file and every tab showing it updates in place, keeping your place in it; only the blocks that changed are redrawn. A page also follows the files it includes and the images it shows, and a tab showing a document that is moved or renamed goes to its new place. The circular-arrows button pauses a tab while you edit, and catches it up when you press it again.
 
 **Headings and blocks** - point at a heading, or anywhere level with it from the tree to the outline, for its ¶, which puts a link to that heading in the address bar, and for the control on its left, which folds the section away. Any other block shows the same ¶ in the margin: a link to a block keeps landing on it while the block is moved or reworded.
 

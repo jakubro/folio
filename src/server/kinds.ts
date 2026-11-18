@@ -7,7 +7,7 @@ import path from "node:path"
 import { parseDocument, visit, type YAMLError } from "yaml"
 import { numberOf } from "../client/tableviews.ts"
 import { type Block, plainOf } from "./blocks.ts"
-import { globOf, linkTarget } from "./files.ts"
+import { type Glob, globOf, linkTarget } from "./files.ts"
 
 type Scalar = "text" | "number" | "date" | "link"
 
@@ -28,7 +28,7 @@ export interface FieldDefinition {
 }
 
 export interface KindDefinition {
-  where: RegExp[]
+  where: Glob[]
   globs: string[]
   fields: Record<string, FieldDefinition>
 }
@@ -128,7 +128,7 @@ export function kindDefinition(name: string, value: unknown): KindDefinition | s
 }
 
 /** Path patterns as declared - one, or a list of them - or undefined when they are neither. */
-export function patternsOf(where: unknown): RegExp[] | undefined {
+export function patternsOf(where: unknown): Glob[] | undefined {
   const places = typeof where === "string" ? [where] : where
 
   return Array.isArray(places) && places.length > 0 && places.every((at) => typeof at === "string")
@@ -137,7 +137,7 @@ export function patternsOf(where: unknown): RegExp[] | undefined {
 }
 
 /** Whether a document lies where a kind declared in a folder places its documents. */
-export function within(where: RegExp[], folder: string, urlPath: string): boolean {
+export function within(where: Glob[], folder: string, urlPath: string): boolean {
   const inside = folder
     ? urlPath.startsWith(`${folder}/`)
       ? urlPath.slice(folder.length + 1)

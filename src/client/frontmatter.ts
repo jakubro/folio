@@ -318,7 +318,7 @@ function asWritten(yaml: string, node: Node): string {
   const onOwnLine = !yaml.slice(lineStart, start).trim()
   const lines = yaml
     .slice(onOwnLine ? lineStart : start, end)
-    .replace(/\s+$/, "")
+    .trimEnd()
     .split("\n")
   const indent = Math.min(
     ...lines.filter((line) => line.trim()).map((line) => line.length - line.trimStart().length),

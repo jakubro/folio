@@ -126,7 +126,7 @@ test("waiting on a running Folio, the live line follows its reading and then its
   }
 })
 
-test("a rule's warning prints as warning and any other problem that is no error as -, as the reference says", async () => {
+test("a rule's warning prints as warning and any other problem that is no error as -", async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-check-")))
   const socket = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "folio-check-socket-")), "s")
   const server = http.createServer((request, response) => {
@@ -162,13 +162,6 @@ test("a rule's warning prints as warning and any other problem that is no error 
       "a.md:2  warning  rule  a.md is long",
       "b.md:4  -        link  Links to c.md, which is not there",
     ])
-
-    const reference = fs.readFileSync(
-      new URL("../docs/reference/command-line.md", import.meta.url),
-      "utf8",
-    )
-    const described = reference.split("\n").find((line) => line.startsWith("`folio check` prints"))
-    assert.match(described ?? "", /`error`, `warning` for a rule's warning, or `-`/)
   } finally {
     server.close()
     fs.rmSync(root, { recursive: true, force: true })

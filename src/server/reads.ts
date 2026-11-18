@@ -6,7 +6,9 @@ import path from "node:path"
 import { type Block, blockVersion, versionOf } from "./blocks.ts"
 import { linkTarget } from "./files.ts"
 import type { Log } from "./http.ts"
+import { includedIn, section } from "./includes.ts"
 import { type Parts, partlyRead } from "./parts.ts"
+import { storeFailed, storeWrote } from "./store.ts"
 
 interface ReadEntry {
   version: string
@@ -82,7 +84,11 @@ export interface Seen {
   gone?: string[]
 }
 
+type Hashes = Record<string, string> | (() => Promise<Record<string, string>>)
+
 const WRITE_MS = 500
+const PENDING_BLOCKS = 10_000
+const INCLUDES_DEEP = 8
 const GONE = "gone"
 
 export class Reads {
@@ -91,6 +97,9 @@ export class Reads {
   readonly #goneAt: (urlPath: string, id: string) => number | undefined
   readonly #log: Log
   readonly #records = new Map<string, ReadRecord>()
+  readonly #pending = new Map<string, { seen: Seen[]; at: number; page?: string }[]>()
+  readonly #dependedLater = new Map<string, { at: number; hashes: Hashes }>()
+  #walked = false
   readonly #dirty = new Set<string>()
   readonly #listeners = new Set<(urlPath: string) => void>()
   #loaded: Promise<void> | undefined
@@ -236,27 +245,18 @@ export class Reads {
       const times = [...own.marks, ...own.removed].map((mark) => mark.at ?? 0)
       let blocks = own.marks.length + own.removed.length
 
-      // An included part is contiguous: it runs from the first to the last block read here.
-      // New blocks at either edge widen it and count, as do read blocks gone from it.
+      const shownVia = this.#shownVia(record.path)
+
       for (const [source, ids] of Object.entries(record.via ?? {})) {
         const held = this.#held(source) ?? []
         const entries = this.#records.get(source)?.blocks ?? {}
-        const at = held.flatMap((block, index) => (ids.includes(block.id) ? [index] : []))
-        let first = Math.min(...at)
-        let last = Math.max(...at)
-
-        while (at.length > 0 && first > 0 && !entries[held[first - 1].id]) {
-          first--
-        }
-
-        while (at.length > 0 && last + 1 < held.length && !entries[held[last + 1].id]) {
-          last++
-        }
-
-        const part = at.length > 0 ? held.slice(first, last + 1) : []
-        const gone = ids.filter(
-          (id) => entries[id]?.at !== undefined && !held.some((block) => block.id === id),
-        )
+        const shown = shownVia.get(source)
+        const part = held.filter((block) => shown?.has(block.id))
+        const gone = shown
+          ? ids.filter(
+              (id) => entries[id]?.at !== undefined && !held.some((block) => block.id === id),
+            )
+          : []
         const marked = this.marks(this.#shown(source, part), record.path, embeds).marks
 
         blocks += marked.length + gone.length
@@ -306,6 +306,17 @@ export class Reads {
     const current = this.#held(urlPath)
 
     if (!current) {
+      if (!this.#walked) {
+        const waiting = [...(this.#pending.get(urlPath) ?? []), { seen, at, page }]
+        let count = waiting.reduce((sum, wait) => sum + wait.seen.length, 0)
+
+        while (count > PENDING_BLOCKS) {
+          count -= waiting.shift()?.seen.length ?? 0
+        }
+
+        this.#pending.set(urlPath, waiting)
+      }
+
       return
     }
 
@@ -359,7 +370,7 @@ export class Reads {
     }
 
     if (read.length > 0) {
-      record.at = at
+      record.at = Math.max(record.at ?? at, at)
     }
 
     if (JSON.stringify(record) !== before) {
@@ -372,15 +383,57 @@ export class Reads {
     }
   }
 
-  async depended(urlPath: string, at: number, hashes: Record<string, string>): Promise<void> {
-    await this.load()
-    const record = this.#records.get(urlPath)
+  /**
+   * A read made before the model holds its document, as during Folio's first walk, counts once it does, for
+   * the blocks shown at the version then held; once the walk has ended, none waits.
+   */
+  async heard(changed: readonly string[] | undefined, walked: boolean): Promise<void> {
+    for (const urlPath of changed ?? [...this.#pending.keys()]) {
+      const waiting = this.#pending.get(urlPath)
 
-    if (record?.at !== at || JSON.stringify(record.depended) === JSON.stringify({ at, hashes })) {
+      if (waiting && this.#held(urlPath)) {
+        this.#pending.delete(urlPath)
+
+        for (const { seen, at, page } of waiting) {
+          await this.read(urlPath, seen, at, page)
+        }
+
+        const later = this.#dependedLater.get(urlPath)
+        this.#dependedLater.delete(urlPath)
+
+        if (later) {
+          await this.depended(urlPath, later.at, later.hashes)
+        }
+      }
+    }
+
+    if (walked) {
+      this.#walked = true
+      this.#pending.clear()
+      this.#dependedLater.clear()
+    }
+  }
+
+  /** What a read depended on, worked out once the read counts: a read waiting for its document waits too. */
+  async depended(urlPath: string, at: number, hashes: Hashes): Promise<void> {
+    await this.load()
+
+    if (this.#pending.get(urlPath)?.some((wait) => wait.at === at)) {
+      this.#dependedLater.set(urlPath, { at, hashes })
       return
     }
 
-    record.depended = { at, hashes }
+    const found = typeof hashes === "function" ? await hashes() : hashes
+    const record = this.#records.get(urlPath)
+
+    if (
+      record?.at !== at ||
+      JSON.stringify(record.depended) === JSON.stringify({ at, hashes: found })
+    ) {
+      return
+    }
+
+    record.depended = { at, hashes: found }
     this.#changed(urlPath)
   }
 
@@ -418,6 +471,35 @@ export class Reads {
         ) ?? held.find((found) => found.slug === stripped))
 
     return block ? versionOf(block) : GONE
+  }
+
+  #shownVia(page: string): Map<string, Set<string>> {
+    const shown = new Map<string, Set<string>>()
+    const walk = (from: string, blocks: Block[], depth: number) => {
+      for (const block of depth < INCLUDES_DEEP ? blocks : []) {
+        for (const written of includedIn(block.text)) {
+          const hash = written.indexOf("#")
+          const [target, fragment] =
+            hash < 0 ? [written] : [written.slice(0, hash), written.slice(hash + 1)]
+          const source = target.startsWith("/")
+            ? path.posix.normalize(target.slice(1))
+            : path.posix.join(path.posix.dirname(from), target)
+          const held = this.#held(source)
+          const lines = held && fragment ? section(held, Infinity, fragment) : undefined
+          const part =
+            held?.filter(
+              (found) =>
+                !fragment || (lines && found.lines[0] >= lines[0] && found.lines[1] <= lines[1]),
+            ) ?? []
+
+          shown.set(source, new Set([...(shown.get(source) ?? []), ...part.map(({ id }) => id)]))
+          walk(source, part, depth + 1)
+        }
+      }
+    }
+
+    walk(page, this.#held(page) ?? [], 0)
+    return shown
   }
 
   #shown(source: string, blocks: Block[]): { source: string; id: string; version: string }[] {
@@ -495,11 +577,12 @@ export class Reads {
       if (record) {
         await fs.promises.writeFile(`${file}.tmp`, JSON.stringify(record))
         await fs.promises.rename(`${file}.tmp`, file)
+        storeWrote(this.#log, this.#dir, "reads")
       } else {
         await fs.promises.rm(file, { force: true })
       }
     } catch (error) {
-      this.#log(`reads: cannot store ${urlPath}: ${(error as Error).message}`)
+      storeFailed(this.#log, this.#dir, "reads", error)
     }
   }
 }

@@ -10,6 +10,14 @@ const MORNING =
 const PESTS = "Aphids gather under cucumber leaves when the weather turns warm and humid."
 const SHARED = "Every bed is checked by the gardener on duty before the gate is locked at night."
 const LOG = Array.from({ length: 60 }, (_, day) => `Day ${day + 1}.`).join("\n\n")
+const WATERING = `# Watering\n\n## Morning\n\n${MORNING}\n\n## Pests\n\n${PESTS}\n\nOut of scope, by decision:\n\n${SHARED}\n\n## Log\n\n${LOG}\n\n[Title](../elsewhere/title.md)\n`
+const DAWN =
+  "Water the tomato beds early each morning before the sun warms the soil and dries the roots."
+const SEEDS = "Seed packets stay sealed in a tin box on the top shelf until the frost has passed."
+const FORK =
+  "The compost heap gets turned with the long fork by whoever shuts the shed on Friday evenings."
+const COMPOST =
+  "The compost heap is turned by whoever closes the shed on Friday evening, with the long fork."
 
 test("Not asked, First start, Reading, Point at a block, Boilerplate, Jump, Edit, Agents: a document shows what elsewhere in the folder says the same", async () => {
   write({
@@ -24,7 +32,7 @@ test("Not asked, First start, Reading, Point at a block, Boilerplate, Jump, Edit
 
   write({
     "garden/FOLIO.md": "# Garden\n\n```yaml folio\nrelated:\n  - where: '**'\n```\n",
-    "garden/watering.md": `# Watering\n\n## Morning\n\n${MORNING}\n\n## Pests\n\n${PESTS}\n\nOut of scope, by decision:\n\n${SHARED}\n\n## Log\n\n${LOG}\n\n[Title](../elsewhere/title.md)\n`,
+    "garden/watering.md": WATERING,
     "garden/schedule.md": `# Schedule\n\nTomato beds want water early each morning, before the sun warms the soil and the roots dry.\n\n${SHARED}\n`,
     "garden/pests.md": `# Pests\n\nCucumber leaves hide aphids when the weather turns warm and humid; check under each leaf.\n`,
   })
@@ -112,6 +120,55 @@ test("Not asked, First start, Reading, Point at a block, Boilerplate, Jump, Edit
     question.related.every(({ text }: { text: string }) => /aphids/i.test(text)),
     JSON.stringify(question.related),
   )
+  const refusal = await fetch(`${base}/garden/watering.md?api=related&block=zzzzzzzz`)
+  assert.equal(
+    `${refusal.status} ${await refusal.text()}`,
+    "404 garden/watering.md holds no block zzzzzzzz.\n",
+    "agents: an id the page does not hold",
+  )
+
+  write({
+    "garden/parts/rota.md": `## Rota\n\n${COMPOST}\n\n## Spare\n\nSeed packets stay sealed in the tin box on the top shelf.\n`,
+    "garden/rota.md": "# Rota\n\n{include: parts/rota.md#rota}\n",
+    "garden/duty.md":
+      "# Duty\n\nWhoever closes the shed on Friday evening turns the compost heap with the long fork.\n",
+  })
+  const included = await settled(async () => {
+    const { blocks } = await api("garden/parts/rota.md?api=document").catch(() => ({}))
+    const compost = blocks?.find(({ text }: { text: string }) => text === COMPOST)?.id
+    const answer =
+      compost &&
+      (await api(`garden/rota.md?api=related&block=${compost}&source=garden/parts/rota.md`).catch(
+        () => undefined,
+      ))
+    return answer?.related?.length > 0 && answer.related
+  })
+  assert.deepEqual(
+    included.map(({ path }: { path: string }) => path),
+    ["garden/duty.md"],
+    "agents: a block an include brings",
+  )
+
+  write({ "garden/watering.md": WATERING.replace(MORNING, DAWN) })
+  await page.waitForSelector(`text=${DAWN}`)
+  const afterSave = page.waitForResponse((response) => response.url().includes("api=related"))
+  await page.hover(".markdown-body h2:text-is('Morning')")
+  assert.equal(
+    (await afterSave).status(),
+    200,
+    "a save replaced the section's block: its ids answer",
+  )
+  assert.equal(
+    await page.isVisible(".outline-related"),
+    true,
+    "a save replaced the section's block",
+  )
+  await until(/Tomato beds want water/, "a save replaced the section's block: the list again")
+
+  write({ "garden/watering.md": WATERING.replace(MORNING, SEEDS) })
+  await until(/Seed packets stay sealed/, "a save: the list follows it")
+  write({ "garden/watering.md": WATERING.replace(MORNING, FORK) })
+  await until(/Whoever closes the shed/, "a second save within a second: the list follows it too")
 
   await page.click('.markdown-body a[href$="elsewhere/title.md"]')
   await page.waitForFunction(() => location.pathname.endsWith("/elsewhere/title.md"))
@@ -129,6 +186,19 @@ async function jump(page: Page): Promise<void> {
   await page.click(".related-entry")
   await page.waitForURL(target)
   await page.waitForSelector(".markdown-body .landed")
+}
+
+async function settled<T>(found: () => Promise<T | false | undefined>): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    const value = await found()
+
+    if (value) {
+      return value
+    }
+
+    assert.ok(tries < 200, "never settled")
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
 }
 
 async function api(address: string) {

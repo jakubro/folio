@@ -3,12 +3,12 @@
  * whether the figures it ties to data hold.
  */
 
-import fs from "node:fs"
 import path from "node:path"
 import { singleValue, verdict } from "../client/claims.ts"
 import { MARKED, unmarked } from "../client/unresolved.ts"
 import { conventionsOf, type Described } from "./conventions.ts"
 import type { Data, Embedded } from "./data.ts"
+import { readRegularText, statOf } from "./files.ts"
 import type { Model } from "./model.ts"
 import { resolve } from "./queries.ts"
 import type { PageState } from "./versions.ts"
@@ -179,7 +179,7 @@ function queryOf(root: string, data: Data, file: string, reference: string): str
     }
 
     const found = resolve(reference, root, path.dirname(file))
-    return found.format === "sql" ? fs.readFileSync(found.file, "utf8") : undefined
+    return found.format === "sql" ? readRegularText(found.file) : undefined
   } catch {
     return undefined
   }
@@ -188,7 +188,7 @@ function queryOf(root: string, data: Data, file: string, reference: string): str
 function dated(root: string, files: string[], relative: boolean): Computed["files"] {
   return files.map((found) => {
     const absolute = relative ? path.join(root, found) : found
-    const at = fs.statSync(absolute, { throwIfNoEntry: false })?.mtimeMs ?? 0
+    const at = statOf(absolute)?.mtimeMs ?? 0
     return {
       path: path.relative(root, absolute).split(path.sep).join("/"),
       changed: new Date(at).toISOString(),

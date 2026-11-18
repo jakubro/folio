@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto"
 import fs from "node:fs"
 import { Worker } from "node:worker_threads"
+import { readRegularOff, readRegularText } from "./files.ts"
 
 interface Waiting {
   resolve: (held: boolean) => void
@@ -65,7 +66,10 @@ export class Writers {
 
       if (!(await this.held(file, read.stat))) {
         const again = await steadyReadOff(file)
-        return again && { text: again.text, at: again.at }
+
+        if (again?.text !== "" || unmoved(read.stat, again.stat)) {
+          return again && { text: again.text, at: again.at }
+        }
       }
 
       await new Promise((resolve) => setTimeout(resolve, POLL_MS))
@@ -181,7 +185,7 @@ export function steadyRead(file: string): { text: string; at: number; stat: fs.S
   for (let tries = 1; ; tries++) {
     try {
       const before = fs.statSync(file)
-      const text = fs.readFileSync(file, "utf8")
+      const text = readRegularText(file)
       const stat = fs.statSync(file)
 
       if (unmoved(before, stat)) {
@@ -208,7 +212,7 @@ async function steadyReadOff(
   for (let tries = 1; ; tries++) {
     try {
       const before = await fs.promises.stat(file)
-      const text = await fs.promises.readFile(file, "utf8")
+      const text = await readRegularOff(file)
       const stat = await fs.promises.stat(file)
 
       if (unmoved(before, stat)) {

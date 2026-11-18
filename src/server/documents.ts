@@ -16,6 +16,11 @@ export interface DocumentTable {
   rows: Record<string, unknown>[]
 }
 
+export interface Standing {
+  all: number
+  revisions: Record<string, number>
+}
+
 const STRUCTURE: Record<string, { name: string; type: string }[]> = {
   documents: columns("path VARCHAR", "filename VARCHAR", "title VARCHAR", "kind VARCHAR"),
   headings: columns(
@@ -44,9 +49,10 @@ const STRUCTURE: Record<string, { name: string; type: string }[]> = {
   ),
 }
 const SCALARS: Record<string, string> = { text: "VARCHAR", number: "DOUBLE", link: "VARCHAR" }
-const TASK = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(.*)$/
-const DIVIDER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/
+const TASK = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(?!\s)(.*)$/
+const DIVIDER = /^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$/
 const DOCUMENTS = new WeakMap<Model, Documents>()
+const MOVES = 64
 
 /** The one set of document tables of a model, so every query shares it. */
 export function documentsOf(model: Model): Documents {
@@ -65,6 +71,7 @@ export class Documents {
   readonly #conventions: Conventions
   /** Each table's revision moves only when a change reaches its rows; `#all` moves them all at once. */
   readonly #revisions = new Map<string, number>()
+  readonly #moves = new Map<string, { revision: number; onlyBy?: string }[]>()
   readonly #rowsOf = new Map<
     string,
     { hash: string; rows: Record<string, Record<string, unknown>[]> }
@@ -96,6 +103,29 @@ export class Documents {
       .sort()
       .map((table) => `${table}:${this.#revisions.get(table) ?? 0}`)
     return `documents-${this.#all}-${read.join(",")}`
+  }
+
+  standing(tables: readonly string[]): Standing {
+    return {
+      all: this.#all,
+      revisions: Object.fromEntries(
+        tables.map((table) => [table, this.#revisions.get(table) ?? 0]),
+      ),
+    }
+  }
+
+  /** Whether `urlPath` alone moved the tables since `standing`; false once more moves passed than are kept. */
+  movedOnlyBy({ all, revisions }: Standing, urlPath: string): boolean {
+    return (
+      all === this.#all &&
+      Object.entries(revisions).every(([table, revision]) => {
+        const since = (this.#moves.get(table) ?? []).filter((move) => move.revision > revision)
+        return (
+          since.length === (this.#revisions.get(table) ?? 0) - revision &&
+          since.every(({ onlyBy }) => onlyBy === urlPath)
+        )
+      })
+    )
   }
 
   /** A table by its schema and name: `folio.<structure>` or `kind.<name>`; undefined when there is none. */
@@ -143,7 +173,7 @@ export class Documents {
       return
     }
 
-    const kinds = new Set<string>()
+    const kinds = new Map<string, Set<string>>()
 
     for (const urlPath of changed) {
       const before = this.#rowsOf.get(urlPath)?.rows
@@ -154,7 +184,7 @@ export class Documents {
         if (
           JSON.stringify(before?.[structure] ?? []) !== JSON.stringify(after?.[structure] ?? [])
         ) {
-          this.#bump(`folio.${structure}`)
+          this.#bump(`folio.${structure}`, urlPath)
         }
       }
 
@@ -175,13 +205,13 @@ export class Documents {
 
       for (const kind of moved ? [was, now] : []) {
         if (kind !== undefined) {
-          kinds.add(kind)
+          kinds.set(kind, (kinds.get(kind) ?? new Set()).add(urlPath))
         }
       }
     }
 
-    for (const kind of kinds) {
-      this.#bump(`kind.${kind}`)
+    for (const [kind, by] of kinds) {
+      this.#bump(`kind.${kind}`, by.size === 1 ? [...by][0] : undefined)
     }
 
     // A kind whose ids moved moves every kind naming its documents by id.
@@ -203,8 +233,10 @@ export class Documents {
     }
   }
 
-  #bump(table: string): void {
-    this.#revisions.set(table, (this.#revisions.get(table) ?? 0) + 1)
+  #bump(table: string, onlyBy?: string): void {
+    const revision = (this.#revisions.get(table) ?? 0) + 1
+    this.#revisions.set(table, revision)
+    this.#moves.set(table, [...(this.#moves.get(table) ?? []), { revision, onlyBy }].slice(-MOVES))
   }
 
   #held(urlPath: string): Record<string, Record<string, unknown>[]> {

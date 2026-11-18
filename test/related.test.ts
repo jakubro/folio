@@ -202,3 +202,40 @@ test("a text written again after another keeps its blocks' current ids in what i
     [["a.md", current]],
   )
 })
+
+test("a change related within a second of the last one told is still told once the second is up", async () => {
+  const model = await served({
+    "FOLIO.md": "# Root\n\n```yaml folio\nrelated:\n  - where: '**'\n```\n",
+    "a.md": "# A\n\nThe north pump stops when the storage tank is completely full.\n",
+    "b.md": "# B\n\nThe north pump halts once the storage tank is completely full again.\n",
+  })
+  const { related: one } = relating(model)
+  const told: string[] = []
+  const saved = async (text: string) => {
+    const before = model.hashOf("a.md")
+    fs.writeFileSync(path.join(model.root, "a.md"), text)
+
+    for (let tries = 0; model.hashOf("a.md") === before; tries++) {
+      assert.ok(tries < 400, "the save was never read")
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  }
+
+  await ready(one, "a.md")
+  await new Promise((resolve) => setTimeout(resolve, 1100))
+  one.listen(() => told.push(one.version("a.md")))
+
+  await saved("# A\n\nThe south valve closes when the cooling pond runs low in summer.\n")
+
+  for (let tries = 0; told.length === 0; tries++) {
+    assert.ok(tries < 400, "the first change was never told")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+
+  const first = told.length
+  await saved("# A\n\nThe east sluice opens whenever the river rises above the old stone mark.\n")
+  await new Promise((resolve) => setTimeout(resolve, 2500))
+
+  assert.ok(told.length > first, "the second change was never told")
+  assert.equal(told.at(-1), one.version("a.md"))
+})

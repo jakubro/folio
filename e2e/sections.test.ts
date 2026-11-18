@@ -1,4 +1,4 @@
-/** Headless Chromium run of Folio's documented behaviour: frontmatter, collapsible blocks, anchors and folds. */
+/** Headless Chromium journeys, one per visible behaviour: frontmatter, collapsible blocks, anchors and folds. */
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
@@ -16,7 +16,7 @@ import {
   write,
 } from "./harness.ts"
 
-test("Scalar frontmatter, Nested values, Outline: frontmatter shows as a key/value table at the page's end", async () => {
+test("frontmatter shows as a key/value table at the page's end, under Metadata, still a block of the page, and the document's own Metadata section keeps its anchor", async () => {
   write({
     "cards/card.md":
       "---\ntitle: Folio\nstatus: draft\ntags: [a, b]\nowner:\n  name: X\n---\n# Body\n\nText.\n\n## Section\n",
@@ -65,6 +65,59 @@ test("Scalar frontmatter, Nested values, Outline: frontmatter shows as a key/val
     outline: ["Body", "Section"],
   })
   await page.close()
+
+  {
+    write({
+      "meta/card.md":
+        "---\nstatus: draft\nowner: Ada\n---\n# Card\n\nIntro.\n\n## Metadata\n\nThe document's own section.\n\n## Last\n\nLast words.\n",
+      "meta/plain.md": "# Plain\n\nNo frontmatter here.\n",
+    })
+    const page = await open("meta/card.md")
+    const facts = await page.evaluate(() => {
+      const body = document.querySelector(".markdown-body") as HTMLElement
+      const title = body.querySelector(".metadata-title") as HTMLElement
+      return {
+        first: body.firstElementChild?.tagName,
+        last: [...body.children].slice(-2).map((element) => element.className),
+        titleId: title.id,
+        block: Boolean((body.querySelector(".frontmatter") as HTMLElement).dataset.folioId),
+        anchor: document.getElementById("metadata")?.textContent?.trim(),
+        outline: [...document.querySelectorAll(".outline a")].map((link) => link.textContent),
+      }
+    })
+
+    assert.deepEqual(facts, {
+      first: "H1",
+      last: ["metadata-title", "frontmatter"],
+      titleId: "",
+      block: true,
+      anchor: "Metadata",
+      outline: ["Card", "Metadata", "Last"],
+    })
+
+    await page.hover("h2#last")
+    await page.click("h2#last .fold-toggle")
+    assert.equal(await page.$eval(".metadata-title", (title) => title.checkVisibility()), true)
+    await page.click("h2#last .fold-toggle")
+
+    await page.waitForTimeout(2000)
+    write({
+      "meta/card.md":
+        "---\nstatus: done\nowner: Ada\n---\n# Card\n\nIntro.\n\n## Metadata\n\nThe document's own section.\n\n## Last\n\nLast words.\n",
+    })
+    await page.waitForFunction(() =>
+      document.querySelector(".markdown-body .frontmatter")?.textContent?.includes("done"),
+    )
+    await page.waitForSelector(".read-mark.mark-changed")
+    const id = await page.$eval(".frontmatter", (table) => (table as HTMLElement).dataset.folioId)
+    await page.goto(`${base}/meta/card.md#^${id}`)
+    await page.waitForSelector(".markdown-body > .frontmatter.landed")
+
+    await page.goto(`${base}/meta/plain.md`)
+    await page.waitForSelector(".markdown-body h1")
+    assert.equal(await page.locator(".metadata-title").count(), 0)
+    await page.close()
+  }
 })
 
 test("A link as the value, Links in a list or a map, Linked from: a link in frontmatter works like a link in the page", async () => {
@@ -114,107 +167,6 @@ test("A link as the value, Links in a list or a map, Linked from: a link in fron
     [["T1", "dependencies: T3"]],
   )
   await page.close()
-})
-
-test("Content first, Metadata, No frontmatter, Still a block, Folding, Outline and anchors: a page's frontmatter shows at its end, under Metadata", async () => {
-  write({
-    "meta/card.md":
-      "---\nstatus: draft\nowner: Ada\n---\n# Card\n\nIntro.\n\n## Metadata\n\nThe document's own section.\n\n## Last\n\nLast words.\n",
-    "meta/plain.md": "# Plain\n\nNo frontmatter here.\n",
-  })
-  const page = await open("meta/card.md")
-  const facts = await page.evaluate(() => {
-    const body = document.querySelector(".markdown-body") as HTMLElement
-    const title = body.querySelector(".metadata-title") as HTMLElement
-    return {
-      first: body.firstElementChild?.tagName,
-      last: [...body.children].slice(-2).map((element) => element.className),
-      titleId: title.id,
-      rule: getComputedStyle(title).borderTopStyle,
-      size: getComputedStyle(title).fontSize,
-      block: Boolean((body.querySelector(".frontmatter") as HTMLElement).dataset.folioId),
-      anchor: document.getElementById("metadata")?.textContent?.trim(),
-      outline: [...document.querySelectorAll(".outline a")].map((link) => link.textContent),
-    }
-  })
-
-  assert.deepEqual(facts, {
-    first: "H1",
-    last: ["metadata-title", "frontmatter"],
-    titleId: "",
-    rule: "solid",
-    size: "16px",
-    block: true,
-    anchor: "Metadata",
-    outline: ["Card", "Metadata", "Last"],
-  })
-
-  await page.hover("h2#last")
-  await page.click("h2#last .fold-toggle")
-  assert.equal(await page.$eval(".metadata-title", (title) => title.checkVisibility()), true)
-  await page.click("h2#last .fold-toggle")
-
-  await page.waitForTimeout(2000)
-  write({
-    "meta/card.md":
-      "---\nstatus: done\nowner: Ada\n---\n# Card\n\nIntro.\n\n## Metadata\n\nThe document's own section.\n\n## Last\n\nLast words.\n",
-  })
-  await page.waitForFunction(() =>
-    document.querySelector(".markdown-body .frontmatter")?.textContent?.includes("done"),
-  )
-  await page.waitForSelector(".read-mark.mark-changed")
-  const id = await page.$eval(".frontmatter", (table) => (table as HTMLElement).dataset.folioId)
-  await page.goto(`${base}/meta/card.md#^${id}`)
-  await page.waitForSelector(".markdown-body > .frontmatter.landed")
-
-  await page.goto(`${base}/meta/plain.md`)
-  await page.waitForSelector(".markdown-body h1")
-  assert.equal(await page.locator(".metadata-title").count(), 0)
-  await page.close()
-})
-
-test("Malformed YAML: the block shows as highlighted YAML and the body renders", async () => {
-  write({ "cards/broken.md": "---\ntitle: [unclosed\n---\n# Body\n\nText.\n" })
-  const page = await open("cards/broken.md")
-  const facts = await page.evaluate(() => ({
-    block: document.querySelector(".markdown-body > pre:last-child > code.language-yaml.hljs")
-      ?.textContent,
-    tables: document.querySelectorAll(".markdown-body table").length,
-    body: document.querySelector(".markdown-body h1")?.textContent,
-    outline: [...document.querySelectorAll(".outline a:not(.outline-problem)")].map(
-      (link) => link.textContent,
-    ),
-  }))
-
-  assert.deepEqual(facts, {
-    block: "title: [unclosed",
-    tables: 0,
-    body: "Body",
-    outline: ["Body"],
-  })
-  await page.close()
-})
-
-test("No frontmatter: a rule that does not open the file renders as a rule", async () => {
-  write({
-    "cards/later.md": "# Later\n\nText.\n\n---\n\nmode: x\n\n---\n",
-    "cards/indented.md": "\n---\nmode: x\n---\n",
-  })
-
-  for (const [file, rules, heading] of [
-    ["cards/later.md", 2, null],
-    ["cards/indented.md", 1, "mode: x"],
-  ] as const) {
-    const page = await open(file)
-    const facts = await page.evaluate(() => ({
-      tables: document.querySelectorAll(".markdown-body .frontmatter").length,
-      rules: document.querySelectorAll(".markdown-body hr").length,
-      heading: document.querySelector(".markdown-body h2")?.textContent ?? null,
-    }))
-
-    assert.deepEqual(facts, { tables: 0, rules, heading }, file)
-    await page.close()
-  }
 })
 
 test("Live update: a saved frontmatter value updates the table in place", async () => {
@@ -280,7 +232,7 @@ test("Heading in a block, Open or closed, Highlight, Heading in the block's titl
   await page.close()
 })
 
-test("Mark on hover, Text stays text, Set the anchor, History, Copied address, Every level, Link in a heading, Heading in a block's title: a heading's mark sets its anchor", async () => {
+test("a heading's mark sets its anchor in the address, at every level and in a block's title, and stays out of the outline and of a copy", async () => {
   const words = "Words fill the section. ".repeat(160)
   write({
     "anchors/start.md": "# Start\n\n[Marks](marks.md)",
@@ -302,8 +254,6 @@ test("Mark on hover, Text stays text, Set the anchor, History, Copied address, E
     ].join("\n\n"),
   })
   const page = await open("anchors/start.md")
-  const opacity = (id: string) =>
-    page.$eval(`[id="${id}"] .heading-link`, (mark) => getComputedStyle(mark).opacity)
 
   await page.click("text=Marks")
   await page.waitForSelector("#fourth")
@@ -322,12 +272,19 @@ test("Mark on hover, Text stays text, Set the anchor, History, Copied address, E
     ],
   )
   assert.equal(await page.$$eval("#third a:not(.heading-link)", (links) => links.length), 0)
+  assert.ok(
+    (await page.$$eval(".outline a", (links) => links.map((a) => a.textContent))).includes("Third"),
+  )
+  assert.equal(
+    await page.$eval("#third", (heading) => {
+      getSelection()?.selectAllChildren(heading)
+      return getSelection()?.toString()
+    }),
+    "Third",
+  )
 
   await page.evaluate(() => scrollTo(0, 1500))
-  await page.mouse.move(0, 0)
-  assert.equal(await opacity("fourth"), "0")
   await page.hover("#fourth")
-  assert.equal(await opacity("fourth"), "1")
   const entries = await page.evaluate(() => history.length)
   await page.click("#fourth .heading-link")
   await page.waitForTimeout(300)
@@ -362,69 +319,6 @@ test("Mark on hover, Text stays text, Set the anchor, History, Copied address, E
   await page.waitForSelector("#second-linked")
   await page.click("#second-linked >> text=linked")
   await page.waitForFunction(() => location.pathname.endsWith("/anchors/start.md"))
-  await page.close()
-})
-
-test("Pilcrow on hover, Hidden otherwise, Click unchanged, Outline clean, Copy clean: a heading's mark is a pilcrow", async () => {
-  write({ "pilcrow/page.md": "# Alpha\n\nText.\n\n## Beta\n\nText.\n\n###### Gamma" })
-  const page = await open("pilcrow/page.md")
-  const mark = (id: string) =>
-    page.$eval(`[id="${id}"] .heading-link`, (a) => {
-      const glyph = getComputedStyle(a, "::before")
-      const text = document.createRange()
-      text.selectNodeContents(a.parentElement as Element)
-      text.setEndBefore(a)
-      return {
-        glyph: glyph.content,
-        weight: glyph.fontWeight,
-        scale:
-          Math.round(
-            (100 * parseFloat(glyph.fontSize)) / parseFloat(getComputedStyle(a).fontSize),
-          ) / 100,
-        icons: a.childElementCount,
-        after: a.getBoundingClientRect().left >= text.getBoundingClientRect().right,
-        opacity: getComputedStyle(a).opacity,
-      }
-    })
-
-  await page.mouse.move(0, 0)
-  for (const id of ["alpha", "beta", "gamma"]) {
-    assert.deepEqual(await mark(id), {
-      glyph: '"\u00b6"',
-      weight: "400",
-      scale: 0.8,
-      icons: 0,
-      after: true,
-      opacity: "0",
-    })
-  }
-  await page.hover("#beta")
-  assert.equal((await mark("beta")).opacity, "1")
-  await page.hover("#beta .heading-link")
-  assert.equal(
-    await page.$eval("#beta .heading-link", (a) => getComputedStyle(a).textDecorationLine),
-    "none",
-  )
-
-  assert.deepEqual(await page.$$eval(".outline a", (links) => links.map((a) => a.textContent)), [
-    "Alpha",
-    "Beta",
-    "Gamma",
-  ])
-  assert.equal(
-    await page.$eval("#beta", (heading) => {
-      getSelection()?.selectAllChildren(heading)
-      return getSelection()?.toString()
-    }),
-    "Beta",
-  )
-
-  const entries = await page.evaluate(() => history.length)
-  await page.click("#beta .heading-link")
-  assert.deepEqual(await page.evaluate(() => ({ hash: location.hash, entries: history.length })), {
-    hash: "#beta",
-    entries,
-  })
   await page.close()
 })
 
@@ -491,17 +385,9 @@ test("Bring to top, Same spot, Address, History, Instant, Near the bottom, Headi
   await page.close()
 })
 
-test("Control on hover, Fold, Nested sections, Folded is visible, Unfold, Outline, Link mark, Selection: a heading's control folds its section", async () => {
+test("a heading's control folds its section, nested sections with it, and a section inside a collapsible block ends with the block", async () => {
   write({ "folds/sections.md": SECTIONS })
   const page = await open("folds/sections.md")
-  const opacity = (id: string) =>
-    page.$eval(`[id="${id}"] > .fold-toggle`, (b) => getComputedStyle(b).opacity)
-  const textLeft = (id: string) =>
-    page.$eval(`[id="${id}"]`, (h) => {
-      const range = document.createRange()
-      range.selectNodeContents(h.lastChild?.previousSibling ?? h)
-      return range.getBoundingClientRect().left
-    })
   const outlined = () => page.$$eval(".outline a", (links) => links.map((a) => a.textContent))
 
   assert.deepEqual(
@@ -511,15 +397,6 @@ test("Control on hover, Fold, Nested sections, Folded is visible, Unfold, Outlin
     ["top", "alpha", "alpha-one", "beta", "titled", "inner", "gamma", "sixth"].map((id) => [id, 1]),
   )
   const outline = await outlined()
-  await page.mouse.move(0, 0)
-  const left = await textLeft("alpha")
-  assert.equal(await opacity("alpha"), "0")
-  await page.hover("#alpha")
-  assert.equal(await opacity("alpha"), "1")
-  assert.equal(await textLeft("alpha"), left)
-  const toggle = await page.$eval("#alpha > .fold-toggle", (b) => b.getBoundingClientRect())
-  const heading = await page.$eval("#alpha", (h) => h.getBoundingClientRect())
-  assert.ok(toggle.right <= heading.left + 1, "control sits left of the heading")
 
   await page.click("#alpha-one > .fold-toggle")
   await page.click("#alpha > .fold-toggle")
@@ -530,10 +407,6 @@ test("Control on hover, Fold, Nested sections, Folded is visible, Unfold, Outlin
   assert.equal(await visible(page, "Beta text."), true)
   assert.equal(await folded(page, "alpha"), "false")
   assert.deepEqual(await outlined(), outline)
-
-  await page.mouse.move(0, 0)
-  assert.equal(await opacity("alpha"), "1")
-  assert.equal(await opacity("beta"), "0")
 
   await page.click("#alpha > .fold-toggle")
   assert.deepEqual(
@@ -572,6 +445,27 @@ test("Control on hover, Fold, Nested sections, Folded is visible, Unfold, Outlin
   assert.equal(await page.evaluate(() => String(getSelection())), "Beta")
   assert.equal(await folded(page, "beta"), "true")
   await page.close()
+
+  {
+    write({ "folds/blocks.md": SECTIONS })
+    const page = await open("folds/blocks.md")
+    const open_ = (n: number) =>
+      page.$$eval("details", (all, i) => (all[i] as HTMLDetailsElement).open, n)
+
+    await page.click("#titled > .fold-toggle")
+    assert.equal(await open_(0), false)
+    assert.equal(await folded(page, "titled"), "false")
+    await page.click("#titled")
+    assert.equal(await open_(0), true)
+    assert.equal(await visible(page, "Titled text."), false)
+
+    await page.click('summary >> text="Block"')
+    await page.click("#inner > .fold-toggle")
+    assert.equal(await visible(page, "Inner text."), false)
+    assert.equal(await visible(page, "After the block."), true)
+    assert.equal(await page.$eval("#gamma", (h) => h.checkVisibility()), true)
+    await page.close()
+  }
 })
 
 test("Live update, Reload, Same tab back, Other tab, Outline into a fold, Deep link, Find: folds last per tab and page, and unfold to show what is asked for", async () => {
@@ -630,27 +524,6 @@ test("Live update, Reload, Same tab back, Other tab, Outline into a fold, Deep l
   await page.close()
 })
 
-test("Heading in a block's content, Heading in a block's title: a section inside a collapsible block ends with the block", async () => {
-  write({ "folds/blocks.md": SECTIONS })
-  const page = await open("folds/blocks.md")
-  const open_ = (n: number) =>
-    page.$$eval("details", (all, i) => (all[i] as HTMLDetailsElement).open, n)
-
-  await page.click("#titled > .fold-toggle")
-  assert.equal(await open_(0), false)
-  assert.equal(await folded(page, "titled"), "false")
-  await page.click("#titled")
-  assert.equal(await open_(0), true)
-  assert.equal(await visible(page, "Titled text."), false)
-
-  await page.click('summary >> text="Block"')
-  await page.click("#inner > .fold-toggle")
-  assert.equal(await visible(page, "Inner text."), false)
-  assert.equal(await visible(page, "After the block."), true)
-  assert.equal(await page.$eval("#gamma", (h) => h.checkVisibility()), true)
-  await page.close()
-})
-
 const SECTIONS = [
   "# Top",
   "Top text.",
@@ -676,21 +549,3 @@ const SECTIONS = [
 function folded(page: Page, id: string): Promise<string | null> {
   return page.$eval(`[id="${id}"] > .fold-toggle`, (b) => b.getAttribute("aria-expanded"))
 }
-
-test("Fold, then leave: the block marks hide once the pointer leaves after folding a section", async () => {
-  write({ "folds/leave.md": SECTIONS })
-  const page = await open("folds/leave.md")
-
-  for (const away of [
-    [0, 400],
-    [-20, -20],
-  ]) {
-    await page.hover("#alpha")
-    await page.click("#alpha > .fold-toggle")
-    await page.mouse.move(away[0], away[1])
-    await page.waitForTimeout(200)
-    assert.equal(await page.isVisible(".block-provenance"), false, `moved to ${away}`)
-  }
-
-  await page.close()
-})

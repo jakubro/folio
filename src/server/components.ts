@@ -82,6 +82,11 @@ export class Components {
 
   /** The folders a change to the name's script lands in: every components folder, and where its links lead. */
   watched(name: string): string[] {
+    return [...new Set(this.through(name).map(realDir))]
+  }
+
+  /** The same folders as named on the way, each link's own place before it is followed. */
+  through(name: string): string[] {
     const dirs = [...this.#folders]
 
     for (const candidate of this.candidates(name)) {
@@ -98,7 +103,7 @@ export class Components {
       }
     }
 
-    return [...new Set(dirs.map(realDir))]
+    return [...new Set(dirs)]
   }
 
   find(name: string): Found {

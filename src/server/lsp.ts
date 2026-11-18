@@ -1,6 +1,5 @@
 /** `folio lsp`: a language server on standard input and output, for any editor that speaks the protocol. */
 
-import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import {
@@ -28,6 +27,7 @@ import {
   renameHeading,
   type Spot,
 } from "./editor.ts"
+import { readRegularText } from "./files.ts"
 import type { Indexer } from "./indexer.ts"
 import type { Model } from "./model.ts"
 import { clientName, painter, reading, type Terminal } from "./terminal.ts"
@@ -80,7 +80,7 @@ export async function lsp(
       }
 
       try {
-        return fs.readFileSync(path.join(root, urlPath), "utf8")
+        return readRegularText(path.join(root, urlPath))
       } catch {
         return undefined
       }

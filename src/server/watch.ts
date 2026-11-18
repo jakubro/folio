@@ -1,12 +1,15 @@
 /** Folder watches shared by every subscriber, opened by the first and closed by the last. */
 
 import fs from "node:fs"
+import { statOf } from "./files.ts"
 
-export type Watch = (dir: string, onChange: () => void) => { close(): void }
+export type Watch = (dir: string, onChange: (name?: string) => void) => { close(): void }
 
 interface Held {
   count: number
   watcher?: { close(): void }
+  /** The folder's device and inode when watched: a folder made again under the name needs a watch of its own. */
+  identity?: string
 }
 
 /**
@@ -14,17 +17,17 @@ interface Held {
  * detaches any watch held on the original itself.
  */
 const watchFolder: Watch = (dir, onChange) => {
-  const watcher = fs.watch(dir, { persistent: false }, onChange)
+  const watcher = fs.watch(dir, { persistent: false }, (_, name) => onChange(name ?? undefined))
   watcher.on("error", () => watcher.close())
   return watcher
 }
 
 export class WatchRegistry {
   readonly #held = new Map<string, Held>()
-  readonly #onChange: (dir: string) => void
+  readonly #onChange: (dir: string, name?: string) => void
   readonly #watch: Watch
 
-  constructor(onChange: (dir: string) => void, watch: Watch = watchFolder) {
+  constructor(onChange: (dir: string, name?: string) => void, watch: Watch = watchFolder) {
     this.#onChange = onChange
     this.#watch = watch
   }
@@ -38,12 +41,8 @@ export class WatchRegistry {
     held.count++
     this.#held.set(dir, held)
 
-    if (held.count === 1) {
-      try {
-        held.watcher = this.#watch(dir, () => this.#onChange(dir))
-      } catch {
-        // A folder that does not exist yet has nothing to report; its count still balances release().
-      }
+    if (held.count === 1 || held.identity !== identityOf(dir)) {
+      this.#open(dir, held)
     }
   }
 
@@ -59,4 +58,27 @@ export class WatchRegistry {
       this.#held.delete(dir)
     }
   }
+
+  #open(dir: string, held: Held): void {
+    held.watcher?.close()
+    held.watcher = undefined
+    held.identity = identityOf(dir)
+
+    try {
+      held.watcher = this.#watch(dir, (name) => {
+        if (this.#held.get(dir) === held && held.identity !== identityOf(dir)) {
+          this.#open(dir, held)
+        }
+
+        this.#onChange(dir, name)
+      })
+    } catch {
+      // A folder that does not exist yet has nothing to report; its count still balances release().
+    }
+  }
+}
+
+function identityOf(dir: string): string | undefined {
+  const stat = statOf(dir)
+  return stat && `${stat.dev}:${stat.ino}`
 }

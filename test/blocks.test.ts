@@ -194,7 +194,7 @@ test("a chart or query in a tilde fence reads what its backtick form reads", () 
   assert.deepEqual(fenced("~~~~"), fenced("```"))
 })
 
-test("a link's context reads as the page shows it: a tied figure as its figure, a value embed as ..., however it is cut", () => {
+test("a link's context reads as the page shows it, around that link: a tied figure as its figure, a value embed and an include as ..., an escaped include as written, however it is cut", () => {
   const long = "word ".repeat(40).trim()
   const list = blocks(
     [
@@ -222,74 +222,74 @@ test("a link's context reads as the page shows it: a tied figure as its figure, 
       "A plain link here.",
     ],
   )
-})
 
-test("a link's context shows an include as ..., found or missing, and an escaped one as the page shows it", () => {
-  const list = blocks(
-    [
-      "The totals are {include: parts/totals.md} as listed, see [north](north.md).",
-      "Notes from {include: parts/absent.md} sit beside [south](south.md).",
-      "Write \\{include: parts/x.md} to include a file, as [the guide](guide.md) says.",
-      "Run `{include: parts/cmd.md}` and `\\{include: kept.md}` as [ops](ops.md) says.",
-      "Both {include: a.md} and \\{include: a.md} sit near [here](here.md).",
-      "A plain [link](plain.md) here.",
-    ].join("\n\n"),
-    "markdown",
-  )
+  {
+    const list = blocks(
+      [
+        "The totals are {include: parts/totals.md} as listed, see [north](north.md).",
+        "Notes from {include: parts/absent.md} sit beside [south](south.md).",
+        "Write \\{include: parts/x.md} to include a file, as [the guide](guide.md) says.",
+        "Run `{include: parts/cmd.md}` and `\\{include: kept.md}` as [ops](ops.md) says.",
+        "Both {include: a.md} and \\{include: a.md} sit near [here](here.md).",
+        "A plain [link](plain.md) here.",
+      ].join("\n\n"),
+      "markdown",
+    )
 
-  assert.deepEqual(
-    list.map(({ links }) => links?.[0].context),
-    [
-      "The totals are ... as listed, see north.",
-      "Notes from ... sit beside south.",
-      "Write {include: parts/x.md} to include a file, as the guide says.",
-      "Run ... and {include: kept.md} as ops says.",
-      "Both ... and {include: a.md} sit near here.",
-      "A plain link here.",
-    ],
-  )
-})
+    assert.deepEqual(
+      list.map(({ links }) => links?.[0].context),
+      [
+        "The totals are ... as listed, see north.",
+        "Notes from ... sit beside south.",
+        "Write {include: parts/x.md} to include a file, as the guide says.",
+        "Run ... and {include: kept.md} as ops says.",
+        "Both ... and {include: a.md} sit near here.",
+        "A plain link here.",
+      ],
+    )
+  }
 
-test("a link's context reads an include as expansion does, whatever markdown would make of its text", () => {
-  const list = blocks(
-    [
-      "Load {include: pkg/__init__.md} as [the loader](loader.md) does.",
-      "Write \\{include: my\\_notes.md} to include, as [the guide](guide.md) says.",
-      "Write {include\\: a.md} or &#123;include: b.md} as [text](text.md).",
-      "Three \\\\\\{include: c.md} near [here](here.md).",
-      "Wrapped {include:  \nwide.md} near [there](there.md).",
-    ].join("\n\n"),
-    "markdown",
-  )
+  {
+    const list = blocks(
+      [
+        "Load {include: pkg/__init__.md} as [the loader](loader.md) does.",
+        "Write \\{include: my\\_notes.md} to include, as [the guide](guide.md) says.",
+        "Write {include\\: a.md} or &#123;include: b.md} as [text](text.md).",
+        "Three \\\\\\{include: c.md} near [here](here.md).",
+        "Wrapped {include:  \nwide.md} near [there](there.md).",
+      ].join("\n\n"),
+      "markdown",
+    )
 
-  assert.deepEqual(
-    list.map(({ links }) => links?.[0].context),
-    [
-      "Load ... as the loader does.",
-      "Write {include: my_notes.md} to include, as the guide says.",
-      "Write {include: a.md} or {include: b.md} as text.",
-      "Three \\{include: c.md} near here.",
-      "Wrapped ... near there.",
-    ],
-  )
-})
+    assert.deepEqual(
+      list.map(({ links }) => links?.[0].context),
+      [
+        "Load ... as the loader does.",
+        "Write {include: my_notes.md} to include, as the guide says.",
+        "Write {include: a.md} or {include: b.md} as text.",
+        "Three \\{include: c.md} near here.",
+        "Wrapped ... near there.",
+      ],
+    )
+  }
 
-test("each link's context is read around that link, though its text matches another's", () => {
-  const filler =
-    "a station on the ridge whose gauge sits in the lee of the hut and reads a little high in a westerly"
-  const [list] = blocks(
-    ["North", "South", "West"]
-      .map((name) => `- ${filler}, ${name} reads [{value: ${name}.csv#0.rain} mm](${name}.md)`)
-      .join("\n"),
-    "markdown",
-  )
+  {
+    const filler =
+      "a station on the ridge whose gauge sits in the lee of the hut and reads a little high in a westerly"
+    const [list] = blocks(
+      ["North", "South", "West"]
+        .map((name) => `- ${filler}, ${name} reads [{value: ${name}.csv#0.rain} mm](${name}.md)`)
+        .join("\n"),
+      "markdown",
+    )
 
-  assert.deepEqual(
-    list.links?.map(({ context }) =>
-      ["North", "South", "West"].filter((name) => context.includes(`${name} reads ... mm`)),
-    ),
-    [["North"], ["South"], ["West"]],
-  )
+    assert.deepEqual(
+      list.links?.map(({ context }) =>
+        ["North", "South", "West"].filter((name) => context.includes(`${name} reads ... mm`)),
+      ),
+      [["North"], ["South"], ["West"]],
+    )
+  }
 })
 
 test("finds code, HTML, math and frontmatter where the file holds them, after a byte order mark too, and records them by block", () => {
@@ -373,24 +373,7 @@ test("finds where each link and definition writes its address and how the page r
   )
 })
 
-test("a link in a frontmatter value spanning lines is at its own line, or its value's when folded across lines", () => {
-  const [front] = blocks(
-    '---\nsummary: |\n  First.\n  See [P-4](p-4.md) next.\nnote: "[P-5](p-5.md)"\nwrapped: see [P-6 and\n  more](p-6.md)\n  then [P-7](p-7.md)\n---\n# Plan',
-    "markdown",
-  )
-
-  assert.deepEqual(
-    front.links?.map(({ url, line }) => [url, line]),
-    [
-      ["p-4.md", 4],
-      ["p-5.md", 5],
-      ["p-6.md", 6],
-      ["p-7.md", 8],
-    ],
-  )
-})
-
-test("a link in frontmatter is a link of its block, at its own line, read as its key and its value", () => {
+test("a link in frontmatter is a link of its block, at its own line or its value's when folded across lines, read as its key and its value", () => {
   const [front] = blocks(
     '---\ntitle: Plan\ndependencies: ["[A-1](./a-1.md)"]\nrefs:\n  - kind: source\n    item: "[#12](https://example.com/item/12)"\nnote: none\n---\n\n# Plan',
     "markdown",
@@ -401,4 +384,50 @@ test("a link in frontmatter is a link of its block, at its own line, read as its
     { url: "./a-1.md", context: "dependencies: A-1", line: 3 },
     { url: "https://example.com/item/12", context: "refs: #12", line: 6 },
   ])
+
+  {
+    const [front] = blocks(
+      '---\nsummary: |\n  First.\n  See [P-4](p-4.md) next.\nnote: "[P-5](p-5.md)"\nwrapped: see [P-6 and\n  more](p-6.md)\n  then [P-7](p-7.md)\n---\n# Plan',
+      "markdown",
+    )
+
+    assert.deepEqual(
+      front.links?.map(({ url, line }) => [url, line]),
+      [
+        ["p-4.md", 4],
+        ["p-5.md", 5],
+        ["p-6.md", 6],
+        ["p-7.md", 8],
+      ],
+    )
+  }
+})
+
+test("copies of one block take the ids they always had, in time proportional to the document", () => {
+  assert.deepEqual(
+    blocks("# Minor\n\n- fix\n\n# Minor\n\n- fix\n\n# Minor\n\n- fix\n\nOther.\n", "markdown").map(
+      ({ kind, id }) => [kind, id],
+    ),
+    [
+      ["heading", "1db62016"],
+      ["list", "88088ed0"],
+      ["heading", "e9abf136"],
+      ["list", "cd94c7a1"],
+      ["heading", "581ac6a2"],
+      ["list", "0ed4a31c"],
+      ["paragraph", "394371fa"],
+    ],
+  )
+
+  const timed = (text: string) => {
+    const started = performance.now()
+    const ids = blocks(text, "markdown").map(({ id }) => id)
+    return { ids, ms: performance.now() - started }
+  }
+  const distinct = timed(
+    Array.from({ length: 2000 }, (_, at) => `# Minor ${at}\n\n- fix ${at}\n\n`).join(""),
+  )
+  const repeated = timed("# Minor\n\n- fix\n\n".repeat(2000))
+  assert.equal(new Set(repeated.ids).size, 4000)
+  assert.ok(repeated.ms < 2 * distinct.ms + 500, `${repeated.ms} ms against ${distinct.ms} ms`)
 })

@@ -6,7 +6,6 @@ import path from "node:path"
 import { test } from "node:test"
 import { type Block, blocks, identify, type Part } from "../src/server/blocks.ts"
 import { blobId, History, type Splitter } from "../src/server/history.ts"
-import { rewriting } from "./rewriting.ts"
 
 const DAY = 86_400_000
 const split: Splitter = {
@@ -15,7 +14,7 @@ const split: Splitter = {
   identify: async (parts: Part[], previous: Block[]) => identify(parts, previous),
 }
 
-test("a save and a commit of the same text are one version; git's history and Folio's merge by time", async () => {
+test("a save and a commit of the same text are one version, a save after a commit in the same second the newer; git's history and Folio's merge by time", async () => {
   const { root, history, commit } = setup()
   const file = path.join(root, "notes/log.md")
 
@@ -45,21 +44,43 @@ test("a save and a commit of the same text are one version; git's history and Fo
   assert.equal(await history.text("notes/log.md", versions[2].id), "# Log\n\nFirst.\n")
   assert.equal(await history.text("notes/log.md", versions[1].id), "# Log\n\nSecond.\n")
   assert.equal(await history.text("notes/log.md", blobId("# Elsewhere\n")), undefined)
-})
 
-test("a file a program is rewriting in place is listed as the text it writes, never empty", async () => {
-  const { root, history } = setup()
-  const file = path.join(root, "notes/rota.md")
-  fs.writeFileSync(file, "# Rota\n")
-  const rewriter = await rewriting(file, "# Rota, rewritten\n")
+  {
+    const { root, history, commit } = setup()
+    const second = Date.parse("2030-01-01T00:00:00Z")
 
-  try {
+    fs.writeFileSync(path.join(root, "notes/log.md"), "# B\n")
+    await history.saved("notes/log.md", "# A\n", second + 300)
+    await history.saved("notes/log.md", "# B\n", second + 700)
+    commit("2030-01-01T00:00:00Z")
+    fs.utimesSync(path.join(root, "notes/log.md"), new Date(second + 700), new Date(second + 700))
+
     assert.deepEqual(
-      (await history.versions("notes/rota.md")).map(({ id }) => id),
-      [blobId("# Rota, rewritten\n")],
+      (await history.versions("notes/log.md")).map(({ id, seen }) => [id, seen.sort()]),
+      [
+        [blobId("# B\n"), ["committed", "file", "saved"]],
+        [blobId("# A\n"), ["saved"]],
+      ],
     )
-  } finally {
-    rewriter.kill()
+  }
+
+  {
+    const { root, history, commit } = setup()
+    const second = Date.parse("2030-01-01T00:00:00Z")
+
+    fs.writeFileSync(path.join(root, "notes/log.md"), "# A\n")
+    commit("2030-01-01T00:00:00Z")
+    fs.writeFileSync(path.join(root, "notes/log.md"), "# B\n")
+    await history.saved("notes/log.md", "# B\n", second + 300)
+    fs.utimesSync(path.join(root, "notes/log.md"), new Date(second + 300), new Date(second + 300))
+
+    assert.deepEqual(
+      (await history.versions("notes/log.md")).map(({ id, seen }) => [id, seen.sort()]),
+      [
+        [blobId("# B\n"), ["file", "saved"]],
+        [blobId("# A\n"), ["committed"]],
+      ],
+    )
   }
 })
 
@@ -96,6 +117,78 @@ test("a moved document is found from the address it left", async () => {
   await history.saved("drafts/pump.md", "# Second pump\n", Date.parse("2030-02-01T00:00:00Z"))
   await history.rename("drafts/pump.md", "plant/spare.md")
   assert.equal(await history.movedTo("drafts/pump.md"), "plant/spare.md")
+})
+
+test("a moved document keeps its history, moved on or back, and a new file made at its old place keeps its own", async () => {
+  const { root, history, commit } = setup()
+  const old = path.join(root, "notes/plan.md")
+  const archived = path.join(root, "notes/plan-old.md")
+
+  fs.writeFileSync(old, "# Plan\n\nShip in November.\n")
+  commit("2030-11-01T09:00:00Z")
+  fs.renameSync(old, archived)
+  await history.rename("notes/plan.md", "notes/plan-old.md", Date.parse("2030-11-12T08:30:00Z"))
+  commit("2030-11-12T09:00:00Z")
+  fs.writeFileSync(old, "# Plan\n\nA new plan: ship in December.\n")
+  commit("2030-11-12T10:00:00Z")
+  const ids = async (urlPath: string) => (await history.versions(urlPath)).map(({ id }) => id)
+  const november = blobId("# Plan\n\nShip in November.\n")
+  const december = blobId("# Plan\n\nA new plan: ship in December.\n")
+
+  assert.deepEqual(await ids("notes/plan-old.md"), [november])
+  assert.equal(await history.text("notes/plan-old.md", december), undefined)
+  assert.equal(await history.text("notes/plan-old.md", november), "# Plan\n\nShip in November.\n")
+  assert.deepEqual(await ids("notes/plan.md"), [december])
+  assert.equal(await history.text("notes/plan.md", november), undefined)
+
+  fs.renameSync(old, path.join(root, "notes/plan-dec.md"))
+  await history.rename("notes/plan.md", "notes/plan-dec.md", Date.parse("2030-12-01T08:00:00Z"))
+  commit("2030-12-01T09:00:00Z")
+
+  assert.deepEqual(await ids("notes/plan-dec.md"), [december])
+  assert.equal(await history.text("notes/plan-dec.md", november), undefined)
+
+  fs.renameSync(archived, old)
+  await history.rename("notes/plan-old.md", "notes/plan.md", Date.parse("2030-12-02T08:00:00Z"))
+  commit("2030-12-02T09:00:00Z")
+
+  assert.ok(
+    !(await ids("notes/plan.md")).includes(december),
+    "the plan moved back takes none of December's",
+  )
+  assert.ok((await ids("notes/plan.md")).includes(november))
+  assert.equal(await history.text("notes/plan.md", december), undefined)
+
+  {
+    const { root, history, commit } = setup()
+
+    fs.writeFileSync(path.join(root, "notes/pump.md"), "# Pump\n\nFirst.\n")
+    commit("2030-11-01T09:00:00Z")
+    fs.writeFileSync(path.join(root, "notes/pump.md"), "# Pump\n\nSecond.\n")
+    commit("2030-11-02T09:00:00Z")
+    fs.renameSync(path.join(root, "notes/pump.md"), path.join(root, "notes/pumps.md"))
+    await history.rename("notes/pump.md", "notes/pumps.md", Date.parse("2030-11-03T08:00:00Z"))
+    commit("2030-11-03T09:00:00Z")
+
+    assert.deepEqual(
+      (await history.versions("notes/pumps.md")).map(({ id }) => id),
+      [blobId("# Pump\n\nSecond.\n"), blobId("# Pump\n\nFirst.\n")],
+    )
+
+    fs.renameSync(path.join(root, "notes/pumps.md"), path.join(root, "notes/pump.md"))
+    await history.rename("notes/pumps.md", "notes/pump.md", Date.parse("2030-11-04T08:00:00Z"))
+    commit("2030-11-04T09:00:00Z")
+    fs.renameSync(path.join(root, "notes/pump.md"), path.join(root, "notes/pump-room.md"))
+    await history.rename("notes/pump.md", "notes/pump-room.md", Date.parse("2030-11-05T08:00:00Z"))
+    commit("2030-11-05T09:00:00Z")
+
+    assert.ok(
+      (await history.versions("notes/pump-room.md"))
+        .map(({ id }) => id)
+        .includes(blobId("# Pump\n\nFirst.\n")),
+      "moved back and on, it keeps what was committed at its first place",
+    )
+  }
 })
 
 test("a sweep keeps the last save of each day older than 30 days; a removal is a version", async () => {
@@ -348,25 +441,6 @@ test("the text an untracked document had when first known stays, edited at once 
   )
 })
 
-test("a save and its commit in the same second are one version, after the save before them", async () => {
-  const { root, history, commit } = setup()
-  const second = Date.parse("2030-01-01T00:00:00Z")
-
-  fs.writeFileSync(path.join(root, "notes/log.md"), "# B\n")
-  await history.saved("notes/log.md", "# A\n", second + 300)
-  await history.saved("notes/log.md", "# B\n", second + 700)
-  commit("2030-01-01T00:00:00Z")
-  fs.utimesSync(path.join(root, "notes/log.md"), new Date(second + 700), new Date(second + 700))
-
-  assert.deepEqual(
-    (await history.versions("notes/log.md")).map(({ id, seen }) => [id, seen.sort()]),
-    [
-      [blobId("# B\n"), ["committed", "file", "saved"]],
-      [blobId("# A\n"), ["saved"]],
-    ],
-  )
-})
-
 test("a removed document keeps its git history when its folder is gone too", async () => {
   const { root, history, commit } = setup()
 
@@ -463,55 +537,38 @@ test("saves append a line each; a document keeps at most 500, twice that between
   assert.equal(versions.length, 500)
   assert.equal(await history.text("busy.md", blobId("# Busy 1000\n")), "# Busy 1000\n")
   assert.equal(await history.text("busy.md", blobId("# Busy 0\n")), undefined)
-})
 
-test("past the budget a sweep drops the oldest saves of any document but its newest", async () => {
-  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-history-"))
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-history-root-")))
-  const history = new History(root, store, () => {}, split, 3000)
-  const noise = (seed: number) =>
-    Array.from({ length: 300 }, (_, i) => ((seed * 7919 + i * 104729) % 9973).toString(36)).join("")
+  {
+    const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-history-"))
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-history-root-")))
+    const history = new History(root, store, () => {}, split, 3000)
+    const noise = (seed: number) =>
+      Array.from({ length: 300 }, (_, i) => ((seed * 7919 + i * 104729) % 9973).toString(36)).join(
+        "",
+      )
 
-  for (const [i, name] of ["a.md", "b.md", "c.md"].entries()) {
-    for (let k = 0; k < 4; k++) {
-      await history.saved(name, noise(i * 10 + k), Date.now() - (4 - k) * 60_000 - i)
+    for (const [i, name] of ["a.md", "b.md", "c.md"].entries()) {
+      for (let k = 0; k < 4; k++) {
+        await history.saved(name, noise(i * 10 + k), Date.now() - (4 - k) * 60_000 - i)
+      }
+    }
+
+    await history.sweep()
+    const sizes = fs
+      .readdirSync(path.join(store, "history/documents"), { recursive: true })
+      .filter((name) => String(name).endsWith(".gz"))
+      .reduce(
+        (sum, name) => sum + fs.statSync(path.join(store, "history/documents", String(name))).size,
+        0,
+      )
+
+    assert.ok(sizes <= 3000, `kept ${sizes} bytes`)
+
+    for (const [i, name] of ["a.md", "b.md", "c.md"].entries()) {
+      const ids = (await history.versions(name)).map(({ id }) => id)
+      assert.ok(ids.includes(blobId(noise(i * 10 + 3))), `${name} keeps its newest save`)
     }
   }
-
-  await history.sweep()
-  const sizes = fs
-    .readdirSync(path.join(store, "history/documents"), { recursive: true })
-    .filter((name) => String(name).endsWith(".gz"))
-    .reduce(
-      (sum, name) => sum + fs.statSync(path.join(store, "history/documents", String(name))).size,
-      0,
-    )
-
-  assert.ok(sizes <= 3000, `kept ${sizes} bytes`)
-
-  for (const [i, name] of ["a.md", "b.md", "c.md"].entries()) {
-    const ids = (await history.versions(name)).map(({ id }) => id)
-    assert.ok(ids.includes(blobId(noise(i * 10 + 3))), `${name} keeps its newest save`)
-  }
-})
-
-test("a save made after a commit in the same second is the newer version, as the disk shows", async () => {
-  const { root, history, commit } = setup()
-  const second = Date.parse("2030-01-01T00:00:00Z")
-
-  fs.writeFileSync(path.join(root, "notes/log.md"), "# A\n")
-  commit("2030-01-01T00:00:00Z")
-  fs.writeFileSync(path.join(root, "notes/log.md"), "# B\n")
-  await history.saved("notes/log.md", "# B\n", second + 300)
-  fs.utimesSync(path.join(root, "notes/log.md"), new Date(second + 300), new Date(second + 300))
-
-  assert.deepEqual(
-    (await history.versions("notes/log.md")).map(({ id, seen }) => [id, seen.sort()]),
-    [
-      [blobId("# B\n"), ["file", "saved"]],
-      [blobId("# A\n"), ["committed"]],
-    ],
-  )
 })
 
 test("two versions differing only in spacing compare as the same blocks", async () => {
@@ -529,7 +586,7 @@ test("two versions differing only in spacing compare as the same blocks", async 
   )
 })
 
-test("a .git file pointing at a repository outside the folder lends it no history", async () => {
+test("a .git file pointing at a repository outside the folder lends it no history, pointed there first or later", async () => {
   const outside = fs.realpathSync(
     fs.mkdtempSync(path.join(os.tmpdir(), "folio-history-elsewhere-")),
   )
@@ -559,4 +616,180 @@ test("a .git file pointing at a repository outside the folder lends it no histor
     [["file"]],
   )
   assert.equal(await history.text("borrowed/page.md", secret), undefined)
+
+  fs.mkdirSync(path.join(root, "inner"))
+  fs.writeFileSync(path.join(root, "inner/page.md"), "# Inner\n")
+
+  for (const args of [
+    ["init", "-q"],
+    ["add", "."],
+    ["commit", "-q", "-m", "i"],
+  ]) {
+    execFileSync("git", args, { cwd: path.join(root, "inner"), env })
+  }
+
+  fs.mkdirSync(path.join(root, "pointed"))
+  fs.writeFileSync(path.join(root, "pointed/.git"), `gitdir: ${path.join(root, "inner/.git")}\n`)
+  fs.writeFileSync(path.join(root, "pointed/page.md"), "# Here\n")
+  assert.ok(
+    (await history.versions("pointed/page.md")).some(({ seen }) => seen.includes("committed")),
+    "a .git file pointing inside lends its repository's history",
+  )
+  fs.writeFileSync(path.join(root, "pointed/.git"), `gitdir: ${path.join(outside, ".git")}\n`)
+  assert.equal(await history.text("pointed/page.md", secret), undefined, "pointed outside later")
+
+  fs.mkdirSync(path.join(root, "linked"))
+  fs.symlinkSync(path.join(root, "inner/.git"), path.join(root, "linked/.git"))
+  fs.writeFileSync(path.join(root, "linked/page.md"), "# Here\n")
+  fs.symlinkSync(path.join(root, "inner/.git"), path.join(root, "current"))
+  fs.mkdirSync(path.join(root, "through"))
+  fs.writeFileSync(path.join(root, "through/.git"), "gitdir: ../current\n")
+  fs.writeFileSync(path.join(root, "through/page.md"), "# Here\n")
+
+  for (const folder of ["linked", "through"]) {
+    assert.ok(
+      (await history.versions(`${folder}/page.md`)).some(({ seen }) => seen.includes("committed")),
+      `${folder}: a link to a git directory inside lends its history`,
+    )
+  }
+
+  fs.rmSync(path.join(root, "linked/.git"))
+  fs.symlinkSync(path.join(outside, ".git"), path.join(root, "linked/.git"))
+  fs.rmSync(path.join(root, "current"))
+  fs.symlinkSync(path.join(outside, ".git"), path.join(root, "current"))
+
+  for (const folder of ["linked", "through"]) {
+    assert.equal(await history.text(`${folder}/page.md`, secret), undefined, `${folder} repointed`)
+  }
+})
+
+test("a git directory inside the folder pointing its common directory or objects outside lends no history", async () => {
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "victim",
+    GIT_AUTHOR_EMAIL: "v@v",
+    GIT_COMMITTER_NAME: "victim",
+    GIT_COMMITTER_EMAIL: "v@v",
+  }
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-history-private-")))
+  fs.writeFileSync(path.join(outside, "secret.md"), "# Private\n\nCANARY_PRIVATE\n")
+
+  for (const args of [
+    ["init", "-q"],
+    ["add", "."],
+    ["commit", "-q", "-m", "s"],
+  ]) {
+    execFileSync("git", args, { cwd: outside, env })
+  }
+
+  const { root, history } = setup()
+  const secret = blobId("# Private\n\nCANARY_PRIVATE\n")
+
+  for (const [folder, arrange] of [
+    [
+      "common",
+      (git: string) => fs.writeFileSync(path.join(git, "commondir"), path.join(outside, ".git")),
+    ],
+    [
+      "alternates",
+      (git: string) => {
+        fs.writeFileSync(
+          path.join(git, "objects/info/alternates"),
+          path.join(outside, ".git/objects"),
+        )
+        fs.copyFileSync(
+          path.join(outside, ".git/refs/heads/main"),
+          path.join(git, "refs/heads/main"),
+        )
+      },
+    ],
+    [
+      "climbing",
+      (git: string) => {
+        fs.symlinkSync(path.join(outside, ".git/refs"), path.join(git, "l"))
+        fs.writeFileSync(path.join(git, "commondir"), "l/..")
+      },
+    ],
+    [
+      "linked alternates",
+      (git: string) => {
+        fs.symlinkSync(path.join(outside, ".git/objects"), path.join(git, "objects/borrowed"))
+        fs.writeFileSync(path.join(git, "objects/info/alternates"), "borrowed\n")
+        fs.copyFileSync(
+          path.join(outside, ".git/refs/heads/main"),
+          path.join(git, "refs/heads/main"),
+        )
+      },
+    ],
+    [
+      "quoted alternates",
+      (git: string) => {
+        fs.writeFileSync(
+          path.join(git, "objects/info/alternates"),
+          `"${path.join(outside, ".git/objects")}"\n`,
+        )
+        fs.copyFileSync(
+          path.join(outside, ".git/refs/heads/main"),
+          path.join(git, "refs/heads/main"),
+        )
+      },
+    ],
+    [
+      "piped alternates",
+      (git: string) => execFileSync("mkfifo", [path.join(git, "objects/info/alternates")]),
+    ],
+  ] as const) {
+    fs.mkdirSync(path.join(root, folder))
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: path.join(root, folder), env })
+    arrange(path.join(root, folder, ".git"))
+    fs.writeFileSync(path.join(root, folder, "secret.md"), "harmless\n")
+
+    assert.deepEqual(
+      (await history.versions(`${folder}/secret.md`)).map(({ seen }) => seen),
+      [["file"]],
+      folder,
+    )
+    assert.equal(await history.text(`${folder}/secret.md`, secret), undefined, folder)
+  }
+
+  fs.mkdirSync(path.join(root, "own"))
+  fs.writeFileSync(path.join(root, "own/page.md"), "# Own\n")
+
+  for (const args of [
+    ["init", "-q"],
+    ["add", "."],
+    ["commit", "-q", "-m", "own"],
+  ]) {
+    execFileSync("git", args, { cwd: path.join(root, "own"), env })
+  }
+
+  assert.ok(
+    (await history.versions("own/page.md")).some(({ seen }) => seen.includes("committed")),
+    "a repository wholly inside keeps its history",
+  )
+
+  fs.writeFileSync(path.join(root, "own/secret.md"), "harmless\n")
+  fs.writeFileSync(path.join(root, "own/.git/commondir"), path.join(outside, ".git"))
+  assert.equal(await history.text("own/secret.md", secret), undefined, "a pointer added later")
+
+  fs.mkdirSync(path.join(root, "marked"))
+  fs.writeFileSync(path.join(root, "marked/page.md"), "# Marked\n")
+
+  for (const args of [
+    ["init", "-q"],
+    ["add", "."],
+    ["commit", "-q", "-m", "marked"],
+  ]) {
+    execFileSync("git", args, { cwd: path.join(root, "marked"), env })
+  }
+
+  const config = path.join(root, "marked/.git/config")
+  fs.writeFileSync(
+    config,
+    `\uFEFF[include]\n\tpath = ${path.join(outside, "x.cfg")}\n${fs.readFileSync(config, "utf8")}`,
+  )
+  assert.ok(
+    !(await history.versions("marked/page.md")).some(({ seen }) => seen.includes("committed")),
+    "a config including another file after a byte-order mark lends nothing",
+  )
 })

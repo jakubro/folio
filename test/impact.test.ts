@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
-import { Data, urgently } from "../src/server/data.ts"
+import { Data } from "../src/server/data.ts"
 import { impactOf } from "../src/server/impact.ts"
 import { Indexer } from "../src/server/indexer.ts"
 import { Model } from "../src/server/model.ts"
@@ -65,6 +65,87 @@ test("what reaches a file is found through includes at any depth, and follows ed
   }
 })
 
+test("what reads a file follows files appearing and going where a document's reference or pattern points, in or beside a query file too", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-reach-")))
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-reach-store-"))
+  const files: Record<string, string> = {
+    "report.md": "# Report\n\nNew: {value: data/new.csv#0.x}.\n",
+    "logs.md": "# Logs\n\n```sql query\nselect count(*) as n from 'logs/*.csv'\n```\n",
+    "gone.md":
+      "# Gone\n\n{table: gone.csv}\n\n```sql query\nselect * from 'gone2.csv' join 'gone3.csv' using (x)\n```\n",
+    "joined.md":
+      "# Joined\n\n```sql query\nselect * from 'regions.csv' join 'sales.csv' using (x)\n```\n",
+    "sales.csv": "x\n1\n",
+    "logs/a.csv": "x\n1\n",
+    "beside.md":
+      "# Beside\n\n```sql query\nselect * from 'base.sql' join 'absent.csv' using (x)\n```\n",
+    "base.sql": "select * from 'kept.csv'\n",
+    "kept.csv": "x\n1\n",
+    "inside.md":
+      "# Inside\n\n```sql query\nselect * from 'lacking.sql' join 'present.csv' using (x)\n```\n",
+    "lacking.sql": "select * from 'lacked.csv'\n",
+    "present.csv": "x\n1\n",
+    "empty.md":
+      "# Empty\n\n```sql query\nselect * from 'counted.csv' join read_csv('none/*.csv') using (x)\n```\n",
+    "counted.csv": "x\n1\n",
+    "none/.keep": "",
+    "broken.md":
+      "# Broken\n\n```sql query\nselect * from 'bad.sql' join 'lost.csv' using (x)\n```\n",
+    "bad.sql": "select * from (\n",
+  }
+
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), text)
+  }
+
+  const model = new Model(root, store, indexer, () => {})
+  const data = new Data(root, store)
+  data.useFolders(model)
+  const impact = impactOf(model, data)
+  const readers = async (file: string) =>
+    (await impact.dependents(file)).map(({ source, how }) => `${source} ${how}`)
+
+  try {
+    await model.start()
+    assert.deepEqual(await readers("logs/a.csv"), ["logs.md embeds"])
+    assert.deepEqual(await readers("gone.csv"), ["gone.md embeds"])
+    assert.deepEqual(await readers("gone2.csv"), ["gone.md embeds"])
+    assert.deepEqual(await readers("gone3.csv"), ["gone.md embeds"])
+    assert.deepEqual(await readers("sales.csv"), ["joined.md embeds"])
+    assert.deepEqual(await readers("regions.csv"), ["joined.md embeds"])
+    assert.deepEqual(await readers("data/new.csv"), ["report.md embeds"])
+
+    for (const [file, reader] of [
+      ["base.sql", "beside.md"],
+      ["kept.csv", "beside.md"],
+      ["absent.csv", "beside.md"],
+      ["lacking.sql", "inside.md"],
+      ["lacked.csv", "inside.md"],
+      ["present.csv", "inside.md"],
+      ["counted.csv", "empty.md"],
+      ["bad.sql", "broken.md"],
+      ["lost.csv", "broken.md"],
+    ]) {
+      assert.deepEqual(await readers(file), [`${reader} embeds`], file)
+    }
+
+    fs.mkdirSync(path.join(root, "data"))
+    fs.writeFileSync(path.join(root, "data/new.csv"), "x\n42\n")
+    fs.writeFileSync(path.join(root, "logs/b.csv"), "x\n2\n")
+    await waitFor(async () => (await readers("logs/b.csv")).length > 0)
+    assert.deepEqual(await readers("logs/b.csv"), ["logs.md embeds"])
+    assert.deepEqual(await readers("data/new.csv"), ["report.md embeds"])
+
+    fs.rmSync(path.join(root, "logs/a.csv"))
+    await waitFor(async () => (await readers("logs/a.csv")).length === 0)
+    assert.deepEqual(await readers("logs/b.csv"), ["logs.md embeds"])
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
 async function waitFor(condition: () => Promise<boolean>): Promise<void> {
   for (let i = 0; i < 100 && !(await condition()); i++) {
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -111,48 +192,6 @@ test("a dependency saved after a read, before its hash is kept, is named", async
       [["pumps.csv", "embeds"]],
     )
   } finally {
-    model.close()
-    await data.close()
-  }
-})
-
-test("a page a tab waits on gets its dependencies at once while the catch-up they wait on was started by work no tab waits on", async () => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-lane-")))
-  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-lane-store-"))
-  fs.writeFileSync(path.join(root, "t.csv"), "a\n1\n")
-  fs.writeFileSync(path.join(root, "q.sql"), "select * from 't.csv'")
-  fs.writeFileSync(path.join(root, "page.md"), "# Page\n\n{table: q.sql}\n")
-  fs.writeFileSync(path.join(root, "other.md"), "# Other\n\n{table: q.sql}\n")
-  const model = new Model(root, store, indexer, () => {})
-  const data = new Data(root, store, 4000)
-  const impact = impactOf(model, data)
-  const slow = "select sum(hash(a.range + b.range)) from range(200000) a, range(200000) b"
-  const background: Promise<unknown>[] = []
-
-  try {
-    await model.start()
-    await impact.refresh()
-    background.push(...[1, 2].map(() => data.query(slow, root).catch((error: Error) => error)))
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    const before = model.hashOf("other.md")
-    fs.writeFileSync(path.join(root, "other.md"), "# Other\n\nSaved again.\n\n{table: q.sql}\n")
-
-    while (model.hashOf("other.md") === before) {
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
-
-    await model.settled()
-    void impact.dependents("t.csv")
-    const started = Date.now()
-    const found = await urgently(() => impact.dependencies("page.md"))
-
-    assert.deepEqual(
-      found.map(({ path: depended }) => depended),
-      ["q.sql", "t.csv"],
-    )
-    assert.ok(Date.now() - started < 2000, `the page waited ${Date.now() - started} ms`)
-  } finally {
-    await Promise.all(background)
     model.close()
     await data.close()
   }

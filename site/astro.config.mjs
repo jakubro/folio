@@ -40,8 +40,8 @@ const REFERENCE = [
 ]
 
 /**
- * The reading path: get running, see what Folio adds, look something up. The contributor document
- * sits last under an internal label, so it is not read as a promise.
+ * The reading path: get running, see what Folio adds, look something up. The contributor documents
+ * sit last under an internal label, so they are not read as a promise.
  */
 const SIDEBAR = [
   { label: "Start here", slug: "index" },
@@ -50,7 +50,10 @@ const SIDEBAR = [
   {
     label: "Internal",
     collapsed: true,
-    items: [{ label: "Architecture", slug: "architecture" }],
+    items: [
+      { label: "Architecture", slug: "architecture" },
+      { label: "Contributor guidelines", slug: "guidelines" },
+    ],
   },
 ]
 

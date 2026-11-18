@@ -4,11 +4,7 @@
  * reads none of it as syntax and a slug drops all of it; the page spells the literal back as written.
  */
 
-/**
- * A target holds no brackets, braces, quotes or commas, so a YAML flow map opening with an include key
- * is no include.
- */
-export const INCLUDE = /(\\?)\{include:\s*([^}\n[\]{"',]*?)\s*\}/g
+const NOT_TARGET = /[[\]{"',]/
 const OPEN = "\uE000"
 /** Present in any text holding a marked include. */
 export const MARKED = OPEN
@@ -101,4 +97,40 @@ function read(spelled: string): string {
   }
 
   return text
+}
+
+/**
+ * Each include of a text as `/(\\?)\{include:\s*([^}\n[\]{"',]*?)\s*\}/g` finds them: the escape, then the
+ * target trimmed. A target holds no brackets, braces, quotes or commas, so a YAML flow map opening with an
+ * include key is no include, and as a brace ends every attempt no character is read twice.
+ */
+export function includesIn(text: string): RegExpExecArray[] {
+  const found: RegExpExecArray[] = []
+  let from = 0
+
+  for (let brace = text.indexOf("{include:"); brace >= 0; brace = text.indexOf("{include:", from)) {
+    const start = brace > from && text[brace - 1] === "\\" ? brace - 1 : brace
+    let end = brace + 9
+
+    while (end < text.length && text[end] !== "}" && !NOT_TARGET.test(text[end])) {
+      end++
+    }
+
+    const target = text.slice(brace + 9, end).trim()
+
+    if (text[end] !== "}" || target.includes("\n")) {
+      from = brace + 1
+      continue
+    }
+
+    found.push(
+      Object.assign([text.slice(start, end + 1), start < brace ? "\\" : "", target], {
+        index: start,
+        input: text,
+      }) as unknown as RegExpExecArray,
+    )
+    from = end + 1
+  }
+
+  return found
 }

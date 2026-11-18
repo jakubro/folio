@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import type { Data } from "./data.ts"
-import { type Entry, listing } from "./files.ts"
+import { type Entry, listing, statOf } from "./files.ts"
 import { impactOf, type Upstream } from "./impact.ts"
 import { expand, expandText } from "./includes.ts"
 import type { Backlink, Model, PageBlock } from "./model.ts"
@@ -15,6 +15,7 @@ import { steadyRead, writers } from "./writers.ts"
 export interface PageState {
   text: string
   files: string[]
+  through: string[]
   /** Ends in `-partial` while some block sources are still being parsed. */
   version: string
   blocks: PageBlock[]
@@ -54,13 +55,14 @@ export function pageState(root: string, file: string, model?: Model, own?: strin
   const blocksOf = model && ((target: string, held: string) => model.blocksReady(target, held))
   const expansion =
     own === undefined ? expand(root, file, blocksOf) : expandText(root, file, own, blocksOf)
-  const { text, files, instances, owners, emptyIncludes } = expansion
+  const { text, files, through, instances, owners, emptyIncludes } = expansion
   const placed = model?.page(instances) ?? { blocks: [], partial: false }
   const partial = expansion.partial || placed.partial
 
   return {
     text,
     files,
+    through,
     version: `${hash(text)}${partial ? "-partial" : ""}`,
     blocks: placed.blocks,
     layout: {
@@ -100,7 +102,8 @@ export function linksState(
 ): { links: Backlink[]; version: string } {
   const links = model.backlinks(urlPath, page)
 
-  return { links, version: hash(JSON.stringify(links)) }
+  // The links are refused while the folder is read, so a tab hears when they no longer are.
+  return { links, version: hash(JSON.stringify([model.ready, links])) }
 }
 
 interface ReadBlock extends Omit<PageBlock, "at"> {
@@ -175,8 +178,7 @@ export async function changesState(
 ): Promise<{ documents: ChangedDocument[]; version: string }> {
   const { documents, version } = await changed(model, data)
   const found = documents.map(({ path: urlPath, blocks, read, at }) => {
-    const when =
-      at || (fs.statSync(path.join(root, urlPath), { throwIfNoEntry: false })?.mtimeMs ?? read)
+    const when = at || (statOf(path.join(root, urlPath))?.mtimeMs ?? read)
     return { path: urlPath, blocks, at: new Date(when).toISOString() }
   })
 
@@ -195,7 +197,9 @@ export function folderState(root: string, urlPath: string, data = false): Folder
 export function fileVersion(file: string): string | undefined {
   try {
     const stat = fs.statSync(file)
-    return `${stat.mtimeMs.toString(36)}-${stat.size.toString(36)}`
+    return [stat.mtimeMs, stat.size, stat.ino, stat.ctimeMs]
+      .map((part) => part.toString(36))
+      .join("-")
   } catch {
     return undefined
   }

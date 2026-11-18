@@ -1,4 +1,4 @@
-/** Headless Chromium run of Folio's documented behaviour: live updates, many tabs, sleep and partial redraws. */
+/** Headless Chromium journeys, one per visible behaviour: live updates, many tabs, sleep and partial redraws. */
 
 import assert from "node:assert/strict"
 import fs from "node:fs"
@@ -8,8 +8,6 @@ import { test } from "node:test"
 import type { Page } from "playwright"
 import {
   base,
-  caption,
-  cells,
   context,
   FILES,
   frameOf,
@@ -18,7 +16,7 @@ import {
   mark,
   marked,
   open,
-  panel,
+  openData,
   rewriteInPlace,
   root,
   serveFolder,
@@ -493,7 +491,7 @@ test("One paragraph, Diagrams elsewhere, Changed diagram, Additions survive, Rea
   await page.close()
 })
 
-test("Above, The row being read, Below, A folded section, Inside an opened section: a live update never moves the row being read", async () => {
+test("a live update never moves what is being read - a row, a paragraph, a list item or a line of code - above it, at it, below it, in a folded or an opened section; the nearest block holds once the one read goes, and the page does not follow text added at its end", async () => {
   const rows = (name: string, count: number, edits: Record<number, string> = {}) =>
     Array.from(
       { length: count },
@@ -577,152 +575,292 @@ test("Above, The row being read, Below, A folded section, Inside an opened secti
   )
   await stays(page, row, "spare-40", READ_AT, "a cell inside an opened details")
   await page.close()
-})
 
-test("A table's view: Show all, a sort and a filter stay through a live update, and so does the row being read", async () => {
-  const doc = (edited = "", added: string[] = []) =>
-    [
-      "# Weights",
+  {
+    const doc = (o: {
+      paragraphs?: Record<number, string | null>
+      items?: Record<number, string>
+      code?: string[]
+      codeEnd?: string[]
+      end?: string
+    }) =>
       [
-        "| Item | Weight |",
-        "|---|---|",
-        ...Array.from(
-          { length: 150 },
-          (_, i) =>
-            `| item-${i + 1} | ${i === 2 ? `${(i * 37) % 150}${edited}` : (i * 37) % 150} |`,
-        ),
-        ...added,
-      ].join("\n"),
-      "Below.",
-    ].join("\n\n")
-  write({ "reading/weights.md": doc() })
-  const page = await open("reading/weights.md")
+        "# Prose",
+        ...Array.from({ length: 40 }, (_, i) =>
+          o.paragraphs?.[i + 1] === null ? "" : (o.paragraphs?.[i + 1] ?? `Paragraph ${i + 1}.`),
+        ).filter(Boolean),
+        Array.from({ length: 40 }, (_, i) => `- ${o.items?.[i + 1] ?? `Item ${i + 1}`}`).join("\n"),
+        [
+          "```text",
+          ...(o.code ?? []),
+          ...Array.from({ length: 40 }, (_, i) => `line ${i + 1}`),
+          ...(o.codeEnd ?? []),
+          "```",
+        ].join("\n"),
+        ...Array.from({ length: 30 }, (_, i) => `After the code ${i + 1}.`),
+        ...(o.end ? [o.end] : []),
+      ].join("\n\n")
+    write({ "reading/prose.md": doc({}) })
+    const page = await open("reading/prose.md")
+    const p = ".markdown-body > p"
+    const li = ".markdown-body li"
 
-  await page.$eval('.markdown-body button:has-text("Show all 150 rows")', (b) =>
-    (b as HTMLElement).click(),
-  )
-  await page.evaluate(() =>
-    (document.querySelectorAll(".markdown-body th")[1] as HTMLElement).click(),
-  )
-  await panel(page, 0)
-  await page.fill('.table-panel input[aria-label="Filter rows"]', "1")
-  await page.keyboard.press("Escape")
-  const view = { caption: await caption(page, 0), rows: await cells(page, 0, 0) }
-  const read = view.rows[Math.floor(view.rows.length / 2)]
-  await readAt(page, ".markdown-body td:first-child", read)
+    await readAt(page, p, "Paragraph 20.", 60)
+    write({ "reading/prose.md": doc({ paragraphs: { 5: "Paragraph 5, edited above." } }) })
+    await waitText(page, "edited above")
+    await stays(page, p, "Paragraph 20.", 60, "a paragraph above")
+    const grown = `Paragraph 20, read and edited ${"and grown ".repeat(80)}.`
+    write({
+      "reading/prose.md": doc({ paragraphs: { 5: "Paragraph 5, edited above.", 20: grown } }),
+    })
+    await waitText(page, "read and edited")
+    await stays(page, p, grown, 60, "the paragraph being read")
+    const before = (await topOf(page, p, "Paragraph 19.")) ?? 0
+    write({
+      "reading/prose.md": doc({ paragraphs: { 5: "Paragraph 5, edited above.", 20: null } }),
+    })
+    await waitFor(async () => (await topOf(page, p, grown)) === null)
+    await page.waitForTimeout(100)
+    await stays(page, p, "Paragraph 19.", before, "the nearest block once the one read went")
 
-  write({ "reading/weights.md": doc(" kg") })
-  await waitText(page, " kg")
-  assert.deepEqual({ caption: await caption(page, 0), rows: await cells(page, 0, 0) }, view)
-  await stays(
-    page,
-    ".markdown-body td:first-child",
-    read,
-    READ_AT,
-    "a cell edited in a viewed table",
-  )
+    const shown = { paragraphs: { 5: "Paragraph 5, edited above.", 20: null } }
+    await readAt(page, li, "Item 20", 60)
+    write({
+      "reading/prose.md": doc({
+        ...shown,
+        items: { 5: "Item 5 edited", 20: "Item 20 edited", 30: `Item 30 ${"grown ".repeat(120)}` },
+      }),
+    })
+    await waitText(page, "Item 30 grown")
+    await stays(page, li, "Item 20 edited", 60, "list items above, at and below")
 
-  write({ "reading/weights.md": doc(" kg", ["| item-151 | 999 |"]) })
-  await waitText(page, "item-151")
-  assert.deepEqual(await cells(page, 0, 0), [...view.rows, "item-151"])
-  await stays(page, ".markdown-body td:first-child", read, READ_AT, "a row added below in a view")
-  await page.close()
-})
+    const items = {
+      5: "Item 5 edited",
+      20: "Item 20 edited",
+      30: `Item 30 ${"grown ".repeat(120)}`,
+    }
+    await readAt(page, "code line", "line 20", 60)
+    write({ "reading/prose.md": doc({ ...shown, items, code: ["a line added above"] }) })
+    await waitText(page, "a line added above")
+    await stays(page, "code line", "line 20", 60, "a line of code added above")
+    write({
+      "reading/prose.md": doc({
+        ...shown,
+        items,
+        code: ["a line added above"],
+        codeEnd: ["below 1", "below 2", "below 3"],
+      }),
+    })
+    await waitText(page, "below 3")
+    await stays(page, "code line", "line 20", 60, "lines of code added below")
 
-test("Not a table, The block being read goes, The page's end: paragraphs, list items and lines of code stay", async () => {
-  const doc = (o: {
-    paragraphs?: Record<number, string | null>
-    items?: Record<number, string>
-    code?: string[]
-    codeEnd?: string[]
-    end?: string
-  }) =>
-    [
-      "# Prose",
-      ...Array.from({ length: 40 }, (_, i) =>
-        o.paragraphs?.[i + 1] === null ? "" : (o.paragraphs?.[i + 1] ?? `Paragraph ${i + 1}.`),
-      ).filter(Boolean),
-      Array.from({ length: 40 }, (_, i) => `- ${o.items?.[i + 1] ?? `Item ${i + 1}`}`).join("\n"),
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+    await page.waitForTimeout(100)
+    const end = await page.evaluate(() => scrollY)
+    write({
+      "reading/prose.md": doc({
+        ...shown,
+        items,
+        code: ["a line added above"],
+        codeEnd: ["below 1", "below 2", "below 3"],
+        end: "Text added at the end.",
+      }),
+    })
+    await waitText(page, "Text added at the end.")
+    assert.equal(
+      await page.evaluate(() => scrollY),
+      end,
+      "the page does not follow text added at its end",
+    )
+    await page.close()
+  }
+
+  {
+    const folder = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-reading-keys-")),
+    )
+    const after = Array.from({ length: 30 }, (_, i) => `After ${i + 1}.`)
+    const linked = (n: number) => (n % 10 === 0 ? `[spec](spec.md) ${n}` : `${n}`)
+    const rows = (edited = false) =>
       [
-        "```text",
-        ...(o.code ?? []),
-        ...Array.from({ length: 40 }, (_, i) => `line ${i + 1}`),
-        ...(o.codeEnd ?? []),
-        "```",
-      ].join("\n"),
-      ...Array.from({ length: 30 }, (_, i) => `After the code ${i + 1}.`),
-      ...(o.end ? [o.end] : []),
-    ].join("\n\n")
-  write({ "reading/prose.md": doc({}) })
-  const page = await open("reading/prose.md")
-  const p = ".markdown-body > p"
-  const li = ".markdown-body li"
+        "# Rows",
+        [
+          "| Row | Value |",
+          "|---|---|",
+          ...Array.from(
+            { length: 90 },
+            (_, i) =>
+              `| row-${i + 1} | ${edited && i === 39 ? "[spec](spec.md) edited" : linked(i + 1)} |`,
+          ),
+        ].join("\n"),
+        ...after,
+      ].join("\n\n")
+    const items = (gone = false) =>
+      [
+        "# Items",
+        Array.from({ length: 80 }, (_, i) =>
+          gone && i === 39 ? "" : `- Item ${i + 1}${(i + 1) % 10 === 0 ? " [spec](spec.md)" : ""}`,
+        )
+          .filter(Boolean)
+          .join("\n"),
+        ...after,
+      ].join("\n\n")
+    const pair = (moved = false, gone = false) =>
+      [
+        "# Pair",
+        [
+          "| Row | Value |",
+          "|---|---|",
+          ...Array.from({ length: 90 }, (_, i) =>
+            i === 39
+              ? `| row-40 | ${moved ? "[spec](other.md)" : "[spec](spec.md)"} |`
+              : `| row-${i + 1} | ${i === 79 ? "[spec](spec.md)" : i + 1} |`,
+          ),
+        ].join("\n"),
+        Array.from({ length: 80 }, (_, i) =>
+          gone && i === 39
+            ? ""
+            : `- Item ${i + 1}${i === 39 || i === 69 ? " [spec](spec.md)" : ""}`,
+        )
+          .filter(Boolean)
+          .join("\n"),
+        ...after,
+      ].join("\n\n")
+    const words = "The parent item's own words run on long enough to wrap across several lines. "
+    const nested = (grown = false) =>
+      [
+        "# Nested",
+        ...Array.from({ length: 20 }, (_, i) => `Before ${i + 1}.`),
+        [
+          `- ${words.repeat(4)}${grown ? words.repeat(4) : ""}`,
+          "  - child a",
+          "  - child b",
+          "- Another item",
+        ].join("\n"),
+        ...after,
+      ].join("\n\n")
+    const tall = "A paragraph long enough to fill several lines of the page as it is read. "
+    const prose = (rewritten = false) =>
+      [
+        "# Prose",
+        ...Array.from({ length: 20 }, (_, i) => `Before ${i + 1}.`),
+        rewritten
+          ? "Entirely other words now stand here, written over what was read before. ".repeat(8)
+          : tall.repeat(6),
+        ...after,
+      ].join("\n\n")
+    writeIn(folder, {
+      "keys/spec.md": "# Spec",
+      "keys/rows.md": rows(),
+      "keys/items.md": items(),
+      "keys/nested.md": nested(),
+      "keys/prose.md": prose(),
+      "keys/pair.md": pair(),
+    })
+    const served = await serveFolder(folder)
+    const page = async (urlPath: string) => {
+      const opened = await context.newPage()
+      await opened.goto(`${served.base}/${urlPath}`)
+      await opened.waitForSelector(".markdown-body > *")
+      await opened.waitForTimeout(500)
+      return opened
+    }
+    const firstTop = (opened: Page, selector: string) =>
+      opened.$eval(selector, (found) => found.getBoundingClientRect().top)
 
-  await readAt(page, p, "Paragraph 20.", 60)
-  write({ "reading/prose.md": doc({ paragraphs: { 5: "Paragraph 5, edited above." } }) })
-  await waitText(page, "edited above")
-  await stays(page, p, "Paragraph 20.", 60, "a paragraph above")
-  const grown = `Paragraph 20, read and edited ${"and grown ".repeat(80)}.`
-  write({
-    "reading/prose.md": doc({ paragraphs: { 5: "Paragraph 5, edited above.", 20: grown } }),
-  })
-  await waitText(page, "read and edited")
-  await stays(page, p, grown, 60, "the paragraph being read")
-  const before = (await topOf(page, p, "Paragraph 19.")) ?? 0
-  write({ "reading/prose.md": doc({ paragraphs: { 5: "Paragraph 5, edited above.", 20: null } }) })
-  await waitFor(async () => (await topOf(page, p, grown)) === null)
-  await page.waitForTimeout(100)
-  await stays(page, p, "Paragraph 19.", before, "the nearest block once the one read went")
+    try {
+      const table = await page("keys/rows.md")
+      await readAt(table, ".markdown-body td:first-child", "row-40", 40)
+      writeIn(folder, { "keys/rows.md": rows(true) })
+      await waitText(table, "spec edited")
+      await table.waitForTimeout(300)
+      await stays(table, ".markdown-body td:first-child", "row-40", 40, "a row sharing its link")
+      await table.close()
 
-  const shown = { paragraphs: { 5: "Paragraph 5, edited above.", 20: null } }
-  await readAt(page, li, "Item 20", 60)
-  write({
-    "reading/prose.md": doc({
-      ...shown,
-      items: { 5: "Item 5 edited", 20: "Item 20 edited", 30: `Item 30 ${"grown ".repeat(120)}` },
-    }),
-  })
-  await waitText(page, "Item 30 grown")
-  await stays(page, li, "Item 20 edited", 60, "list items above, at and below")
+      const list = await page("keys/items.md")
+      await readAt(list, ".markdown-body li", "Item 40 spec", 40)
+      const before = (await topOf(list, ".markdown-body li", "Item 39")) as number
+      writeIn(folder, { "keys/items.md": items(true) })
+      await waitFor(async () => (await topOf(list, ".markdown-body li", "Item 40 spec")) === null)
+      await list.waitForTimeout(300)
+      await stays(list, ".markdown-body li", "Item 39", before, "the item before one gone")
+      await list.close()
 
-  const items = { 5: "Item 5 edited", 20: "Item 20 edited", 30: `Item 30 ${"grown ".repeat(120)}` }
-  await readAt(page, "code line", "line 20", 60)
-  write({ "reading/prose.md": doc({ ...shown, items, code: ["a line added above"] }) })
-  await waitText(page, "a line added above")
-  await stays(page, "code line", "line 20", 60, "a line of code added above")
-  write({
-    "reading/prose.md": doc({
-      ...shown,
-      items,
-      code: ["a line added above"],
-      codeEnd: ["below 1", "below 2", "below 3"],
-    }),
-  })
-  await waitText(page, "below 3")
-  await stays(page, "code line", "line 20", 60, "lines of code added below")
+      const paired = await page("keys/pair.md")
+      await readAt(paired, ".markdown-body td:first-child", "row-40", 40)
+      writeIn(folder, { "keys/pair.md": pair(true) })
+      await waitFor(async () =>
+        paired.$$eval('.markdown-body a[href="other.md"]', (found) => found.length === 1),
+      )
+      await paired.waitForTimeout(300)
+      await stays(
+        paired,
+        ".markdown-body td:first-child",
+        "row-40",
+        40,
+        "a row whose link one other row shared",
+      )
+      await readAt(paired, ".markdown-body li", "Item 40 spec", 40)
+      const above = (await topOf(paired, ".markdown-body li", "Item 39")) as number
+      writeIn(folder, { "keys/pair.md": pair(true, true) })
+      await waitFor(async () => (await topOf(paired, ".markdown-body li", "Item 40 spec")) === null)
+      await paired.waitForTimeout(300)
+      await stays(
+        paired,
+        ".markdown-body li",
+        "Item 39",
+        above,
+        "the item before one gone whose link one other shared",
+      )
+      await paired.close()
 
-  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
-  await page.waitForTimeout(100)
-  const end = await page.evaluate(() => scrollY)
-  write({
-    "reading/prose.md": doc({
-      ...shown,
-      items,
-      code: ["a line added above"],
-      codeEnd: ["below 1", "below 2", "below 3"],
-      end: "Text added at the end.",
-    }),
-  })
-  await waitText(page, "Text added at the end.")
-  assert.equal(
-    await page.evaluate(() => scrollY),
-    end,
-    "the page does not follow text added at its end",
-  )
-  await page.close()
+      const parent = await page("keys/nested.md")
+      const item = ".markdown-body > ul > li"
+      await parent.mouse.move(700, 400)
+      await parent.mouse.wheel(0, 1)
+      await parent.evaluate((by) => scrollBy(0, by), (await firstTop(parent, item)) - 20)
+      await parent.waitForTimeout(100)
+      const held = await firstTop(parent, item)
+      writeIn(folder, { "keys/nested.md": nested(true) })
+      await waitFor(async () =>
+        parent.$eval(item, (found) => (found.textContent?.match(/own words/g) ?? []).length === 8),
+      )
+      await parent.waitForTimeout(300)
+      assert.ok(
+        Math.abs((await firstTop(parent, item)) - held) < 1,
+        `an item over a nested list moved from ${held} to ${await firstTop(parent, item)}`,
+      )
+      await parent.close()
+
+      const rewritten = await page("keys/prose.md")
+      const read = ".markdown-body > p:nth-of-type(21)"
+      const press = (title: string) =>
+        rewritten.$eval(`button[title="${title}"]`, (button) => (button as HTMLElement).click())
+      await rewritten.mouse.move(700, 400)
+      await rewritten.mouse.wheel(0, 1)
+      await rewritten.evaluate((by) => scrollBy(0, by), (await firstTop(rewritten, read)) + 20)
+      await rewritten.waitForTimeout(100)
+      const top = await firstTop(rewritten, read)
+      // Held while the file is parsed, so the page meets the rewritten paragraph with its new id.
+      await press("Suspend live updates in this tab")
+      writeIn(folder, { "keys/prose.md": prose(true) })
+      await rewritten.waitForTimeout(1500)
+      await press("Resume live updates in this tab")
+      await waitText(rewritten, "Entirely other words")
+      await rewritten.waitForTimeout(500)
+      assert.ok(
+        Math.abs((await firstTop(rewritten, read)) - top) < 1,
+        `a rewritten paragraph moved from ${top} to ${await firstTop(rewritten, read)}`,
+      )
+      await rewritten.close()
+    } finally {
+      served.stop()
+      fs.rmSync(folder, { recursive: true, force: true })
+    }
+  }
 })
 
-test("Every page: a data page, a folder listing and health keep what is read through a live change", async () => {
+test("every page keeps what is read through a live change: a data page, sorted too, a folder listing, health, repeated lines of code, a row edited as one is added above it and an embed's data", async () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-reading-")))
   writeIn(folder, {
     "reading/data/records.csv": [
@@ -803,336 +941,269 @@ test("Every page: a data page, a folder listing and health keep what is read thr
     served.stop()
     fs.rmSync(folder, { recursive: true, force: true })
   }
-})
 
-test("A sorted data page, Repeated code lines, A row edited as one is added above, An embed's data, A health kind added above: what is read stays in each", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-reading-more-")))
-  const records = (changed = "") =>
-    [
-      "name,value",
-      ...Array.from({ length: 400 }, (_, i) =>
-        i === 4 && changed ? `rec-5,${changed}` : `rec-${i + 1},${(i * 37) % 400}`,
-      ),
-    ].join("\n")
-  const code = (added: string[] = []) =>
-    [
-      "# Code",
+  {
+    const folder = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-reading-more-")),
+    )
+    const records = (changed = "") =>
       [
-        "```text",
-        ...added,
-        ...Array.from({ length: 40 }, (_, i) => [`step ${i + 1}`, ""]).flat(),
-        "```",
-      ].join("\n"),
-      ...Array.from({ length: 30 }, (_, i) => `After ${i + 1}.`),
-    ].join("\n\n")
-  const rows = (inserted = false, edited = false) =>
-    [
-      "# Rows",
+        "name,value",
+        ...Array.from({ length: 400 }, (_, i) =>
+          i === 4 && changed ? `rec-5,${changed}` : `rec-${i + 1},${(i * 37) % 400}`,
+        ),
+      ].join("\n")
+    const code = (added: string[] = []) =>
       [
-        "| Row | Value |",
-        "|---|---|",
-        ...Array.from({ length: 60 }, (_, i) => [
-          ...(inserted && i === 10 ? ["| inserted | above |"] : []),
-          `| row-${i + 1} | ${edited && i === 29 ? "read and edited" : `value ${i + 1}`} |`,
-        ]).flat(),
-      ].join("\n"),
-      ...Array.from({ length: 30 }, (_, i) => `After ${i + 1}.`),
-    ].join("\n\n")
-  const embedded = (extra: string[] = []) =>
-    ["name,n", ...extra, ...Array.from({ length: 60 }, (_, i) => `e-${i + 1},${i}`)].join("\n")
-  writeIn(folder, {
-    "reading/records.csv": records(),
-    "reading/code.md": code(),
-    "reading/rows.md": rows(),
-    "reading/embedded.csv": embedded(),
-    "reading/embeds.md": [
-      "# Embeds",
-      ...Array.from({ length: 10 }, (_, i) => `Before ${i + 1}.`),
-      "{table: embedded.csv}",
-      ...Array.from({ length: 30 }, (_, i) => `After ${i + 1}.`),
-    ].join("\n\n"),
-    ...Object.fromEntries(
-      Array.from({ length: 70 }, (_, i) => [
-        `reading/broken/doc-${i + 20}.md`,
-        `# Doc ${i + 20}\n\n{include: missing-${i + 20}.md}`,
-      ]),
-    ),
-  })
-  const served = await serveFolder(folder)
-  const page = async (urlPath: string) => {
-    const opened = await context.newPage()
-    await opened.goto(`${served.base}/${urlPath}`)
-    await opened.waitForSelector(".markdown-body > *")
-    await opened.waitForTimeout(500)
-    return opened
-  }
-
-  try {
-    const data = await page("reading/records.csv")
-    await data.$eval(".data-more-rows button", (more) => (more as HTMLElement).click())
-    await waitFor(async () => (await topOf(data, ".markdown-body td", "rec-300")) !== null)
-    await data.evaluate(() =>
-      (
-        [...document.querySelectorAll(".markdown-body table thead th")].find((cell) =>
-          cell.textContent?.includes("value"),
-        ) as HTMLElement
-      ).click(),
-    )
-    await waitFor(async () =>
-      data.evaluate(
-        () =>
-          document.querySelector(".markdown-body table tbody tr td:nth-child(2)")?.textContent ===
-          "0",
-      ),
-    )
-    await data.waitForTimeout(300)
-    const sorted = await data.$$eval(".markdown-body table tbody tr td:first-child", (cells) =>
-      cells.map((cell) => cell.textContent ?? ""),
-    )
-    const readRecord = sorted[150]
-    await readAt(data, ".markdown-body td", readRecord, 60)
-    writeIn(folder, { "reading/records.csv": records("0.5") })
-    await waitFor(async () => (await topOf(data, ".markdown-body td", "0.5")) !== null)
-    await data.waitForTimeout(500)
-    await stays(data, ".markdown-body td", readRecord, 60, "a sorted data page")
-    await data.close()
-
-    const lines = await page("reading/code.md")
-    await readAt(lines, "code line", "step 20", 20)
-    writeIn(folder, { "reading/code.md": code(["a line added above"]) })
-    await waitText(lines, "a line added above")
-    await stays(lines, "code line", "step 20", 20, "a blank line of code")
-    await lines.close()
-
-    const table = await page("reading/rows.md")
-    await readAt(table, ".markdown-body td:first-child", "row-30", 40)
-    writeIn(folder, { "reading/rows.md": rows(true, true) })
-    await waitText(table, "read and edited")
-    await stays(
-      table,
-      ".markdown-body td:first-child",
-      "row-30",
-      40,
-      "a row edited as one is added",
-    )
-    await table.close()
-
-    const embeds = await page("reading/embeds.md")
-    await embeds.waitForSelector(".embed-table table td")
-    await readAt(embeds, ".markdown-body td", "e-30", 40)
-    writeIn(folder, { "reading/embedded.csv": embedded(["e-new-1,100", "e-new-2,101"]) })
-    await waitFor(async () => (await topOf(embeds, ".markdown-body td", "e-new-1")) !== null)
-    await embeds.waitForTimeout(300)
-    await stays(embeds, ".markdown-body td", "e-30", 40, "a row of an embed")
-    await embeds.close()
-
-    const health = await page("?health")
-    const entry = ".markdown-body .health-include li"
-    await health.waitForFunction(() =>
-      document.querySelector(".markdown-body .health-include")?.textContent?.includes("doc-49"),
-    )
-    await health.evaluate(() => {
-      for (const details of document.querySelectorAll("details")) {
-        ;(details as HTMLDetailsElement).open = true
-      }
-    })
-    const named = await health.$$eval(entry, (entries) =>
-      entries.map((found) => found.textContent?.trim() ?? ""),
-    )
-    const read = named.find((text) => text.includes("doc-40")) as string
-    await readAt(health, entry, read, 60)
+        "# Code",
+        [
+          "```text",
+          ...added,
+          ...Array.from({ length: 40 }, (_, i) => [`step ${i + 1}`, ""]).flat(),
+          "```",
+        ].join("\n"),
+        ...Array.from({ length: 30 }, (_, i) => `After ${i + 1}.`),
+      ].join("\n\n")
+    const rows = (inserted = false, edited = false) =>
+      [
+        "# Rows",
+        [
+          "| Row | Value |",
+          "|---|---|",
+          ...Array.from({ length: 60 }, (_, i) => [
+            ...(inserted && i === 10 ? ["| inserted | above |"] : []),
+            `| row-${i + 1} | ${edited && i === 29 ? "read and edited" : `value ${i + 1}`} |`,
+          ]).flat(),
+        ].join("\n"),
+        ...Array.from({ length: 30 }, (_, i) => `After ${i + 1}.`),
+      ].join("\n\n")
+    const embedded = (extra: string[] = []) =>
+      ["name,n", ...extra, ...Array.from({ length: 60 }, (_, i) => `e-${i + 1},${i}`)].join("\n")
     writeIn(folder, {
-      "reading/broken/doc-21.md":
-        "# Doc 21\n\n{include: missing-21.md}\n\n{include: also-gone.md}\n\n[gone](nowhere.md)",
+      "reading/records.csv": records(),
+      "reading/code.md": code(),
+      "reading/rows.md": rows(),
+      "reading/embedded.csv": embedded(),
+      "reading/embeds.md": [
+        "# Embeds",
+        ...Array.from({ length: 10 }, (_, i) => `Before ${i + 1}.`),
+        "{table: embedded.csv}",
+        ...Array.from({ length: 30 }, (_, i) => `After ${i + 1}.`),
+      ].join("\n\n"),
+      ...Object.fromEntries(
+        Array.from({ length: 70 }, (_, i) => [
+          `reading/broken/doc-${i + 20}.md`,
+          `# Doc ${i + 20}\n\n{include: missing-${i + 20}.md}`,
+        ]),
+      ),
     })
-    await health.waitForFunction(() =>
-      document.querySelector(".markdown-body .health-link")?.textContent?.includes("nowhere"),
-    )
-    await health.waitForTimeout(300)
-    await stays(health, entry, read, 60, "health, a kind added above")
-    await health.close()
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
+    const served = await serveFolder(folder)
+    const page = async (urlPath: string) => {
+      const opened = await context.newPage()
+      await opened.goto(`${served.base}/${urlPath}`)
+      await opened.waitForSelector(".markdown-body > *")
+      await opened.waitForTimeout(500)
+      return opened
+    }
+
+    try {
+      const data = await page("reading/records.csv")
+      await data.$eval(".data-more-rows button", (more) => (more as HTMLElement).click())
+      await waitFor(async () => (await topOf(data, ".markdown-body td", "rec-300")) !== null)
+      await data.evaluate(() =>
+        (
+          [...document.querySelectorAll(".markdown-body table thead th")].find((cell) =>
+            cell.textContent?.includes("value"),
+          ) as HTMLElement
+        ).click(),
+      )
+      await waitFor(async () =>
+        data.evaluate(
+          () =>
+            document.querySelector(".markdown-body table tbody tr td:nth-child(2)")?.textContent ===
+            "0",
+        ),
+      )
+      await data.waitForTimeout(300)
+      const sorted = await data.$$eval(".markdown-body table tbody tr td:first-child", (cells) =>
+        cells.map((cell) => cell.textContent ?? ""),
+      )
+      const readRecord = sorted[150]
+      await readAt(data, ".markdown-body td", readRecord, 60)
+      writeIn(folder, { "reading/records.csv": records("0.5") })
+      await waitFor(async () => (await topOf(data, ".markdown-body td", "0.5")) !== null)
+      await data.waitForTimeout(500)
+      await stays(data, ".markdown-body td", readRecord, 60, "a sorted data page")
+      await data.close()
+
+      const lines = await page("reading/code.md")
+      await readAt(lines, "code line", "step 20", 20)
+      writeIn(folder, { "reading/code.md": code(["a line added above"]) })
+      await waitText(lines, "a line added above")
+      await stays(lines, "code line", "step 20", 20, "a blank line of code")
+      await lines.close()
+
+      const table = await page("reading/rows.md")
+      await readAt(table, ".markdown-body td:first-child", "row-30", 40)
+      writeIn(folder, { "reading/rows.md": rows(true, true) })
+      await waitText(table, "read and edited")
+      await stays(
+        table,
+        ".markdown-body td:first-child",
+        "row-30",
+        40,
+        "a row edited as one is added",
+      )
+      await table.close()
+
+      const embeds = await page("reading/embeds.md")
+      await embeds.waitForSelector(".embed-table table td")
+      await readAt(embeds, ".markdown-body td", "e-30", 40)
+      writeIn(folder, { "reading/embedded.csv": embedded(["e-new-1,100", "e-new-2,101"]) })
+      await waitFor(async () => (await topOf(embeds, ".markdown-body td", "e-new-1")) !== null)
+      await embeds.waitForTimeout(300)
+      await stays(embeds, ".markdown-body td", "e-30", 40, "a row of an embed")
+      await embeds.close()
+
+      const health = await page("?health")
+      const entry = ".markdown-body .health-include li"
+      await health.waitForFunction(() =>
+        document.querySelector(".markdown-body .health-include")?.textContent?.includes("doc-49"),
+      )
+      await health.evaluate(() => {
+        for (const details of document.querySelectorAll("details")) {
+          ;(details as HTMLDetailsElement).open = true
+        }
+      })
+      const named = await health.$$eval(entry, (entries) =>
+        entries.map((found) => found.textContent?.trim() ?? ""),
+      )
+      const read = named.find((text) => text.includes("doc-40")) as string
+      await readAt(health, entry, read, 60)
+      writeIn(folder, {
+        "reading/broken/doc-21.md":
+          "# Doc 21\n\n{include: missing-21.md}\n\n{include: also-gone.md}\n\n[gone](nowhere.md)",
+      })
+      await health.waitForFunction(() =>
+        document.querySelector(".markdown-body .health-link")?.textContent?.includes("nowhere"),
+      )
+      await health.waitForTimeout(300)
+      await stays(health, entry, read, 60, "health, a kind added above")
+      await health.close()
+    } finally {
+      served.stop()
+      fs.rmSync(folder, { recursive: true, force: true })
+    }
   }
 })
 
-test("Rows sharing a link, An item sharing a link goes, An item over a nested list, A rewritten paragraph: what is read stays in each", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-reading-keys-")))
-  const after = Array.from({ length: 30 }, (_, i) => `After ${i + 1}.`)
-  const linked = (n: number) => (n % 10 === 0 ? `[spec](spec.md) ${n}` : `${n}`)
-  const rows = (edited = false) =>
-    [
-      "# Rows",
-      [
-        "| Row | Value |",
-        "|---|---|",
-        ...Array.from(
-          { length: 90 },
-          (_, i) =>
-            `| row-${i + 1} | ${edited && i === 39 ? "[spec](spec.md) edited" : linked(i + 1)} |`,
-        ),
-      ].join("\n"),
-      ...after,
-    ].join("\n\n")
-  const items = (gone = false) =>
-    [
-      "# Items",
-      Array.from({ length: 80 }, (_, i) =>
-        gone && i === 39 ? "" : `- Item ${i + 1}${(i + 1) % 10 === 0 ? " [spec](spec.md)" : ""}`,
+test("an open page, its embeds, a query and an include follow what happens to the folders above them: a parent renamed away, a folder swapped by renames, a link pointed elsewhere; a page never follows an earlier document's move", async () => {
+  writeIn(root, { "projects/alpha/docs/plan.md": "# Plan\n\nAlpha's plan.\n" })
+  const plan = await open("projects/alpha/docs/plan.md")
+  fs.renameSync(path.join(root, "projects/alpha"), path.join(root, "projects/beta"))
+  await plan.waitForURL(`${base}/projects/beta/docs/plan.md`, { timeout: 3000 })
+  await waitText(plan, "Alpha's plan.")
+  assert.equal(
+    await plan.evaluate(() => document.documentElement.classList.contains("missing")),
+    false,
+  )
+  await plan.close()
+
+  writeIn(root, { "moves/first.md": "# First\n\nThe first one.\n" })
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  fs.renameSync(path.join(root, "moves/first.md"), path.join(root, "moves/second.md"))
+  await new Promise((resolve) => setTimeout(resolve, 1000))
+  writeIn(root, { "moves/first.md": "# Another\n\nA different one.\n" })
+  const other = await open("moves/first.md")
+  fs.rmSync(path.join(root, "moves/first.md"))
+  await other.waitForFunction(() => document.documentElement.classList.contains("missing"))
+  await other.waitForTimeout(1000)
+  assert.equal(new URL(other.url()).pathname, "/moves/first.md")
+  await other.close()
+
+  {
+    writeIn(root, {
+      "linked/v1/notes.md": "# Linked\n\nVersion one.\n",
+      "linked/v2/notes.md": "# Linked\n\nVersion two.\n",
+    })
+    fs.symlinkSync("v1", path.join(root, "linked/current"))
+    const linked = await openData("linked/current/notes.md")
+    fs.rmSync(path.join(root, "linked/current"))
+    fs.symlinkSync("v2", path.join(root, "linked/current"))
+    await waitText(linked, "Version two.")
+    write({ "linked/v2/notes.md": "# Linked\n\nVersion two, edited.\n" })
+    await waitText(linked, "Version two, edited.")
+    await linked.close()
+
+    writeIn(root, {
+      "linked/page.md":
+        "# Page\n\nValue {value: current/d.csv#0.x} here.\n\nQuery {value: #q#0.x} done, {value: #p#0.n} files.\n\n```sql query q\nselect x from '../shelf/current/d.csv'\n```\n\n```sql query p\nselect count(*) as n from '../shelf/current/*.csv'\n```\n\n{include: ../shelf/current/part.md}\n",
+      "linked/v1/d.csv": "x\n1\n",
+      "linked/v2/d.csv": "x\n2\n",
+      "shelf/v1/part.md": "Part one.\n",
+      "shelf/v2/part.md": "Part two.\n",
+      "shelf/v1/d.csv": "x\n1\n",
+      "shelf/v2/d.csv": "x\n2\n",
+      "shelf/v2/e.csv": "x\n3\n",
+    })
+    fs.rmSync(path.join(root, "linked/current"))
+    fs.symlinkSync("v1", path.join(root, "linked/current"))
+    fs.symlinkSync("v1", path.join(root, "shelf/current"))
+    const page = await open("linked/page.md")
+    const values = () =>
+      page.evaluate(() =>
+        ["current/d.csv#0.x", "#q#0.x", "#p#0.n"]
+          .map((ref) => document.querySelector(`.embed-value[data-ref="${ref}"]`)?.textContent)
+          .join(" "),
       )
-        .filter(Boolean)
-        .join("\n"),
-      ...after,
-    ].join("\n\n")
-  const pair = (moved = false, gone = false) =>
-    [
-      "# Pair",
-      [
-        "| Row | Value |",
-        "|---|---|",
-        ...Array.from({ length: 90 }, (_, i) =>
-          i === 39
-            ? `| row-40 | ${moved ? "[spec](other.md)" : "[spec](spec.md)"} |`
-            : `| row-${i + 1} | ${i === 79 ? "[spec](spec.md)" : i + 1} |`,
-        ),
-      ].join("\n"),
-      Array.from({ length: 80 }, (_, i) =>
-        gone && i === 39 ? "" : `- Item ${i + 1}${i === 39 || i === 69 ? " [spec](spec.md)" : ""}`,
-      )
-        .filter(Boolean)
-        .join("\n"),
-      ...after,
-    ].join("\n\n")
-  const words = "The parent item's own words run on long enough to wrap across several lines. "
-  const nested = (grown = false) =>
-    [
-      "# Nested",
-      ...Array.from({ length: 20 }, (_, i) => `Before ${i + 1}.`),
-      [
-        `- ${words.repeat(4)}${grown ? words.repeat(4) : ""}`,
-        "  - child a",
-        "  - child b",
-        "- Another item",
-      ].join("\n"),
-      ...after,
-    ].join("\n\n")
-  const tall = "A paragraph long enough to fill several lines of the page as it is read. "
-  const prose = (rewritten = false) =>
-    [
-      "# Prose",
-      ...Array.from({ length: 20 }, (_, i) => `Before ${i + 1}.`),
-      rewritten
-        ? "Entirely other words now stand here, written over what was read before. ".repeat(8)
-        : tall.repeat(6),
-      ...after,
-    ].join("\n\n")
-  writeIn(folder, {
-    "keys/spec.md": "# Spec",
-    "keys/rows.md": rows(),
-    "keys/items.md": items(),
-    "keys/nested.md": nested(),
-    "keys/prose.md": prose(),
-    "keys/pair.md": pair(),
-  })
-  const served = await serveFolder(folder)
-  const page = async (urlPath: string) => {
-    const opened = await context.newPage()
-    await opened.goto(`${served.base}/${urlPath}`)
-    await opened.waitForSelector(".markdown-body > *")
-    await opened.waitForTimeout(500)
-    return opened
+    await waitFor(async () => (await values()) === "1 1 1")
+    await waitText(page, "Part one.")
+    fs.rmSync(path.join(root, "linked/current"))
+    fs.symlinkSync("v2", path.join(root, "linked/current"))
+    await waitFor(async () => (await values()) === "2 1 1")
+    await page.waitForTimeout(500)
+    fs.rmSync(path.join(root, "shelf/current"))
+    fs.symlinkSync("v2", path.join(root, "shelf/current"))
+    await waitFor(async () => (await values()) === "2 2 2")
+    await waitText(page, "Part two.")
+    await page.close()
   }
-  const firstTop = (opened: Page, selector: string) =>
-    opened.$eval(selector, (found) => found.getBoundingClientRect().top)
 
-  try {
-    const table = await page("keys/rows.md")
-    await readAt(table, ".markdown-body td:first-child", "row-40", 40)
-    writeIn(folder, { "keys/rows.md": rows(true) })
-    await waitText(table, "spec edited")
-    await table.waitForTimeout(300)
-    await stays(table, ".markdown-body td:first-child", "row-40", 40, "a row sharing its link")
-    await table.close()
+  {
+    writeIn(root, { ".notes/page.md": "# Notes\n\nFirst note.\n" })
+    const notes = await openData(".notes/page.md")
+    writeIn(root, { ".notes-next/page.md": "# Notes\n\nMade again.\n" })
+    fs.renameSync(path.join(root, ".notes"), path.join(root, ".notes-old"))
+    fs.renameSync(path.join(root, ".notes-next"), path.join(root, ".notes"))
+    await waitText(notes, "Made again.")
+    await notes.waitForTimeout(500)
+    write({ ".notes/page.md": "# Notes\n\nSaved after.\n" })
+    await waitText(notes, "Saved after.")
+    await notes.close()
 
-    const list = await page("keys/items.md")
-    await readAt(list, ".markdown-body li", "Item 40 spec", 40)
-    const before = (await topOf(list, ".markdown-body li", "Item 39")) as number
-    writeIn(folder, { "keys/items.md": items(true) })
-    await waitFor(async () => (await topOf(list, ".markdown-body li", "Item 40 spec")) === null)
-    await list.waitForTimeout(300)
-    await stays(list, ".markdown-body li", "Item 39", before, "the item before one gone")
-    await list.close()
+    writeIn(root, { ".stack/sub/page.md": "# Stack\n\nFirst stack.\n" })
+    const stack = await openData(".stack/sub/page.md")
+    writeIn(root, { ".stack-next/sub/page.md": "# Stack\n\nStacked again.\n" })
+    fs.renameSync(path.join(root, ".stack"), path.join(root, ".stack-old"))
+    fs.renameSync(path.join(root, ".stack-next"), path.join(root, ".stack"))
+    await waitText(stack, "Stacked again.")
+    await stack.waitForTimeout(500)
+    write({ ".stack/sub/page.md": "# Stack\n\nSaved deeper.\n" })
+    await waitText(stack, "Saved deeper.")
+    await stack.close()
+  }
 
-    const paired = await page("keys/pair.md")
-    await readAt(paired, ".markdown-body td:first-child", "row-40", 40)
-    writeIn(folder, { "keys/pair.md": pair(true) })
-    await waitFor(async () =>
-      paired.$$eval('.markdown-body a[href="other.md"]', (found) => found.length === 1),
-    )
-    await paired.waitForTimeout(300)
-    await stays(
-      paired,
-      ".markdown-body td:first-child",
-      "row-40",
-      40,
-      "a row whose link one other row shared",
-    )
-    await readAt(paired, ".markdown-body li", "Item 40 spec", 40)
-    const above = (await topOf(paired, ".markdown-body li", "Item 39")) as number
-    writeIn(folder, { "keys/pair.md": pair(true, true) })
-    await waitFor(async () => (await topOf(paired, ".markdown-body li", "Item 40 spec")) === null)
-    await paired.waitForTimeout(300)
-    await stays(
-      paired,
-      ".markdown-body li",
-      "Item 39",
-      above,
-      "the item before one gone whose link one other shared",
-    )
-    await paired.close()
-
-    const parent = await page("keys/nested.md")
-    const item = ".markdown-body > ul > li"
-    await parent.mouse.move(700, 400)
-    await parent.mouse.wheel(0, 1)
-    await parent.evaluate((by) => scrollBy(0, by), (await firstTop(parent, item)) - 20)
-    await parent.waitForTimeout(100)
-    const held = await firstTop(parent, item)
-    writeIn(folder, { "keys/nested.md": nested(true) })
-    await waitFor(async () =>
-      parent.$eval(item, (found) => (found.textContent?.match(/own words/g) ?? []).length === 8),
-    )
-    await parent.waitForTimeout(300)
-    assert.ok(
-      Math.abs((await firstTop(parent, item)) - held) < 1,
-      `an item over a nested list moved from ${held} to ${await firstTop(parent, item)}`,
-    )
-    await parent.close()
-
-    const rewritten = await page("keys/prose.md")
-    const read = ".markdown-body > p:nth-of-type(21)"
-    const press = (title: string) =>
-      rewritten.$eval(`button[title="${title}"]`, (button) => (button as HTMLElement).click())
-    await rewritten.mouse.move(700, 400)
-    await rewritten.mouse.wheel(0, 1)
-    await rewritten.evaluate((by) => scrollBy(0, by), (await firstTop(rewritten, read)) + 20)
-    await rewritten.waitForTimeout(100)
-    const top = await firstTop(rewritten, read)
-    // Held while the file is parsed, so the page meets the rewritten paragraph with its new id.
-    await press("Suspend live updates in this tab")
-    writeIn(folder, { "keys/prose.md": prose(true) })
-    await rewritten.waitForTimeout(1500)
-    await press("Resume live updates in this tab")
-    await waitText(rewritten, "Entirely other words")
-    await rewritten.waitForTimeout(500)
-    assert.ok(
-      Math.abs((await firstTop(rewritten, read)) - top) < 1,
-      `a rewritten paragraph moved from ${top} to ${await firstTop(rewritten, read)}`,
-    )
-    await rewritten.close()
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
+  {
+    writeIn(root, {
+      "report/page.md": "# Report\n\nValue {value: runs/2026/data/d.csv#0.x} here.\n",
+      "report/runs/2026/data/d.csv": "x\n1\n",
+    })
+    const report = await open("report/page.md")
+    await report.waitForFunction(() => document.querySelector(".embed-value")?.textContent === "1")
+    fs.renameSync(path.join(root, "report/runs/2026"), path.join(root, "report/runs/2025"))
+    await report.waitForSelector(".embed-value.embed-missing")
+    writeIn(root, { "report/runs/2026/data/d.csv": "x\n2\n" })
+    await report.waitForFunction(() => document.querySelector(".embed-value")?.textContent === "2")
+    await report.close()
   }
 })

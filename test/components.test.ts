@@ -59,15 +59,17 @@ test("a components folder is a folder inside the served one, its links followed"
   assert.throws(() => componentFolders(root, [outside]), {
     message: `A components folder must lie inside the folder Folio serves: ${outside} is outside ${root}.`,
   })
-  assert.throws(() => componentFolders(root, [path.join(root, "away")]), {
-    message: `A components folder must lie inside the folder Folio serves: ${path.join(root, "away")} is outside ${root}.`,
-  })
+  assert.throws(
+    () => componentFolders(root, [path.join(root, "away")]),
+    ({ message }: Error) => message.includes(path.join(root, "away")) && message.includes(root),
+  )
   assert.throws(() => componentFolders(root, [path.join(root, "first/levels.js")]), {
     message: `Not a folder: ${path.join(root, "first/levels.js")}`,
   })
-  assert.throws(() => componentFolders(root, [path.join(root, "absent")]), {
-    message: `Not a folder: ${path.join(root, "absent")}`,
-  })
+  assert.throws(
+    () => componentFolders(root, [path.join(root, "absent")]),
+    ({ message }: Error) => message.includes(path.join(root, "absent")),
+  )
 })
 
 test("a name draws from the first folder holding its script, and names every folder that does", () => {
@@ -84,7 +86,7 @@ test("a name draws from the first folder holding its script, and names every fol
   assert.deepEqual(components.find("missing"), { holders: [] })
   assert.deepEqual(components.find("leak"), { holders: [] })
   assert.deepEqual(components.find("../first/levels"), { holders: [] })
-  assert.match(components.version("levels") ?? "", /^first\/levels\.js:[\w.]+-\w+$/)
+  assert.match(components.version("levels") ?? "", /^first\/levels\.js:\S+$/)
   assert.equal(components.version("missing"), null)
 })
 

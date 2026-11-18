@@ -13,7 +13,7 @@ folio --version
 |---|---|---|
 | `FOLDER` | the current directory | The folder to serve, check or edit. A folder named `mcp`, `check` or `lsp` is given as `./mcp`, `./check` or `./lsp` |
 | `FOLIO` | none | For `mcp`, the Folio to read: its address on this machine - `localhost:8641`, `http://localhost:8641/`, any page's address on it - or the path of a unix socket it serves on, as `--port` or `--socket` would give it. An empty one, as the Claude Code plugin passes while its Folio setting is unset, is none. A folder, an address on another host or one not over http is refused |
-| `--port N`, `--port=N`, `-p N` | `8640` | The port, 1 to 65535. Serving without it, Folio moves past a taken 8640 to the next free port above it - unless a Folio on a port it passes already serves the folder, which Folio names before it exits 1. A port given is never left for another. `check` and `mcp` given no port, socket or Folio ask the Folio serving their folder, wherever it serves - see below |
+| `--port N`, `--port=N`, `-p N` | `8640` | The port, 1 to 65535. Serving without it, Folio moves past a taken 8640 to the next free port above it. Either way, a folder another running Folio serves is not served again: Folio names that Folio's address and exits 1. A port given is never left for another. `check` and `mcp` given no port, socket or Folio ask the Folio serving their folder, wherever it serves - see below |
 | `--socket PATH` | none | Also serve on a unix socket at that path - given again, on several, which only its owner may open - for a client that cannot reach the port, such as a container sharing the folder. A socket left by a Folio no longer running is replaced; the socket goes when Folio stops |
 | `--components PATH` | none | A folder inside `FOLDER` whose scripts draw component fences - given again, several, the first holding a name drawing it; see [Components](components.md). `check`, when no Folio serves the folder, and `lsp` check component fences against the folders given; `mcp` takes none |
 | `--verbose` | off | Also print every request and every update sent to a tab |
@@ -34,4 +34,4 @@ Folio prints `Folio serving <folder>`, then `at http://localhost:<port>/` - foll
 | `Not a folder: <path>`, for a folder or a components folder that does not exist or is not a folder | 2 |
 | `A components folder must lie inside the folder Folio serves: <path> is outside <folder>.`, for a components folder, its links followed, outside the served folder | 2 |
 | `Port N is already in use.`, or a socket path in use or holding something else | 1 |
-| `<folder> is already served at http://localhost:<port>/`, serving without `--port` when a Folio on 8640 or a taken port after it serves the folder; `No port is free from 8640 up.` | 1 |
+| `<folder> is already served at http://localhost:<port>/`, when another running Folio serves the folder, with `--port` or without; `No port is free from 8640 up.` | 1 |

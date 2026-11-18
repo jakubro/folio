@@ -6,13 +6,16 @@ import os from "node:os"
 import path from "node:path"
 import GithubSlugger from "github-slugger"
 import { type Block, titleOf, versionOf } from "./blocks.ts"
+import { DECLARATION } from "./conventions.ts"
 import { guarded } from "./failures.ts"
 import {
   isDocument,
   isPruned,
   linkTarget,
+  readRegularText,
   renderable,
   renderableFiles,
+  statOf,
   subfolders,
 } from "./files.ts"
 import { History } from "./history.ts"
@@ -20,6 +23,7 @@ import type { Log } from "./http.ts"
 import type { Instance } from "./includes.ts"
 import { type Indexer, IndexerDown } from "./indexer.ts"
 import { Reads } from "./reads.ts"
+import { storeFailed, storeWrote } from "./store.ts"
 import { readTime, writers } from "./writers.ts"
 
 interface Document {
@@ -63,6 +67,8 @@ const EXCERPT = 100
 const SWEEP_MS = 86_400_000
 const SWEEP_DELAY_MS = 60_000
 const GONE_KEPT = 500
+const MOVES_KEPT = 10_000
+const APART_KEPT = 1000
 const MOVE_MS = 10_000
 
 /** Name the folder that keeps a served folder's model, under the user's state directory. */
@@ -107,7 +113,11 @@ export class Model {
   readonly #unindexed = new Map<string, Document["kind"]>()
   readonly #byHash = new Map<string, Set<string>>()
   readonly #removed = new Map<string, { document: Document; at: number }>()
+  #forgetting: NodeJS.Timeout | undefined
   #kept = new Map<string, Document>()
+  #unreached: Map<string, Document> | undefined
+  readonly #moves = new Map<string, { to: string; at: number }>()
+  readonly #madeAt = new Map<string, number>()
   readonly #retryMs: number
   #downUntil = 0
   #timer: NodeJS.Timeout | undefined
@@ -143,8 +153,10 @@ export class Model {
       const stored = await this.#load()
       await this.reads.load()
       this.#kept = new Map([...stored.values()].map((document) => [document.hash, document]))
+      this.#unreached = stored.size > 0 ? stored : undefined
       await this.#scan(this.#root, stored)
       this.#kept.clear()
+      this.#unreached = undefined
 
       for (const document of stored.values()) {
         await this.#persist(document.path)
@@ -164,6 +176,7 @@ export class Model {
     clearTimeout(this.#sweeping)
     clearInterval(this.#sweeping)
     clearTimeout(this.#retry)
+    clearTimeout(this.#forgetting)
 
     for (const watcher of this.#watches.values()) {
       watcher.close()
@@ -205,10 +218,11 @@ export class Model {
     const target = urlPath.split("/").some(isPruned) ? renderable(this.#root, urlPath) : undefined
 
     if (!target || !isDocument(target.kind)) {
+      this.#apart.delete(urlPath)
       return
     }
 
-    const text = fs.readFileSync(target.file, "utf8")
+    const text = readRegularText(target.file)
     const version = hash(text)
     const previous = this.#apart.get(urlPath)
 
@@ -224,8 +238,7 @@ export class Model {
       }
 
       this.log(`model: cannot index ${urlPath}: ${(error as Error).message}`)
-      this.#apart.set(
-        urlPath,
+      this.#keepApart(
         this.#dated({ path: urlPath, kind: target.kind, hash: version, blocks: [] }, previous),
       )
     }
@@ -343,6 +356,44 @@ export class Model {
     return held?.hash === hash(text) ? held.blocks : undefined
   }
 
+  /** Where a document seen moving since Folio started is held now, after every later move. */
+  movedTo(urlPath: string): string | undefined {
+    const first = this.#moves.get(urlPath)
+
+    // A document made at the address since then is another's; each later step is a move made after arriving.
+    if (!first || first.at <= (this.#madeAt.get(urlPath) ?? Number.NEGATIVE_INFINITY)) {
+      return undefined
+    }
+
+    const passed = new Set([urlPath])
+    let step = first
+
+    for (let next = this.#moves.get(step.to); next !== undefined; next = this.#moves.get(step.to)) {
+      if (next.at < step.at || passed.has(step.to)) {
+        break
+      }
+
+      passed.add(step.to)
+      step = next
+    }
+
+    return this.#documents.has(step.to) ? step.to : undefined
+  }
+
+  /** Read a document's folder again now, for a change landing where no watch of the model hears it. */
+  reread(urlPath: string): void {
+    this.#heard(path.dirname(path.join(this.#root, urlPath)))
+  }
+
+  /** Documents held plus, during the walk, those kept from the last run not yet reached; undefined if none. */
+  knownPaths(): string[] | undefined {
+    if (this.#ready) {
+      return this.paths()
+    }
+
+    return this.#unreached && [...new Set([...this.#documents.keys(), ...this.#unreached.keys()])]
+  }
+
   paths(): string[] {
     return [...this.#documents.keys()]
   }
@@ -409,12 +460,18 @@ export class Model {
     await turn()
     this.#watch(dir)
 
-    for (const { name, kind } of renderableFiles(this.#root, dir)) {
+    const files = renderableFiles(this.#root, dir)
+    const declarationsFirst = (name: string) => Number(name !== DECLARATION)
+
+    // Declarations first, so a document answers its kind from the moment it is read.
+    for (const { name, kind } of files.sort(
+      (a, b) => declarationsFirst(a.name) - declarationsFirst(b.name),
+    )) {
       if (isDocument(kind)) {
         const urlPath = this.#urlPath(path.join(dir, name))
         const previous = this.#documents.get(urlPath) ?? stored.get(urlPath)
-        stored.delete(urlPath)
         await this.#index(urlPath, kind, previous)
+        stored.delete(urlPath)
       }
     }
 
@@ -426,8 +483,7 @@ export class Model {
   /** A folder's event says only that something in it changed, so the whole folder is read again. */
   async #rescan(dir: string): Promise<string[]> {
     if (!fs.existsSync(dir)) {
-      await this.#forget(dir)
-      return []
+      return this.#forget(dir)
     }
 
     if (this.#renewing.delete(dir)) {
@@ -454,6 +510,7 @@ export class Model {
 
     const folders = new Set(subfolders(dir))
     const replaced: string[] = []
+    const forgotten: string[] = []
 
     for (const sub of folders) {
       // A watch follows its folder when it is moved away, so one made under the name is not watched by it.
@@ -469,22 +526,28 @@ export class Model {
 
     for (const watched of [...this.#watches.keys()]) {
       if (path.dirname(watched) === dir && !folders.has(watched)) {
-        await this.#forget(watched)
+        forgotten.push(...(await this.#forget(watched)))
       }
     }
 
-    return [...this.#watches.keys()].filter((watched) =>
-      replaced.some((sub) => watched === sub || watched.startsWith(sub + path.sep)),
-    )
+    return [
+      ...forgotten,
+      ...[...this.#watches.keys()].filter((watched) =>
+        replaced.some((sub) => watched === sub || watched.startsWith(sub + path.sep)),
+      ),
+    ]
   }
 
-  async #forget(dir: string): Promise<void> {
+  async #forget(dir: string): Promise<string[]> {
+    const forgotten: string[] = []
+
     for (const [watched, watcher] of this.#watches) {
       if (watched === dir || watched.startsWith(dir + path.sep)) {
         watcher.close()
         this.#watches.delete(watched)
         this.#identities.delete(watched)
         this.#watchesMoved++
+        forgotten.push(watched)
       }
     }
 
@@ -493,6 +556,8 @@ export class Model {
         await this.#remove(urlPath)
       }
     }
+
+    return forgotten
   }
 
   /** Read inside the document's turn, so a page's parse of newer text never runs between read and put. */
@@ -511,7 +576,7 @@ export class Model {
       const known = this.#documents.get(urlPath) ?? previous ?? moved
 
       if (!this.#ready) {
-        void this.history.firstSeen(urlPath, text, at)
+        void this.history.firstSeen(urlPath, text, at, birthOf(path.join(this.#root, urlPath)))
       }
 
       if (moved) {
@@ -576,10 +641,7 @@ export class Model {
       const split = await this.#indexer.split(text, kind, known?.blocks)
 
       if (apart) {
-        this.#apart.set(
-          urlPath,
-          this.#dated({ path: urlPath, kind, hash: version, blocks: split }, known),
-        )
+        this.#keepApart(this.#dated({ path: urlPath, kind, hash: version, blocks: split }, known))
       } else if (this.#documents.get(urlPath) === held) {
         const file = path.join(this.#root, urlPath)
         this.#saved(urlPath, text, known, readTime(file, text) ?? mtimeOf(file))
@@ -705,7 +767,24 @@ export class Model {
     return { ...document, gone: Object.fromEntries(latest) }
   }
 
+  #keepApart(document: Document): void {
+    this.#apart.delete(document.path)
+    this.#apart.set(document.path, document)
+
+    for (const old of this.#apart.keys()) {
+      if (this.#apart.size <= APART_KEPT) {
+        break
+      }
+
+      this.#apart.delete(old)
+    }
+  }
+
   #put(document: Document): void {
+    if (this.#moves.has(document.path)) {
+      this.#madeAt.set(document.path, Date.now())
+    }
+
     this.#drop(document.path)
     this.#prepared.delete(document.path)
     this.#documents.set(document.path, document)
@@ -728,10 +807,20 @@ export class Model {
   }
 
   #drop(urlPath: string): boolean {
-    this.#inFolder.get(path.dirname(path.join(this.#root, urlPath)))?.delete(urlPath)
+    const dir = path.dirname(path.join(this.#root, urlPath))
+    this.#inFolder.get(dir)?.delete(urlPath)
+
+    if (this.#inFolder.get(dir)?.size === 0) {
+      this.#inFolder.delete(dir)
+    }
 
     for (const target of this.#outgoing.get(urlPath) ?? []) {
-      this.#incoming.get(target)?.delete(urlPath)
+      const incoming = this.#incoming.get(target)
+      incoming?.delete(urlPath)
+
+      if (incoming?.size === 0) {
+        this.#incoming.delete(target)
+      }
     }
 
     const version = this.#documents.get(urlPath)?.hash
@@ -797,6 +886,21 @@ export class Model {
     )
   }
 
+  #forgetRemoved(): void {
+    this.#forgetting = undefined
+
+    for (const [hash, { at }] of this.#removed) {
+      const age = Date.now() - at
+
+      if (age < MOVE_MS) {
+        this.#forgetting = setTimeout(() => this.#forgetRemoved(), MOVE_MS - age).unref()
+        return
+      }
+
+      this.#removed.delete(hash)
+    }
+  }
+
   /** A moved document's read state and history follow it; its old place leaves the model unremoved. */
   async #move(moved: Document, to: string): Promise<void> {
     this.#removed.delete(moved.hash)
@@ -808,9 +912,23 @@ export class Model {
 
     await this.reads.rename(moved.path, to)
     await this.history.rename(moved.path, to)
+    this.#moves.delete(moved.path)
+    this.#moves.set(moved.path, { to, at: Date.now() })
+    this.#madeAt.delete(moved.path)
+
+    for (const old of this.#moves.keys()) {
+      if (this.#moves.size <= MOVES_KEPT) {
+        break
+      }
+
+      this.#moves.delete(old)
+      this.#madeAt.delete(old)
+    }
   }
 
   #notify(changed?: readonly string[]): void {
+    void this.reads.heard(changed, this.#ready)
+
     for (const listener of this.#listeners) {
       listener(changed)
     }
@@ -821,7 +939,10 @@ export class Model {
     this.#failed.delete(urlPath)
 
     if (held) {
+      // Set anew, so the map stays in the order of removal that forgetting stops along.
+      this.#removed.delete(held.hash)
       this.#removed.set(held.hash, { document: held, at: Date.now() })
+      this.#forgetting ??= setTimeout(() => this.#forgetRemoved(), MOVE_MS).unref()
     }
 
     if (this.#drop(urlPath)) {
@@ -850,7 +971,12 @@ export class Model {
   /** A save is kept from the moment Folio first knew the document; the first walk knows them all. */
   #saved(urlPath: string, text: string, known: Document | undefined, at: number): void {
     if (known ? known.hash !== "" : this.#ready) {
-      void this.history.saved(urlPath, text, at)
+      void this.history.saved(
+        urlPath,
+        text,
+        at,
+        known ? undefined : birthOf(path.join(this.#root, urlPath)),
+      )
     }
   }
 
@@ -900,9 +1026,9 @@ export class Model {
         for (const changed of dirs) {
           await turn()
 
-          const watchedAnew = await this.#rescan(changed)
+          const alsoHeard = await this.#rescan(changed)
 
-          for (const heard of [...watchedAnew, changed]) {
+          for (const heard of [...alsoHeard, changed]) {
             for (const listener of this.#folderListeners) {
               listener(heard)
             }
@@ -923,7 +1049,9 @@ export class Model {
     const held = await readJson<{ format: number; root: string }>(marker)
 
     if (held?.root !== this.#root) {
-      await fs.promises.rm(documents, { recursive: true, force: true })
+      await fs.promises
+        .rm(documents, { recursive: true, force: true })
+        .catch((error) => storeFailed(this.log, this.#store, "model", error))
     }
 
     // A store of an older format is parsed again, its blocks lending their ids to the new ones.
@@ -936,8 +1064,12 @@ export class Model {
     }
 
     if (held?.format !== FORMAT || held.root !== this.#root) {
-      await fs.promises.mkdir(this.#store, { recursive: true })
-      await fs.promises.writeFile(marker, JSON.stringify({ format: FORMAT, root: this.#root }))
+      await fs.promises
+        .mkdir(this.#store, { recursive: true })
+        .then(() =>
+          fs.promises.writeFile(marker, JSON.stringify({ format: FORMAT, root: this.#root })),
+        )
+        .catch((error) => storeFailed(this.log, this.#store, "model", error))
     }
 
     return found
@@ -957,11 +1089,22 @@ export class Model {
             JSON.stringify({ ...document, format: FORMAT }),
           )
           await fs.promises.rename(`${file}.tmp`, file)
+          // A store deleted while Folio runs loses its marker too, and a start without one keeps nothing.
+          const marker = path.join(this.#store, "folder.json")
+
+          if (!fs.existsSync(marker)) {
+            await fs.promises.writeFile(
+              marker,
+              JSON.stringify({ format: FORMAT, root: this.#root }),
+            )
+          }
+
+          storeWrote(this.log, this.#store, "model")
         } else {
           await fs.promises.rm(file, { force: true })
         }
       } catch (error) {
-        this.log(`model: cannot store ${urlPath}: ${(error as Error).message}`)
+        storeFailed(this.log, this.#store, "model", error)
       }
     })
     return this.#writes
@@ -1003,7 +1146,7 @@ async function readJson<T>(file: string): Promise<T | undefined> {
 }
 
 function mtimeOf(file: string): number {
-  return fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()
+  return statOf(file)?.mtimeMs ?? Date.now()
 }
 
 function excerpt(text: string): string {
@@ -1016,6 +1159,10 @@ function hash(text: string): string {
 }
 
 function identityOf(dir: string): string | undefined {
-  const stat = fs.statSync(dir, { throwIfNoEntry: false })
+  const stat = statOf(dir)
   return stat && `${stat.dev}:${stat.ino}`
+}
+
+function birthOf(file: string): number | undefined {
+  return statOf(file)?.birthtimeMs
 }

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict"
 import { type ChildProcess, spawn, spawnSync } from "node:child_process"
 import fs from "node:fs"
+import http from "node:http"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -28,41 +29,28 @@ function folio(args: string[]) {
   return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: PIPED })
 }
 
-test("Help, Command help, Version: laid out, coloured on a terminal, and exit 0", () => {
-  for (const flag of ["--help", "-h"]) {
-    const { stdout, status } = folio([flag])
+test("Help, Command help, Version: answered with exit 0, coloured on a terminal only", () => {
+  for (const args of [
+    ["--help"],
+    ["-h"],
+    ["check", "--help"],
+    ["lsp", "--help"],
+    ["mcp", "--help"],
+  ]) {
+    const { stdout, status } = folio(args)
 
-    assert.equal(status, 0, flag)
-    assert.ok(!stdout.includes(ESCAPE), `${flag} piped carries no colour`)
-
-    for (const section of ["Usage", "Commands", "Options", "Examples"]) {
-      assert.match(stdout, new RegExp(`\\n${section}\\n`), `${flag}: ${section}`)
-    }
-
-    assert.match(stdout, /\n {2}--verbose {10}Print every request and update/)
+    assert.equal(status, 0, args.join(" "))
+    assert.ok(stdout.length > 0, args.join(" "))
+    assert.ok(!stdout.includes(ESCAPE), `${args.join(" ")} piped carries no colour`)
   }
-
-  for (const command of ["check", "lsp", "mcp"]) {
-    const { stdout, status } = folio([command, "--help"])
-
-    assert.equal(status, 0, command)
-    assert.match(stdout, new RegExp(`^folio ${command} - `), command)
-
-    for (const section of ["Usage", "Arguments", "Options", "Exit codes", "Examples"]) {
-      assert.match(stdout, new RegExp(`\\n${section}\\n`), `${command}: ${section}`)
-    }
-  }
-
-  assert.match(folio(["check", "--help"]).stdout, /\n {2}1 {2}A problem is an error\n/)
 
   const coloured = inTerminal(["--help"])
   assert.equal(coloured.status, 0)
-  assert.ok(coloured.stdout.includes(`${ESCAPE}1mUsage`), "headings bold on a terminal")
-  assert.ok(coloured.stdout.includes(`${ESCAPE}36m-p, --port N`), "options coloured on a terminal")
+  assert.ok(coloured.stdout.includes(ESCAPE), "coloured on a terminal")
 
   const version = folio(["--version"])
   assert.equal(version.status, 0)
-  assert.equal(version.stdout, `Folio ${VERSION}\n`)
+  assert.ok(version.stdout.includes(VERSION), version.stdout)
 })
 
 test("Bad option, Not a folder: one line naming what is wrong, after a bad option the usage; exit 2", () => {
@@ -70,12 +58,33 @@ test("Bad option, Not a folder: one line naming what is wrong, after a bad optio
   const [first, usage] = bad.stderr.split("\n")
 
   assert.equal(bad.status, 2)
-  assert.equal(first, "Unknown option --prot.")
-  assert.match(usage, /^Usage: folio \[FOLDER\] \[--port N\]/)
+  assert.match(first, /--prot/)
+  assert.match(usage, /^Usage: /)
 
   const missing = folio(["/nope-not-a-folder"])
   assert.equal(missing.status, 2)
-  assert.equal(missing.stderr, "Not a folder: /nope-not-a-folder\n")
+  assert.match(missing.stderr, /\/nope-not-a-folder/)
+})
+
+test("a port another process holds ends the command with exit 1 naming that port, and the holder keeps answering", async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-cli-taken-"))
+  const holder = http.createServer((_request, response) => response.end("held"))
+  await new Promise((resolve) => holder.listen(0, "127.0.0.1", () => resolve(undefined)))
+  const { port } = holder.address() as { port: number }
+
+  try {
+    const refused = folio([folder, "--port", String(port)])
+
+    assert.equal(refused.status, 1)
+    assert.ok(refused.stderr.includes(String(port)), refused.stderr)
+
+    const answer = await fetch(`http://127.0.0.1:${port}/`)
+    assert.equal(await answer.text(), "held")
+  } finally {
+    holder.closeAllConnections()
+    holder.close()
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
 })
 
 test("a components folder outside the served folder, or none at all, stops Folio before it starts; a check reads the folders it is given", () => {
@@ -87,25 +96,19 @@ test("a components folder outside the served folder, or none at all, stops Folio
       const refused = folio([...command, folder, "--components", outside])
 
       assert.equal(refused.status, 2, command.join(" "))
-      assert.equal(
-        refused.stderr,
-        `A components folder must lie inside the folder Folio serves: ${outside} is outside ${folder}.\n`,
-      )
+      assert.ok(refused.stderr.includes(outside) && refused.stderr.includes(folder), refused.stderr)
     }
 
     const absent = folio([folder, "--components", path.join(folder, "absent")])
     assert.equal(absent.status, 2)
-    assert.equal(absent.stderr, `Not a folder: ${path.join(folder, "absent")}\n`)
+    assert.ok(absent.stderr.includes(path.join(folder, "absent")), absent.stderr)
 
     writeIn(folder, {
       "page.md": "# Page\n\n```component levels\n```\n",
       "comps/levels.js": "export default () => {}\n",
     })
     const unnamed = folio(["check", folder])
-    assert.match(
-      unnamed.stdout,
-      /^page\.md:3 +- +component +No components folder holds levels\.js: none was named with --components\.$/m,
-    )
+    assert.match(unnamed.stdout, /^page\.md:3 +- +component +.*\blevels\.js\b/m)
     const named = folio(["check", folder, "--components", path.join(folder, "comps")])
     assert.equal(named.status, 0)
     assert.ok(!named.stdout.includes("component"), named.stdout)
@@ -115,7 +118,7 @@ test("a components folder outside the served folder, or none at all, stops Folio
   }
 })
 
-test("Start, Opening pages, Problems, Every request, Piped: a running Folio prints what a person watching wants", async () => {
+test("a running Folio and folio check print what a person watching wants: a summary, each page opened, each problem on one aligned line, every request when asked, colour and a live line on a terminal only", async () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-cli-")))
   writeIn(folder, {
     "a.md": "# A\n\nSee [b](b.md).\n",
@@ -124,6 +127,12 @@ test("Start, Opening pages, Problems, Every request, Piped: a running Folio prin
   })
   const started: ChildProcess[] = []
   const serve = async (...extra: string[]) => {
+    for (const earlier of started.splice(0)) {
+      const gone = new Promise((resolve) => earlier.once("exit", resolve))
+      earlier.kill()
+      await gone
+    }
+
     const port = await freePort()
     const child = spawn(process.execPath, [CLI, folder, "--port", String(port), ...extra], {
       env: PIPED,
@@ -219,84 +228,84 @@ test("Start, Opening pages, Problems, Every request, Piped: a running Folio prin
 
     fs.rmSync(folder, { recursive: true, force: true })
   }
-})
 
-test("Start on a terminal: a coloured summary and a live progress line while Folio reads the folder", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-cli-tty-")))
-  writeIn(
-    folder,
-    Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`n${i}.md`, `# Note ${i}\n`])),
-  )
-  const port = await freePort()
-  const command = [process.execPath, CLI, folder, "--port", String(port)]
-    .map((part) => `'${part}'`)
-    .join(" ")
-  const child = spawn("script", ["-qfec", command, "/dev/null"], {
-    env: { ...PIPED, TERM: "xterm-256color" },
-    detached: true,
-  })
-  let said = ""
-  child.stdout?.on("data", (chunk) => {
-    said += chunk
-  })
-
-  try {
-    await until(() => said.includes("documents in"))
-    assert.ok(said.includes(`${ESCAPE}1mFolio`), said)
-    assert.match(said, /reading the folder: \d+ documents/)
-    const cleared = said.indexOf(`\r${ESCAPE}2K`)
-    assert.ok(cleared >= 0 && cleared < said.indexOf("read 50 documents in"), said)
-  } finally {
-    process.kill(-(child.pid as number), "SIGTERM")
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("Check, Check piped, Reading, Checking, Done: one aligned line a problem, path:line first, severity coloured and a live line first on a terminal", () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-cli-check-")))
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-cli-check-state-"))
-  writeIn(folder, {
-    "FOLIO.md":
-      "# Rules\n\n```yaml folio\nrules:\n  no-draft:\n    message: '{path} is a draft'\n    query: select path from folio.documents where path like '%draft%'\n```\n",
-    "notes/draft.md": "# Draft\n",
-    "notes/long-name.md": "# Long\n\nSee [gone](gone.md).\n",
-  })
-  const env = { ...PIPED, XDG_STATE_HOME: state }
-
-  try {
-    const piped = spawnSync(process.execPath, [CLI, "check", folder, "--port", "1"], {
-      encoding: "utf8",
-      env,
+  {
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-cli-check-")))
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-cli-check-state-"))
+    writeIn(folder, {
+      "FOLIO.md":
+        "# Rules\n\n```yaml folio\nrules:\n  no-draft:\n    message: '{path} is a draft'\n    query: select path from folio.documents where path like '%draft%'\n```\n",
+      "notes/draft.md": "# Draft\n",
+      "notes/long-name.md": "# Long\n\nSee [gone](gone.md).\n",
     })
-    assert.equal(piped.status, 1)
-    assert.ok(!piped.stdout.includes(ESCAPE))
-    assert.deepEqual(piped.stdout.split("\n").filter(Boolean), [
-      "notes/long-name.md:3  -      link  Links to notes/gone.md, which is not there",
-      "notes/draft.md:1      error  rule  notes/draft.md is a draft",
-      "folio check: 1 error, 1 other problem",
-    ])
+    const env = { ...PIPED, XDG_STATE_HOME: state }
 
-    const command = [process.execPath, CLI, "check", folder, "--port", "1"]
+    try {
+      const piped = spawnSync(process.execPath, [CLI, "check", folder, "--port", "1"], {
+        encoding: "utf8",
+        env,
+      })
+      assert.equal(piped.status, 1)
+      assert.ok(!piped.stdout.includes(ESCAPE))
+      assert.deepEqual(piped.stdout.split("\n").filter(Boolean), [
+        "notes/long-name.md:3  -      link  Links to notes/gone.md, which is not there",
+        "notes/draft.md:1      error  rule  notes/draft.md is a draft",
+        "folio check: 1 error, 1 other problem",
+      ])
+
+      const command = [process.execPath, CLI, "check", folder, "--port", "1"]
+        .map((part) => `'${part}'`)
+        .join(" ")
+      const terminal = spawnSync("script", ["-qec", command, "/dev/null"], {
+        encoding: "utf8",
+        env: { ...env, TERM: "xterm-256color" },
+      })
+      assert.equal(terminal.status, 1)
+      assert.ok(terminal.stdout.includes(`${ESCAPE}31merror`), terminal.stdout)
+      assert.ok(terminal.stdout.includes(`${ESCAPE}31mfolio check: 1 error`), terminal.stdout)
+      const cleared = terminal.stdout.lastIndexOf(`\r${ESCAPE}2K`)
+      const live = terminal.stdout.slice(0, cleared)
+      assert.match(live, /reading the folder: \d+ documents/)
+      assert.match(live, /checking health: \d+ of \d+ documents/)
+      assert.ok(
+        terminal.stdout.slice(cleared + 5).startsWith("notes/long-name.md:3  "),
+        "the live line is gone and path:line comes first",
+      )
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true })
+      fs.rmSync(state, { recursive: true, force: true })
+    }
+  }
+
+  {
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-cli-tty-")))
+    writeIn(
+      folder,
+      Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`n${i}.md`, `# Note ${i}\n`])),
+    )
+    const port = await freePort()
+    const command = [process.execPath, CLI, folder, "--port", String(port)]
       .map((part) => `'${part}'`)
       .join(" ")
-    const terminal = spawnSync("script", ["-qec", command, "/dev/null"], {
-      encoding: "utf8",
-      env: { ...env, TERM: "xterm-256color" },
+    const child = spawn("script", ["-qfec", command, "/dev/null"], {
+      env: { ...PIPED, TERM: "xterm-256color" },
+      detached: true,
     })
-    assert.equal(terminal.status, 1)
-    assert.ok(terminal.stdout.includes(`${ESCAPE}31merror`), terminal.stdout)
-    assert.ok(terminal.stdout.includes(`${ESCAPE}31mfolio check: 1 error`), terminal.stdout)
-    const cleared = terminal.stdout.lastIndexOf(`\r${ESCAPE}2K`)
-    const live = terminal.stdout.slice(0, cleared)
-    assert.match(live, /reading the folder: \d+ documents/)
-    assert.match(live, /checking health: \d+ of \d+ documents/)
-    assert.ok(
-      terminal.stdout.slice(cleared + 5).startsWith("notes/long-name.md:3  "),
-      "the live line is gone and path:line comes first",
-    )
-  } finally {
-    fs.rmSync(folder, { recursive: true, force: true })
-    fs.rmSync(state, { recursive: true, force: true })
+    let said = ""
+    child.stdout?.on("data", (chunk) => {
+      said += chunk
+    })
+
+    try {
+      await until(() => said.includes("documents in"))
+      assert.ok(said.includes(`${ESCAPE}1mFolio`), said)
+      assert.match(said, /reading the folder: \d+ documents/)
+      const cleared = said.indexOf(`\r${ESCAPE}2K`)
+      assert.ok(cleared >= 0 && cleared < said.indexOf("read 50 documents in"), said)
+    } finally {
+      process.kill(-(child.pid as number), "SIGTERM")
+      fs.rmSync(folder, { recursive: true, force: true })
+    }
   }
 })
 

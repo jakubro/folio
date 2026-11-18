@@ -12,6 +12,8 @@ interface Figure {
   /** Whether a sign typed before the prefix, as in -$5, is written there again. */
   signFirst: boolean
   number: number
+  /** The typed number as one whole number of its last digit's units, sign included. */
+  digits: string
   decimals: number
   percent: boolean
   scale: number
@@ -20,8 +22,7 @@ interface Figure {
   suffix: string
 }
 
-const FIGURE =
-  /^([+-]?)([^\d.+-]*?)([+-]?)((?:\d{1,3}(?:,\d{3})+|\d*)(?:\.(\d+))?)\s*(%|[kKMB]|bn)?$/
+const NUMBER = /^([+-]?)((?:\d{1,3}(?:,\d{3})+|\d*)(?:\.(\d+))?)\s*(%|[kKMB]|bn)?$/
 const ISO =
   /^(\d{4})-(\d{2})(?:-(\d{2})(?:([T ])(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}(?::?\d{2})?)?)?)?$/
 const SLASHED = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/
@@ -87,12 +88,23 @@ export function verdict(typed: string, value: unknown): Verdict {
     return { state: live.trim() === typed.trim() ? "matching" : "contradicted", live }
   }
 
+  const whole = typeof value === "string" ? wholePastDouble(value) : undefined
+
+  if (whole !== undefined) {
+    return exactVerdict(whole, figure)
+  }
+
   // A percentage is typed over a fraction, unless the value is past 1 and so already in percent.
   const scaled = (figure.percent && Math.abs(number) <= 1 ? number * 100 : number) / figure.scale
-  const tolerance = 0.5 * 10 ** -figure.decimals + 1e-9 * Math.max(1, Math.abs(figure.number))
+  const half = 0.5 * 10 ** -figure.decimals
+  // Room for a few ulps of floating-point error, never near a unit of the last typed digit.
+  const slack = Math.min(
+    4 * Number.EPSILON * Math.max(Math.abs(scaled), Math.abs(figure.number)),
+    half / 1000,
+  )
 
   return {
-    state: Math.abs(scaled - figure.number) <= tolerance ? "matching" : "contradicted",
+    state: Math.abs(scaled - figure.number) <= half + slack ? "matching" : "contradicted",
     live: written(scaled, figure),
   }
 }
@@ -115,13 +127,13 @@ export function singleValue(embedded: Embedded): string | number | boolean | nul
 }
 
 function figureOf(typed: string): Figure | undefined {
-  const match = FIGURE.exec(typed.trim().replace(/\u2212/g, "-"))
+  const match = figureParts(typed.trim().replace(/\u2212/g, "-"))
 
-  if (!match || !/\d/.test(match[4])) {
+  if (!match || !/\d/.test(match[3])) {
     return undefined
   }
 
-  const [, lead, prefix, inner, digits, fraction = "", unit = ""] = match
+  const [lead, prefix, inner, digits, fraction = "", unit = ""] = match
   const sign = lead || inner
 
   if (lead && inner) {
@@ -131,6 +143,7 @@ function figureOf(typed: string): Figure | undefined {
   return {
     signFirst: lead !== "" && prefix !== "",
     number: Number(`${sign}${digits.replaceAll(",", "")}`),
+    digits: `${sign}${digits.replaceAll(",", "").replace(".", "")}`,
     decimals: fraction.length,
     percent: unit === "%",
     scale: SCALES[unit] ?? 1,
@@ -140,11 +153,45 @@ function figureOf(typed: string): Figure | undefined {
   }
 }
 
+function wholePastDouble(text: string): bigint | undefined {
+  const trimmed = text.trim()
+  return /^-?\d+$/.test(trimmed) && !Number.isSafeInteger(Number(trimmed))
+    ? BigInt(trimmed)
+    : undefined
+}
+
+function exactVerdict(value: bigint, figure: Figure): Verdict {
+  const unit = 10n ** BigInt(figure.decimals)
+  const scale = BigInt(figure.scale)
+  const off = 2n * (value * unit - BigInt(figure.digits) * scale)
+  const units = value * unit
+  const nearest = units / scale + (2n * abs(units % scale) >= scale ? (units < 0n ? -1n : 1n) : 0n)
+  const shown = abs(nearest)
+    .toString()
+    .padStart(figure.decimals + 1, "0")
+  const fixed = figure.decimals
+    ? `${shown.slice(0, -figure.decimals)}.${shown.slice(-figure.decimals)}`
+    : shown
+
+  return {
+    state: abs(off) <= scale ? "matching" : "contradicted",
+    live: writtenFixed(fixed, nearest < 0n, figure),
+  }
+}
+
+function abs(number: bigint): bigint {
+  return number < 0n ? -number : number
+}
+
 function written(number: number, figure: Figure): string {
   const fixed = Math.abs(number).toFixed(figure.decimals)
+  return writtenFixed(fixed, number < 0 && Number(fixed) !== 0, figure)
+}
+
+function writtenFixed(fixed: string, negative: boolean, figure: Figure): string {
   const [whole, fraction] = fixed.split(".")
   const digits = figure.grouped ? whole.replace(/\B(?=(\d{3})+$)/g, ",") : whole
-  const sign = number < 0 && Number(fixed) !== 0 ? "-" : ""
+  const sign = negative ? "-" : ""
 
   const lead = figure.signFirst ? `${sign}${figure.prefix}` : `${figure.prefix}${sign}`
   return `${lead}${digits}${fraction === undefined ? "" : `.${fraction}`}${figure.suffix}`
@@ -294,4 +341,30 @@ function offsetOf(zone: string): number {
 
   const [, sign, hours, minutes = "0"] = /^([+-])(\d{2}):?(\d{2})?$/.exec(zone) ?? []
   return (sign === "-" ? -1 : 1) * (Number(hours) * 60 + Number(minutes))
+}
+
+/**
+ * The groups `/^([+-]?)([^\d.+-]*?)([+-]?)((?:\d{1,3}(?:,\d{3})+|\d*)(?:\.(\d+))?)\s*(%|[kKMB]|bn)?$/` gives a
+ * figure with a number: its lazy prefix ends at the first sign, digit or point, the only place a number can
+ * start, so each leading sign is tried once instead of every prefix length.
+ */
+function figureParts(
+  text: string,
+): [string, string, string, string, string | undefined, string | undefined] | undefined {
+  for (const lead of /^[+-]/.test(text) ? [text[0], ""] : [""]) {
+    let start = lead.length
+
+    while (start < text.length && !/[\d.+-]/.test(text[start])) {
+      start++
+    }
+
+    const number = NUMBER.exec(text.slice(start))
+
+    if (number) {
+      const [, inner, digits, fraction, unit] = number
+      return [lead, text.slice(lead.length, start), inner, digits, fraction, unit]
+    }
+  }
+
+  return undefined
 }

@@ -1,7 +1,7 @@
 # Folio
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.6.0-blue.svg)](https://www.npmjs.com/package/@jakubro/folio)
+[![Version](https://img.shields.io/badge/version-0.7.0-blue.svg)](https://www.npmjs.com/package/@jakubro/folio)
 [![Status](https://img.shields.io/badge/status-actively_developed-green.svg)](#)
 [![Folio MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/jakubro/folio/badges/score.svg)](https://glama.ai/mcp/servers/jakubro/folio)
 

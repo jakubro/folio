@@ -7,7 +7,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { isMap, isSeq, parseDocument } from "yaml"
 import { guarded } from "./failures.ts"
-import { isPruned } from "./files.ts"
+import { type Glob, isPruned } from "./files.ts"
 import {
   aliasLine,
   type Field,
@@ -32,8 +32,8 @@ export interface Declaration {
   rules: Record<string, RuleDefinition>
   health: HealthScope[]
   /** Where Folio writes the views marked in documents back into them. */
-  save: { where: RegExp[] }[]
-  related: { where: RegExp[] }[]
+  save: { where: Glob[] }[]
+  related: { where: Glob[] }[]
   /** Queries whose rows need the reader: each row's `path`, its message filled from the row. */
   attention: Record<string, AttentionDefinition>
   /** A query naming the documents below the folder that have outlived their use, by `path`. */
@@ -66,7 +66,7 @@ export interface Layered {
 
 /** A part of the folder: the checks health leaves out there, and those whose problems count as errors. */
 interface HealthScope {
-  where: RegExp[]
+  where: Glob[]
   globs: string[]
   skip: "all" | string[]
   error: "all" | string[]
@@ -490,12 +490,19 @@ export class Conventions {
   }
 
   #declarationPaths(): string[] {
-    this.#paths ??= this.#model
-      .paths()
-      .filter((held) => path.posix.basename(held) === DECLARATION)
-      .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))
+    const paths =
+      this.#paths ??
+      this.#model
+        .paths()
+        .filter((held) => path.posix.basename(held) === DECLARATION)
+        .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))
 
-    return this.#paths
+    // An unchanged declaration the first walk reaches later tells no change, so nothing is kept before it ends.
+    if (this.#model.ready) {
+      this.#paths = paths
+    }
+
+    return paths
   }
 }
 
@@ -698,7 +705,9 @@ function digestOf(
 ): { path: string; period: "day" | "week" } | string {
   const { path: at, period, ...rest } = (entry ?? {}) as Record<string, unknown>
   const placed =
-    typeof at === "string" ? path.posix.normalize(path.posix.join(folder, at)) : undefined
+    typeof at !== "string"
+      ? undefined
+      : path.posix.normalize(at.startsWith("/") ? at.slice(1) : path.posix.join(folder, at))
 
   if (typeof entry !== "object" || Object.keys(rest).length > 0 || typeof at !== "string") {
     return "A digest is a map with path and period."
@@ -726,7 +735,7 @@ function bareFolders(root: string, folder: string, definition: unknown): string[
   return [where]
     .flat()
     .filter((pattern): pattern is string => typeof pattern === "string" && !/[*?[{]/.test(pattern))
-    .map((pattern) => pattern.replace(/\/+$/, ""))
+    .map((pattern) => pattern.replace(/(?<!\/)\/+$/, ""))
     .filter((pattern) => {
       try {
         return fs.statSync(path.join(root, folder, pattern)).isDirectory()

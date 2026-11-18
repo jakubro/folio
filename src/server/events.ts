@@ -6,7 +6,7 @@ import type { Duplex } from "node:stream"
 import { type WebSocket, WebSocketServer } from "ws"
 import { componentsOf } from "./components.ts"
 import { type Data, urgently } from "./data.ts"
-import { confine, isDocument, isInside, renderable, subfolders } from "./files.ts"
+import { confine, isDocument, isInside, lstatOf, renderable, subfolders } from "./files.ts"
 import { healthOf } from "./health.ts"
 import { isLocal, type Log } from "./http.ts"
 import { impactOf } from "./impact.ts"
@@ -71,6 +71,9 @@ interface Item {
   urlPath: string
   version: string | null
   dirs: string[]
+  /** The folders on the way to what it shows, each heard as its parent tells of it going or coming. */
+  above: string[]
+  moved?: string
   withData: boolean
   /** The document tables what it shows reads, and their version when last worked out. */
   tables?: { names: string[]; version: string }
@@ -81,6 +84,15 @@ interface Item {
   again?: boolean
   /** Its last refresh failed, so a subscription naming it again works it out again. */
   failed?: boolean
+}
+
+interface State {
+  version: string | null
+  dirs: string[]
+  tables?: Item["tables"]
+  /** Where it reads, as written: a folder above one of these going or coming moves it too. */
+  paths?: string[]
+  moved?: string
 }
 
 interface Tab {
@@ -134,7 +146,7 @@ export class Hub {
     this.#root = root
     this.#build = build
     this.#log = log
-    this.registry = new WatchRegistry((dir) => this.#changed(dir))
+    this.registry = new WatchRegistry((dir, name) => this.#changed(dir, name))
     setInterval(() => this.#heartbeat(), heartbeatMs).unref()
   }
 
@@ -181,7 +193,12 @@ export class Hub {
 
     for (const tab of this.#tabs) {
       for (const [key, item] of tab.items) {
-        if (kinds.includes(item.kind) || item.version?.endsWith("-partial") || moved(item)) {
+        if (
+          kinds.includes(item.kind) ||
+          item.version?.endsWith("-partial") ||
+          moved(item) ||
+          (documents && item.kind === "page" && item.version === null)
+        ) {
           tab.pending.add(key)
         }
       }
@@ -365,7 +382,7 @@ export class Hub {
         .then(async () => {
           if (this.#model && this.#data) {
             const impact = impactOf(this.#model, this.#data)
-            await reads.depended(source, at, await impact.hashes(source, at))
+            await reads.depended(source, at, () => impact.hashes(source, at))
           }
         })
         .catch((error: Error) => this.#log(`reads: ${source}: ${error.message}`))
@@ -413,12 +430,14 @@ export class Hub {
           urlPath,
           version,
           dirs: held?.dirs ?? [],
+          above: held?.above ?? [],
           withData,
           refreshes: 0,
         }
 
         if (held) {
           held.dirs = []
+          held.above = []
         }
 
         tab.items.set(key, item)
@@ -439,9 +458,9 @@ export class Hub {
     this.#schedule(tab)
   }
 
-  #changed(dir: string): void {
+  #changed(dir: string, name?: string): void {
     this.#heard(dir)
-    this.#touched(dir)
+    this.#touched(dir, name)
   }
 
   /** Folio writes a document whole, so no burst of saves is waited out before telling its tabs. */
@@ -467,10 +486,12 @@ export class Hub {
     }
   }
 
-  #touched(dir: string): void {
+  #touched(dir: string, name?: string): void {
+    const entry = name === undefined ? undefined : path.join(dir, name)
+
     for (const tab of this.#tabs) {
       for (const [key, item] of tab.items) {
-        if (item.dirs.includes(dir)) {
+        if (item.dirs.includes(dir) || (entry !== undefined && item.above.includes(entry))) {
           tab.pending.add(key)
         }
       }
@@ -541,34 +562,36 @@ export class Hub {
       })
   }
 
-  #apply(
-    tab: Tab,
-    item: Item,
-    { version, dirs, tables }: { version: string | null; dirs: string[]; tables?: Item["tables"] },
-  ): void {
-    const previousDirs = item.dirs
+  #apply(tab: Tab, item: Item, { version, dirs, tables, paths, moved }: State): void {
+    const previous = watchedBy(item)
 
     item.dirs = dirs
+    item.above = paths ? foldersAbove(this.#root, [...dirs, ...paths]) : []
     item.tables = tables
 
-    for (const dir of dirs) {
+    for (const dir of watchedBy(item)) {
       this.registry.acquire(dir)
     }
 
-    for (const dir of previousDirs) {
+    for (const dir of previous) {
       this.registry.release(dir)
     }
 
-    if (version !== item.version) {
+    if (version !== item.version || moved !== item.moved) {
       item.version = version
-      this.#emit(tab, { type: "change", kind: item.kind, path: item.urlPath, version })
+      item.moved = moved
+      this.#emit(tab, {
+        type: "change",
+        kind: item.kind,
+        path: item.urlPath,
+        version,
+        ...(moved && { moved }),
+      })
       this.#log(`update ${item.kind} /${item.urlPath} -> tab ${tab.id}`, "update")
     }
   }
 
-  async #state(
-    item: Item,
-  ): Promise<{ version: string | null; dirs: string[]; tables?: Item["tables"] }> {
+  async #state(item: Item): Promise<State> {
     const root = this.#root
     const lexicalDir = path.dirname(path.join(root, item.urlPath))
 
@@ -674,11 +697,11 @@ export class Hub {
 
     if (item.kind === "component") {
       const components = this.#model && componentsOf(this.#model)
+      const watched = components?.watched(item.urlPath) ?? []
       return {
         version: components?.version(item.urlPath) ?? null,
-        dirs: [
-          ...new Set((components?.watched(item.urlPath) ?? []).map((dir) => watchable(root, dir))),
-        ],
+        dirs: [...new Set(watched.map((dir) => watchable(root, dir)))],
+        paths: components?.through(item.urlPath) ?? [],
       }
     }
 
@@ -689,34 +712,50 @@ export class Hub {
       const dirs = dir
         ? [dir, ...subfolders(dir)]
         : [watchable(root, path.join(root, item.urlPath))]
-      return { version: folderState(root, item.urlPath, item.withData)?.version ?? null, dirs }
+      return {
+        version: folderState(root, item.urlPath, item.withData)?.version ?? null,
+        dirs,
+        paths: [path.join(root, item.urlPath)],
+      }
     }
 
     const target = renderable(root, item.urlPath)
     const fits = item.kind === "page" ? isDocument(target?.kind) : target?.kind === item.kind
 
     if (!target || !fits) {
-      return { version: null, dirs: [watchable(root, lexicalDir)] }
+      return {
+        version: null,
+        dirs: [watchable(root, lexicalDir)],
+        paths: [lexicalDir],
+        moved: item.kind === "page" ? this.#model?.movedTo(item.urlPath) : undefined,
+      }
     }
 
     if (item.kind === "image" || item.kind === "data") {
-      return { version: fileVersion(target.file) ?? null, dirs: [path.dirname(target.file)] }
+      return {
+        version: fileVersion(target.file) ?? null,
+        dirs: [path.dirname(target.file)],
+        paths: [lexicalDir],
+      }
     }
 
     const settled = settledPage(root, target.file, this.#model)
     // Awaited only when it waits, so a page's change goes out as soon as it is read, as other items' do.
     const { page } = settled instanceof Promise ? await settled : settled
-    const dirs = new Set([lexicalDir, ...page.files.map((file) => path.dirname(file))])
+    const dirs = new Set([
+      lexicalDir,
+      ...page.files.map((file) => path.dirname(file)),
+      ...linkHolders(root, lexicalDir),
+    ])
     return {
       version: page.version,
       dirs: [...dirs].map((dir) => watchable(root, dir, this.#model)),
+      paths: [...dirs, ...page.through.map((file) => path.dirname(file))],
     }
   }
 
   /** A reference that names nothing yet is watched where its file would appear. */
-  async #embedState(
-    key: string,
-  ): Promise<{ version: string | null; dirs: string[]; tables?: Item["tables"] }> {
+  async #embedState(key: string): Promise<State> {
     const root = this.#root
     const data = this.#data
     const [from, reference] = key.split("\n")
@@ -731,6 +770,7 @@ export class Hub {
       version,
       missing,
       tables,
+      written,
       dirs: matched = [],
     } = await urgently(() => data.reads(document.file, reference))
     const dirs = new Set([
@@ -746,6 +786,12 @@ export class Hub {
     return {
       version,
       dirs: [...dirs],
+      paths: [
+        path.dirname(document.file),
+        ...[...files, ...(written ?? []), ...(missing ? [missing] : [])].map((file) =>
+          path.dirname(file),
+        ),
+      ],
       ...(tables && { tables: { names: tables, version: data.documentsVersion(tables) } }),
     }
   }
@@ -754,11 +800,12 @@ export class Hub {
     item.refreshes++
     item.again = false
 
-    for (const dir of item.dirs) {
+    for (const dir of watchedBy(item)) {
       this.registry.release(dir)
     }
 
     item.dirs = []
+    item.above = []
   }
 
   #emit(tab: Tab, message: object): void {
@@ -792,4 +839,33 @@ function watchable(root: string, target: string, watched?: Model): string {
   }
 
   return root
+}
+
+function foldersAbove(root: string, dirs: string[]): string[] {
+  const found = new Set<string>()
+
+  for (const dir of dirs) {
+    for (let at = dir; at !== root && isInside(root, at); at = path.dirname(at)) {
+      found.add(at)
+    }
+  }
+
+  return [...found]
+}
+
+function watchedBy(item: Item): string[] {
+  return [...item.dirs, ...item.above.map((dir) => path.dirname(dir))]
+}
+
+/** The folder holding each link on the way to a folder: pointing a link elsewhere is heard there. */
+function linkHolders(root: string, dir: string): string[] {
+  const found: string[] = []
+
+  for (let at = dir; at !== root && isInside(root, at); at = path.dirname(at)) {
+    if (lstatOf(at)?.isSymbolicLink()) {
+      found.push(path.dirname(at))
+    }
+  }
+
+  return found
 }

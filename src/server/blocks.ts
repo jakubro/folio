@@ -16,7 +16,8 @@ import { backticks } from "../client/backticks.ts"
 import { linksOf } from "../client/frontmatter.ts"
 import { SCHEMA } from "../client/schema.ts"
 import { table, tables } from "../client/tables.ts"
-import { type Claim, claimsIn, queriesIn, referencesIn, VALUE } from "./embeds.ts"
+import { includesIn } from "../client/unresolved.ts"
+import { type Claim, claimsIn, queriesIn, referencesIn, withValuesAs } from "./embeds.ts"
 import { gfm } from "./gfm.ts"
 
 export interface Block {
@@ -116,12 +117,12 @@ const KINDS: Record<string, string> = {
   footnoteDefinition: "footnote",
 }
 const SIMILAR = 0.5
-const DIVIDER_ROW = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
+const DIVIDER_ROW = /^[ \t]*(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/
 const EXACT = new Set(["code", "diagram", "frontmatter"])
-const ITEM = /^([ \t]*)([-*+]|\d+[.)])(?:[ \t]+|$)(.*)$/
-const EMBEDS = /\{table:|\{value:|(?:`{3,}|~{3,})\s*(?:vega-lite|sql\s+query|component\b)|<data\s/i
+const ITEM = /^([ \t]*)([-*+]|\d+[.)])(?:[ \t]+(?![ \t])|$)(.*)$/
+const EMBEDS =
+  /\{table:|\{value:|(?:(?<!`)`{3,}|(?<!~)~{3,})\s*(?:vega-lite|sql\s+query|component\b)|<data\s/i
 const CONTEXT = 80
-const INCLUDE = /(\\?)\{include:\s*([^}\n[\]{"',]*?)\s*\}/g
 const HIDDEN = "\uE0A0"
 const HIDDEN_RUN = /\uE0A0(?:\s*\uE0A0)*/g
 const LITERALS = new Set(["inlineCode", "code", "html", "math", "inlineMath", "yaml"])
@@ -331,7 +332,7 @@ function plainText(node: Nodes, linked?: (part: Nodes) => boolean): string {
           ? " "
           : ""
         : linked && part.type === "text"
-          ? part.value.replace(HIDDEN_RUN, "...").replace(VALUE, "...")
+          ? withValuesAs(part.value.replace(HIDDEN_RUN, "..."), "...")
           : linked && part.type === "inlineCode"
             ? part.value.replace(HIDDEN_RUN, "...")
             : "value" in part
@@ -353,9 +354,15 @@ function plainText(node: Nodes, linked?: (part: Nodes) => boolean): string {
  * unescaped: expansion reads the raw text, which tells includes apart where the parsed text cannot.
  */
 function withIncludesMasked(text: string): Root {
-  const masked = text.replace(INCLUDE, (include: string, slash: string) =>
-    slash ? include.slice(1) : include.replace(/[^\n]/g, HIDDEN),
-  )
+  let masked = ""
+  let last = 0
+
+  for (const { 0: include, 1: slash, index: at } of includesIn(text)) {
+    masked += text.slice(last, at) + (slash ? include.slice(1) : include.replace(/[^\n]/g, HIDDEN))
+    last = at + include.length
+  }
+
+  masked += text.slice(last)
 
   return MARKDOWN.runSync(MARKDOWN.parse(masked), masked) as Root
 }
@@ -555,20 +562,24 @@ export function identify(current: Part[], previous: Block[]): Block[] {
   }
 
   const taken = new Set(ids.filter((id) => id !== undefined))
+  const tried = new Map<string, number>()
 
-  return current.map((part, index) => ({ id: ids[index] ?? fresh(part, taken), ...part }))
+  return current.map((part, index) => ({ id: ids[index] ?? fresh(part, taken, tried), ...part }))
 }
 
-/** Derived from content, not random, so a rebuilt model gives unedited blocks the ids they had. */
-function fresh(part: Part, taken: Set<string>): string {
-  for (let occurrence = 0; ; occurrence++) {
-    const id = createHash("sha1")
-      .update(`${part.kind}\0${normal(part.text, part.kind)}\0${occurrence}`)
-      .digest("hex")
-      .slice(0, 8)
+/**
+ * Derived from content, not random, so a rebuilt model gives unedited blocks the ids they had. A copy of a
+ * block starts after the occurrence its last copy took: every one before is taken, and stays so.
+ */
+function fresh(part: Part, taken: Set<string>, tried: Map<string, number>): string {
+  const content = `${part.kind}\0${normal(part.text, part.kind)}`
+
+  for (let occurrence = tried.get(content) ?? 0; ; occurrence++) {
+    const id = createHash("sha1").update(`${content}\0${occurrence}`).digest("hex").slice(0, 8)
 
     if (!taken.has(id)) {
       taken.add(id)
+      tried.set(content, occurrence + 1)
       return id
     }
   }

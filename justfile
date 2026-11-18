@@ -4,7 +4,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # npm's update notice would fail every gate's warning check whenever npm lags its latest release
 export npm_config_update_notifier := "false"
-# Test runner wrapper: time and total resident memory caps, each with a backstop, and a per-process limit
+# Test runner wrapper: time and total memory-in-use (PSS) caps, each with a backstop, and a per-process limit
 RUN_CAPPED := justfile_directory() / "scripts/run-capped.sh"
 # Clone detector, pinned exactly: its fingerprints are the baseline's format
 JSCPD := "npx --yes jscpd@5.4.2 --config .jscpd.json --baseline .jscpd-baseline.json"
@@ -31,7 +31,7 @@ test *ARGS="test/*.test.ts":
     nice -n 19 {{ RUN_CAPPED }} 10 7168 131072 -- node --test {{ ARGS }} 2>&1 | tee /tmp/folio--test.log
     scripts/warnings.sh /tmp/folio--test.log
 
-# Run every documented behaviour in headless Chromium against the built command; ARGS narrows to files
+# Run one journey per visible behaviour in headless Chromium against the built command; ARGS narrows to files
 e2e *ARGS="e2e/*.test.ts": build
     nice -n 19 {{ RUN_CAPPED }} 15 $(( {{ E2E_JOBS }} * 2048 )) 131072 -- \
         node --test --test-concurrency={{ E2E_JOBS }} --test-timeout=60000 {{ ARGS }} 2>&1 | tee /tmp/folio--e2e.log

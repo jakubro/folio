@@ -33,7 +33,7 @@ import { byteOrderMark, moveSpan, type Span, setSpan, sitesIn } from "./markdown
 import { SCHEMA } from "./schema.ts"
 import { table, tables } from "./tables.ts"
 import {
-  INCLUDE,
+  includesIn,
   MARKED,
   marked,
   markers,
@@ -146,7 +146,10 @@ export async function render(
 /** Draw markdown a component hands over as a page draws its own, into a detached element. */
 export function drawHanded(text: string, theme: Theme): Promise<HTMLElement> {
   // Nothing expands an include here, so each is marked as unresolved, its title saying why.
-  const unexpanded = text.replace(INCLUDE, (written, escaped: string, _, at: number) => {
+  let unexpanded = ""
+  let last = 0
+
+  for (const { 0: written, 1: escaped, index: at } of includesIn(text)) {
     const before = text.slice(0, at).split("\n")
     const where = {
       why: "handed",
@@ -155,8 +158,11 @@ export function drawHanded(text: string, theme: Theme): Promise<HTMLElement> {
       file: "",
     }
 
-    return escaped ? written : marked(where, written)
-  })
+    unexpanded += text.slice(last, at) + (escaped ? written : marked(where, written))
+    last = at + written.length
+  }
+
+  unexpanded += text.slice(last)
 
   return render(unexpanded, NO_SOURCES, "markdown", theme, document, "handed")
 }
@@ -914,7 +920,9 @@ function markIncludes(article: HTMLElement): void {
         ? HANDED
         : why === "loop"
           ? "This include leads back to itself"
-          : "Nothing to include at this path"
+          : why === "irregular"
+            ? "This path is not a regular file"
+            : "Nothing to include at this path"
     marker.dataset.include = `include-${file}:${line}:${column}`
     range.deleteContents()
     range.insertNode(marker)

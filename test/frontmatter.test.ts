@@ -146,7 +146,7 @@ function links(node: ElementContent): [string, string][] {
       : node.children.flatMap(links)
 }
 
-test("a link in a value is a link shown by its text, the words around it kept, and an empty text shows the address", () => {
+test("a link in a value, a list or a map is a link shown by its text, the words around it kept; in code, a key, a comment or an address sanitizing would strip it is none", () => {
   const table = frontmatter(
     'parent: "[P-3](./p-3.md)"\nnote: see [the spec](spec.md) first\nbare: "[](x.md)"\nplain: no link',
   )
@@ -162,84 +162,64 @@ test("a link in a value is a link shown by its text, the words around it kept, a
     ["spec.md", "the spec"],
     ["x.md", "x.md"],
   ])
+
+  {
+    const table = frontmatter(
+      'dependencies: ["[A-1](../archive/a-1.md)", "[A-2](./a-2.md)"]\nrefs:\n  - kind: source\n    item: "[#12](https://example.com/item/12)"',
+    ) as Element
+
+    assert.deepEqual(rows(table), [
+      ["dependencies", { list: ["A-1", "A-2"] }],
+      ["refs", { entries: { keys: ["kind", "item"], rows: [["source", "#12"]] } }],
+    ])
+    assert.deepEqual(links(table), [
+      ["../archive/a-1.md", "A-1"],
+      ["./a-2.md", "A-2"],
+      ["https://example.com/item/12", "#12"],
+    ])
+  }
+
+  {
+    const yaml =
+      "refs:\n  - see [A-1](a-1.md) now\n  - spec: see [A-2](a-2.md#x), then [A-3](a-3.md)\n  - see [A-4 and\n    more](a-4.md)"
+
+    assert.deepEqual(links(frontmatter(yaml) as Element), [
+      ["a-1.md", "A-1"],
+      ["a-2.md#x", "A-2"],
+      ["a-3.md", "A-3"],
+      ["a-4.md", "A-4 and more"],
+    ])
+    assert.deepEqual(
+      linksOf(yaml).map(({ url }) => url),
+      ["a-1.md", "a-2.md#x", "a-3.md", "a-4.md"],
+    )
+  }
+
+  {
+    const yaml =
+      'refs:\n  - |\n    see `x\n    [A-1](a-1.md)` y\n  - "[A-2](a-2.md)": key\n  - plain # [A-3](a-3.md)\nflow: ["a ` b", "[A-4](a-4.md)", "c ` d"]'
+
+    assert.deepEqual(links(frontmatter(yaml) as Element), [["a-4.md", "A-4"]])
+    assert.deepEqual(
+      linksOf(yaml).map(({ url }) => url),
+      ["a-4.md"],
+    )
+  }
+
+  {
+    const table = frontmatter(
+      'run: "[go](javascript:alert)"\nlist: ["[go](vbscript:x)", "[mail](mailto:a@example.com)"]',
+    ) as Element
+
+    assert.deepEqual(rows(table), [
+      ["run", "[go](javascript:alert)"],
+      ["list", { list: ["[go](vbscript:x)", "mail"] }],
+    ])
+    assert.deepEqual(links(table), [["mailto:a@example.com", "mail"]])
+  }
 })
 
-test("a link inside a list or a map is a link shown by its text, its quotes gone", () => {
-  const table = frontmatter(
-    'dependencies: ["[A-1](../archive/a-1.md)", "[A-2](./a-2.md)"]\nrefs:\n  - kind: source\n    item: "[#12](https://example.com/item/12)"',
-  ) as Element
-
-  assert.deepEqual(rows(table), [
-    ["dependencies", { list: ["A-1", "A-2"] }],
-    ["refs", { entries: { keys: ["kind", "item"], rows: [["source", "#12"]] } }],
-  ])
-  assert.deepEqual(links(table), [
-    ["../archive/a-1.md", "A-1"],
-    ["./a-2.md", "A-2"],
-    ["https://example.com/item/12", "#12"],
-  ])
-})
-
-test("an unquoted link in a list or a map, and one YAML reads across lines, is a link like any", () => {
-  const yaml =
-    "refs:\n  - see [A-1](a-1.md) now\n  - spec: see [A-2](a-2.md#x), then [A-3](a-3.md)\n  - see [A-4 and\n    more](a-4.md)"
-
-  assert.deepEqual(links(frontmatter(yaml) as Element), [
-    ["a-1.md", "A-1"],
-    ["a-2.md#x", "A-2"],
-    ["a-3.md", "A-3"],
-    ["a-4.md", "A-4 and more"],
-  ])
-  assert.deepEqual(
-    linksOf(yaml).map(({ url }) => url),
-    ["a-1.md", "a-2.md#x", "a-3.md", "a-4.md"],
-  )
-})
-
-test("a list or a map shows the links its values hold, and none in code across lines, keys or comments", () => {
-  const yaml =
-    'refs:\n  - |\n    see `x\n    [A-1](a-1.md)` y\n  - "[A-2](a-2.md)": key\n  - plain # [A-3](a-3.md)\nflow: ["a ` b", "[A-4](a-4.md)", "c ` d"]'
-
-  assert.deepEqual(links(frontmatter(yaml) as Element), [["a-4.md", "A-4"]])
-  assert.deepEqual(
-    linksOf(yaml).map(({ url }) => url),
-    ["a-4.md"],
-  )
-})
-
-test("a link reworded by escapes is a link all the same, and moves no other from where it is written", () => {
-  const yaml =
-    "l:\n  - \"\\x5bA-7](a-7.md) then [A-8](a-8.md) and [A-7](a-7.md)\"\n  - '[A-9''s](a-9.md)'\nm:\n  ? - \"[A-5](a-5.md)\"\n  : v"
-
-  assert.deepEqual(links(frontmatter(yaml) as Element), [
-    ["a-7.md", "A-7"],
-    ["a-8.md", "A-8"],
-    ["a-7.md", "A-7"],
-    ["a-9.md", "A-9's"],
-  ])
-  assert.deepEqual(
-    linksOf(yaml).map(({ url, offset }) => [url, yaml.slice(offset, offset + 6)]),
-    [
-      ["a-7.md", '"\\x5bA'],
-      ["a-8.md", "[A-8]("],
-      ["a-7.md", "[A-7]("],
-      ["a-9.md", "[A-9''"],
-    ],
-  )
-})
-
-test("a comment on a block value's header line holds no link and moves none", () => {
-  const yaml = "refs:\n  - | # was [A-6](a-6.md)\n    now [A-6](a-6.md)"
-
-  assert.deepEqual(links(frontmatter(yaml) as Element), [["a-6.md", "A-6"]])
-  assert.deepEqual(
-    linksOf(yaml).map(({ offset }) => yaml.slice(offset, offset + 6)),
-    ["[A-6]("],
-  )
-  assert.equal(yaml.slice(0, linksOf(yaml)[0].offset).split("\n").length, 3)
-})
-
-test("between twins a link is placed at the one written nearest its place, and escaped code stays code", () => {
+test("a link is placed where it is written: reworded by escapes, beside its twin or under a commented header line, and escaped code stays code", () => {
   const yaml =
     'refs:\n  - "\\x5bA-10](a-10.md) is the old name;\n    see [A-10](a-10.md)"\ncode: ["\\x60[A-11](a-11.md)\\x60 then [A-11](a-11.md)"]'
 
@@ -256,18 +236,38 @@ test("between twins a link is placed at the one written nearest its place, and e
       ["a-11.md", 4],
     ],
   )
-})
 
-test("an address sanitizing would strip stays text, in a value and in a list", () => {
-  const table = frontmatter(
-    'run: "[go](javascript:alert)"\nlist: ["[go](vbscript:x)", "[mail](mailto:a@example.com)"]',
-  ) as Element
+  {
+    const yaml =
+      "l:\n  - \"\\x5bA-7](a-7.md) then [A-8](a-8.md) and [A-7](a-7.md)\"\n  - '[A-9''s](a-9.md)'\nm:\n  ? - \"[A-5](a-5.md)\"\n  : v"
 
-  assert.deepEqual(rows(table), [
-    ["run", "[go](javascript:alert)"],
-    ["list", { list: ["[go](vbscript:x)", "mail"] }],
-  ])
-  assert.deepEqual(links(table), [["mailto:a@example.com", "mail"]])
+    assert.deepEqual(links(frontmatter(yaml) as Element), [
+      ["a-7.md", "A-7"],
+      ["a-8.md", "A-8"],
+      ["a-7.md", "A-7"],
+      ["a-9.md", "A-9's"],
+    ])
+    assert.deepEqual(
+      linksOf(yaml).map(({ url, offset }) => [url, yaml.slice(offset, offset + 6)]),
+      [
+        ["a-7.md", '"\\x5bA'],
+        ["a-8.md", "[A-8]("],
+        ["a-7.md", "[A-7]("],
+        ["a-9.md", "[A-9''"],
+      ],
+    )
+  }
+
+  {
+    const yaml = "refs:\n  - | # was [A-6](a-6.md)\n    now [A-6](a-6.md)"
+
+    assert.deepEqual(links(frontmatter(yaml) as Element), [["a-6.md", "A-6"]])
+    assert.deepEqual(
+      linksOf(yaml).map(({ offset }) => yaml.slice(offset, offset + 6)),
+      ["[A-6]("],
+    )
+    assert.equal(yaml.slice(0, linksOf(yaml)[0].offset).split("\n").length, 3)
+  }
 })
 
 test("each link the values hold, with the key above it, its value as read, and where it is written", () => {

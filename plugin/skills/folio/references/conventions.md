@@ -1,6 +1,6 @@
 # Declaring a folder's conventions in FOLIO.md
 
-A file named `FOLIO.md`, in capitals, declares what a folder's documents are and the rules they keep. Folio reads it for its folder and everything below it, turns each kind of document into a table any query reads, and checks every rule as the folder changes. Declare a kind for every document shape that recurs - stations, visits, decisions, incidents, tickets - and a rule for every promise those documents should keep.
+A file named `FOLIO.md`, in capitals, declares what a folder's documents are and the rules they keep. Folio reads it for its folder and everything below it, turns each kind of document into a table any query reads, and checks every rule as the folder changes. Declare a kind for every document shape that recurs - stations, visits, decisions, incidents, calibrations - and a rule for every promise those documents should keep.
 
 ## The file
 
@@ -182,7 +182,7 @@ save:
   - where: reports/*.md
 ```
 
-Names the documents Folio may write saved views into: the regions between `<!-- folio view: REF -->` and `<!-- /folio view -->` that each document marks, as [the skill](../SKILL.md) shows. Apart from the digest documents `digests` declares, Folio writes nowhere else.
+Names the documents Folio may write saved views into: the regions between `<!-- folio view: REF -->` and `<!-- /folio view -->` that each document marks, as [the skill](../SKILL.md) shows. A pattern is matched against the file Folio would write: a link's target is written only where an entry names that target. Apart from the digest documents `digests` declares, Folio writes nowhere else.
 
 ## Related
 
@@ -203,7 +203,7 @@ digests:
     period: day
 ```
 
-- **path** - a markdown file relative to the declaration's folder. `{day}` names the day, as `2026-10-15`, and `{week}` the ISO week, as `2026-W42`, so each period gets a document of its own and earlier ones stay as last written; a path naming neither is one document that moves on to each new period.
+- **path** - a markdown file relative to the declaration's folder, or to the served folder when it starts with `/`. `{day}` names the day, as `2026-10-15`, and `{week}` the ISO week, as `2026-W42`, so each period gets a document of its own and earlier ones stay as last written; a path naming neither is one document that moves on to each new period.
 - **period** - `day` or `week`, by the local calendar.
 - Folio creates the document with a title and a region marked `<!-- folio view: digest -->`, and keeps the region current: each document created, changed or removed in the period, grouped by folder and linked, and each embedded value that moved, as before -> after.
 - A path under a dot-folder or `node_modules`, or leading out of the served folder, is listed as a problem. With no `digests` entry, no digest is written.

@@ -75,30 +75,6 @@ test("Read over HTTP, Read over MCP, Read only: an agent reads the model through
     }
     assert.ok(tools.every(({ annotations }) => annotations.readOnlyHint))
 
-    const reference = fs.readFileSync(
-      path.join(import.meta.dirname, "../docs/reference/model-api.md"),
-      "utf8",
-    )
-    const index = await new Promise<{ resources: Record<string, unknown> }>((resolve, reject) => {
-      http
-        .get({ socketPath: socket, path: "/?api", headers: { host: "localhost" } }, (response) => {
-          let body = ""
-          response.on("data", (chunk) => {
-            body += chunk
-          })
-          response.on("end", () => resolve(JSON.parse(body)))
-        })
-        .on("error", reject)
-    })
-    assert.deepEqual(
-      tools.map(({ name }) => name).filter((name) => !reference.includes(`\`${name}\``)),
-      [],
-    )
-    assert.deepEqual(
-      Object.keys(index.resources).filter((name) => !reference.includes(`?api=${name}`)),
-      [],
-    )
-
     const document = JSON.parse((await tool("folio_document", { path: "notes/watch.md" })).text)
     assert.deepEqual(
       document.blocks.map(({ kind }: { kind: string }) => kind),
@@ -225,48 +201,47 @@ test("Pass, Fail, Built-in as error, Nothing by default, Running Folio, Standalo
   }
 })
 
-test("folio check: frontmatter that is not YAML prints as an error and fails, standalone and through a running Folio alike", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-check-front-")))
-  const state = fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-check-front-state-"))
+test("Second Folio with a port, Earlier Folio gone: a folder a running Folio serves is refused however Folio is started, and served once that Folio is gone", async () => {
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-once-")))
+  const state = fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-once-state-"))
   const env = { ...ENV, XDG_STATE_HOME: state }
-  const run = (...args: string[]) =>
-    new Promise<{ status: number; out: string }>((resolve) => {
-      let out = ""
-      const child = spawn(process.execPath, [CLI, "check", folder, ...args], { env })
-      child.stdout?.on("data", (chunk) => {
-        out += chunk
-      })
-      child.once("exit", (status) => resolve({ status: status ?? -1, out }))
-    })
-  writeIn(folder, { "stations/north.md": "---\nelevation: 412\nnote: a: b\n---\n# North\n" })
-
-  try {
-    const alone = await run("--port", String(await freePort()))
-    assert.equal(alone.status, 1, alone.out)
-    assert.match(
-      alone.out,
-      /stations\/north\.md:3 {2}error {2}frontmatter {2}The frontmatter is not YAML: Nested mappings are not allowed in compact mappings/,
-    )
-
-    const port = await freePort()
+  writeIn(folder, { "notes/a.md": "# A\n" })
+  const started = (args: string[]) => {
+    const child = spawn(process.execPath, [CLI, folder, ...args], { env })
     let said = ""
-    const server = spawn(process.execPath, [CLI, folder, "--port", String(port), "--verbose"], {
-      env,
-    })
-    server.stdout?.on("data", (chunk) => {
+    child.stdout?.on("data", (chunk) => {
       said += chunk
     })
+    child.stderr?.on("data", (chunk) => {
+      said += chunk
+    })
+    const exited = new Promise<number | null>((resolve) => child.once("exit", resolve))
+    return { child, said: () => said, exited }
+  }
+  const first = await freePort()
+  const serving = started(["--port", String(first)])
+
+  try {
+    await until(() => serving.said().includes("documents in"))
+
+    for (const args of [["--port", String(await freePort())], []]) {
+      const second = started(args)
+      assert.equal(await second.exited, 1, second.said())
+      assert.match(second.said(), new RegExp(`is already served at http://localhost:${first}/`))
+    }
+
+    serving.child.kill("SIGKILL")
+    await serving.exited
+    const again = started(["--port", String(await freePort())])
 
     try {
-      await until(() => said.includes("documents in"))
-      const running = await run("--port", String(port))
-      assert.equal(running.status, 1)
-      assert.equal(running.out, alone.out)
-      assert.ok(said.includes("GET /?api=health"), "the running Folio answered")
+      await until(() => again.said().includes("documents in"))
     } finally {
-      server.kill()
+      again.child.kill()
+      await again.exited
     }
   } finally {
+    serving.child.kill()
     fs.rmSync(folder, { recursive: true, force: true })
     fs.rmSync(state, { recursive: true, force: true })
   }

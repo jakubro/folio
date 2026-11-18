@@ -21,6 +21,7 @@ export interface Change {
     | "related"
   path: string
   version: string | null
+  moved?: string
 }
 
 /**

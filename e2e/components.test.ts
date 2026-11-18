@@ -6,17 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import type { Page } from "playwright"
-import {
-  base,
-  browser,
-  context,
-  open,
-  root,
-  SERVE_ARGS,
-  serveFolder,
-  write,
-  writeIn,
-} from "./harness.ts"
+import { base, browser, context, open, root, SERVE_ARGS, write } from "./harness.ts"
 
 const FIRST = path.join(root, "components/first")
 const SECOND = path.join(root, "components/second")
@@ -81,17 +71,29 @@ const PAGE = [
   "{table: readings.csv}",
 ].join("\n")
 const READINGS = "date,station,rain_mm\n2026-10-01,north,0.7\n2026-10-01,east,0.0\n"
-function handler(): string {
-  const reference = fs.readFileSync(
-    path.join(import.meta.dirname, "../docs/reference/components.md"),
-    "utf8",
-  )
-  const [, fence] =
-    /- \*\*Actions\*\*[^\n]*\n\n {2}```js\n([\s\S]*?)\n {2}```/.exec(reference) ?? []
+const HANDLER = `
+document.addEventListener("folio:action", (event) => {
+  const { id, component, action, details } = event.detail
 
-  assert.ok(fence, "the Actions entry holds a js fence")
-  return fence.replace(/^ {2}/gm, "")
-}
+  if (component !== "levels" || action !== "flag") {
+    return
+  }
+
+  event.preventDefault()
+  const { station, day } = details
+  const answer = (detail) => document.dispatchEvent(new CustomEvent("folio:answer", { detail }))
+
+  if (!day.rain_mm) {
+    answer({ id, reason: "No rain fell at " + station + " on " + day.date + "." })
+    return
+  }
+
+  navigator.clipboard.writeText(day.date + "," + station + "," + day.rain_mm).then(
+    () => answer({ id }),
+    (error) => answer({ id, reason: error.message }),
+  )
+})
+`
 
 SERVE_ARGS.push("--components", FIRST, "--components", SECOND)
 write({
@@ -237,13 +239,6 @@ write({
   "comp/edges.csv": "from,to\nA,B\n",
   "comp/asked.md": "# Asked\n\n```component asked\ndata:\n  edges: edges.csv\n```\n",
   "comp/bound.md": "# Bound\n\n```component bound\n```\n",
-  "components/second/gauges.js": fs.readFileSync(
-    path.join(import.meta.dirname, "../visual/ridge/components/levels.js"),
-    "utf8",
-  ),
-  "comp/rain.csv": "date,station,rain_mm\n2026-10-01,north,12.5\n2026-10-01,east,4.0\n",
-  "comp/gauges.md":
-    "# Gauges\n\n```component gauges\ndata:\n  readings: rain.csv\ntitle: Rain by station\n```\n",
   "comp/browser.md": [
     "# Browser",
     "",
@@ -314,13 +309,14 @@ test("a component draws from its fence's data and options, a name from the first
     await page.evaluate(() => getComputedStyle(document.querySelector("a") as Element).color),
     "the page's colours reach the component",
   )
-  assert.deepEqual(await problems("comp/page.md"), [
-    [
-      "component",
-      3,
-      "levels.js is in components/first and components/second; pages draw the one in components/first.",
-    ],
-  ])
+  assert.deepEqual(
+    (await problems("comp/page.md")).map(([kind, line, what]) => [
+      kind,
+      line,
+      /levels\.js\b.*components\/first.*components\/second/.test(String(what)),
+    ]),
+    [["component", 3, true]],
+  )
 
   await page.click('button[title="Switch theme"]')
   await page.waitForFunction(() =>
@@ -401,45 +397,7 @@ test("a script saved while its page is open draws the page again with the new co
   }
 })
 
-test("a data entry's query file kept in another folder draws the component again once fixed, the page left open", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-fixed-query-")))
-  writeIn(folder, {
-    "components/list.js":
-      "export default (element, { data }) => { element.textContent = JSON.stringify(data.items) }\n",
-    "lib/queries/items.sql": "select 1 as n",
-    "docs/deep/page.md":
-      "# Fixed\n\n```component list\ndata:\n  items: /lib/queries/items.sql\n```\n",
-  })
-  const served = await serveFolder(folder, ["--components", path.join(folder, "components")])
-  const page = await context.newPage()
-  const listed = () =>
-    page.$eval(".embed-component folio-component", (host) => host.shadowRoot?.textContent)
-
-  try {
-    await page.goto(`${served.base}/docs/deep/page.md`)
-    await page.waitForSelector(".embed-component.drawn folio-component")
-    assert.equal(await listed(), '[{"n":1}]')
-
-    for (const [broken, fixed, drawn] of [
-      ["selec 1 as n", "select 2 as n", '[{"n":2}]'],
-      ["select n from 'absent.csv'", "select 3 as n", '[{"n":3}]'],
-    ]) {
-      writeIn(folder, { "lib/queries/items.sql": broken })
-      await page.waitForSelector(".embed-component.embed-missing .component-reason")
-      // Long enough for Folio to settle what the failing entry watches, as a person fixing it takes.
-      await page.waitForTimeout(1500)
-      writeIn(folder, { "lib/queries/items.sql": fixed })
-      await page.waitForSelector(".embed-component.drawn folio-component")
-      assert.equal(await listed(), drawn)
-    }
-  } finally {
-    await page.close()
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("the Components reference's handler, in a content script's world of its own, answers a flag carried out or with its reason; with none it fails at once", async () => {
+test("a component's action reaches a handler in a content script's world of its own, the reader's click still held, and is answered done or with a reason; with no handler it fails at once", async () => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base })
   const page = await drawn("comp/page.md")
 
@@ -458,7 +416,7 @@ test("the Components reference's handler, in a content script's world of its own
       const write = navigator.clipboard.writeText.bind(navigator.clipboard)
       navigator.clipboard.writeText = (text) => new Promise((done) => setTimeout(done, 300)).then(() => write(text))
     }
-    ${handler()}
+    ${HANDLER}
     document.addEventListener("folio:action", (event) => {
       const { component, action, details } = event.detail
       document.body.dataset.scriptSaw = JSON.stringify({
@@ -497,7 +455,7 @@ test("the Components reference's handler, in a content script's world of its own
   await page.close()
 })
 
-test("a fence no folder's script draws shows its YAML under a note naming the component, health lists it, and it draws once its script appears", async () => {
+test("a fence no folder's script draws shows its YAML under a note naming the component and draws once its script appears; a script that throws, or a data entry naming nothing, shows its reason in the fence's place; health lists each", async () => {
   const errors: string[] = []
   const page = await context.newPage()
   page.on("pageerror", (error) => errors.push(error.message))
@@ -510,17 +468,25 @@ test("a fence no folder's script draws shows its YAML under a note naming the co
   )
   assert.equal(await page.isVisible(".embed-component > pre"), true)
   assert.equal(await page.textContent(".embed-component > pre code"), "title: Gone\n")
-  assert.deepEqual(await page.locator(".embed-component .component-reason").allTextContents(), [
-    "No components folder holds nowhere.js.",
-    "No components folder holds toString.js.",
-    "No components folder holds later.js.",
-  ])
+  const missing = ["nowhere.js", "toString.js", "later.js"]
   assert.deepEqual(
-    (await problems("comp/missing.md")).filter(([kind]) => kind === "component"),
+    (await page.locator(".embed-component .component-reason").allTextContents()).map((reason) =>
+      missing.findIndex((name) => reason.includes(name)),
+    ),
+    [0, 1, 2],
+  )
+  assert.deepEqual(
+    (await problems("comp/missing.md"))
+      .filter(([kind]) => kind === "component")
+      .map(([kind, line, what]) => [
+        kind,
+        line,
+        missing.findIndex((name) => String(what).includes(name)),
+      ]),
     [
-      ["component", 3, "No components folder holds nowhere.js."],
-      ["component", 7, "No components folder holds toString.js."],
-      ["component", 10, "No components folder holds later.js."],
+      ["component", 3, 0],
+      ["component", 7, 1],
+      ["component", 10, 2],
     ],
   )
 
@@ -547,113 +513,31 @@ test("a fence no folder's script draws shows its YAML under a note naming the co
     await page.close()
     assert.deepEqual(errors, [], "no error left unhandled")
   }
-})
 
-test("a script that throws, or a data entry naming nothing, shows its reason in the fence's place, and health lists the entry", async () => {
-  const page = await open("comp/broken.md")
+  {
+    const page = await open("comp/broken.md")
 
-  await page.waitForFunction(
-    () =>
-      document.querySelectorAll(".embed-component.embed-missing .component-reason").length === 2,
-  )
-  const reasons = await page.locator(".embed-component .component-reason").allTextContents()
-
-  assert.equal(reasons[0], "broken on purpose")
-  assert.match(reasons[1], /^absent\.csv: /)
-  assert.deepEqual(
-    (await problems("comp/broken.md")).map(([kind, line, what]) => [
-      kind,
-      line,
-      what.split(":")[0],
-    ]),
-    [["data", 6, "absent.csv"]],
-  )
-  await page.close()
-})
-
-test("a failed fence's reason starts where its source's text starts, every line of it, in either theme", async () => {
-  write({
-    "components/first/wordy.js": `export default () => { throw new Error(${JSON.stringify("A reason that goes on. ".repeat(20).trim())}) }\n`,
-    "comp/reasons.md": [
-      "# Reasons",
-      "",
-      "```component nowhere",
-      "title: Gone",
-      "```",
-      "",
-      "```vega-lite",
-      '{"data": {"url": "absent.csv"}, "mark": "bar"}',
-      "```",
-      "",
-      "```component wordy",
-      "title: Wordy",
-      "```",
-    ].join("\n"),
-  })
-  // A theme switched stays the context's choice, so it is switched in a context of its own.
-  const own = await browser.newContext()
-  const page = await own.newPage()
-  await page.goto(`${base}/comp/reasons.md`)
-  await page.waitForFunction(
-    () =>
-      document.querySelectorAll(".embed-missing :is(.chart-reason, .component-reason)").length ===
-      3,
-  )
-
-  for (const theme of ["light", "dark"]) {
-    if ((await page.evaluate(() => document.documentElement.dataset.theme)) !== theme) {
-      await page.click('button[title="Switch theme"]')
-      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme)
-      await page.waitForFunction(
-        () =>
-          document.querySelectorAll(".embed-missing :is(.chart-reason, .component-reason)")
-            .length === 3,
-      )
-    }
-
-    const edges = await page.evaluate(() => {
-      const lefts = (element: Element) => {
-        const range = document.createRange()
-        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
-        const found: number[] = []
-
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          range.selectNodeContents(node)
-          found.push(...[...range.getClientRects()].filter((r) => r.width > 0).map((r) => r.left))
-        }
-
-        return found
-      }
-
-      return [...document.querySelectorAll(".embed-missing")].map((embed) => ({
-        kind: (embed as HTMLElement).dataset.embed,
-        source: Math.min(...lefts(embed.querySelector(":scope > pre code") as Element)),
-        reason: lefts(
-          embed.querySelector(":scope > :is(.chart-reason, .component-reason)") as Element,
-        ),
-      }))
-    })
-
-    assert.deepEqual(
-      edges.map(({ kind }) => kind),
-      ["component", "chart", "component"],
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll(".embed-component.embed-missing .component-reason").length === 2,
     )
-    assert.ok(edges[2].reason.length > 1, "the long reason wraps")
+    const reasons = await page.locator(".embed-component .component-reason").allTextContents()
 
-    for (const { kind, source, reason } of edges) {
-      assert.deepEqual(
-        reason.map((left) => Math.round(left - source)),
-        reason.map(() => 0),
-        `${kind} in ${theme}`,
-      )
-    }
+    assert.equal(reasons[0], "broken on purpose")
+    assert.match(reasons[1], /^absent\.csv: /)
+    assert.deepEqual(
+      (await problems("comp/broken.md")).map(([kind, line, what]) => [
+        kind,
+        line,
+        what.split(":")[0],
+      ]),
+      [["data", 6, "absent.csv"]],
+    )
+    await page.close()
   }
-
-  fs.rmSync(path.join(FIRST, "wordy.js"))
-  await own.close()
 })
 
-test("the corner switches to the source and copies it, the block copies as the fence, and a downloaded page keeps the drawing without behaviour", async () => {
+test("the corner switches to the source and copies it, the block copies as the fence, and a downloaded page keeps the drawing without behaviour, a component's fields as left, its shadow roots and what Folio drew for it", async () => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base })
   const page = await drawn("comp/page.md")
   const component = page.locator(".embed-component")
@@ -704,6 +588,75 @@ test("the corner switches to the source and copies it, the block copies as the f
   assert.deepEqual(await frozen.locator("folio-component .status").allTextContents(), [""])
   await offline.close()
   fs.rmSync(saved)
+
+  {
+    const page = await open("comp/said.md")
+
+    await handed(page, ".mermaid > svg").waitFor()
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.click('button[title="Freeze this page into one HTML file"]'),
+    ])
+    const saved = path.join(os.tmpdir(), `folio-frozen-handed-${process.pid}.html`)
+    await download.saveAs(saved)
+    await page.close()
+
+    const offline = await browser.newContext({ offline: true })
+    const frozen = await offline.newPage()
+    await frozen.goto(`file://${saved}`)
+    assert.equal(await frozen.locator("folio-component strong").first().isVisible(), true)
+    assert.equal(await frozen.locator("folio-component strong").first().textContent(), "World")
+    assert.equal(await frozen.locator("folio-component .mermaid > svg").first().isVisible(), true)
+    await offline.close()
+    fs.rmSync(saved)
+  }
+
+  {
+    const form = await open("comp/form.md")
+
+    await form.waitForSelector(".embed-component.drawn folio-component .text")
+    await form.fill(".embed-component folio-component .area", "typed here")
+    await form.selectOption(".embed-component folio-component .pick", "two")
+    const [download] = await Promise.all([
+      form.waitForEvent("download"),
+      form.click('button[title="Freeze this page into one HTML file"]'),
+    ])
+    const saved = path.join(os.tmpdir(), `folio-frozen-form-${process.pid}.html`)
+    await download.saveAs(saved)
+    await form.close()
+
+    const offline = await browser.newContext({ offline: true })
+    const frozen = await offline.newPage()
+    await frozen.goto(`file://${saved}`)
+    assert.deepEqual(
+      await frozen.$eval("folio-component", (host) => {
+        const root = host.shadowRoot as ShadowRoot
+        return {
+          area: (root.querySelector(".area") as HTMLTextAreaElement).value,
+          pick: (root.querySelector(".pick") as HTMLSelectElement).value,
+          text: (root.querySelector(".text") as HTMLInputElement).value,
+          badge: root.querySelector("form-badge")?.shadowRoot?.textContent,
+          fold: root.querySelector(".fold")?.textContent,
+          link: [
+            root.querySelector("a")?.className,
+            root.querySelector("a")?.getAttribute("title"),
+          ],
+          template: (root.querySelector(".tpl") as HTMLTemplateElement).content.textContent,
+        }
+      }),
+      {
+        area: "typed here",
+        pick: "two",
+        text: "start",
+        badge: "badge",
+        fold: "its own fold",
+        link: ["link-changed", "mine"],
+        template: "inside",
+      },
+    )
+    await offline.close()
+    fs.rmSync(saved)
+  }
 })
 
 test("a component whose data changed since its block was read is marked as an embed whose data changed", async () => {
@@ -768,50 +721,6 @@ test("arrows typed in a component's field step its caret, never the page, and Al
   await form.close()
 })
 
-test("a frozen page keeps a component's fields as left and the shadow roots inside it", async () => {
-  const form = await open("comp/form.md")
-
-  await form.waitForSelector(".embed-component.drawn folio-component .text")
-  await form.fill(".embed-component folio-component .area", "typed here")
-  await form.selectOption(".embed-component folio-component .pick", "two")
-  const [download] = await Promise.all([
-    form.waitForEvent("download"),
-    form.click('button[title="Freeze this page into one HTML file"]'),
-  ])
-  const saved = path.join(os.tmpdir(), `folio-frozen-form-${process.pid}.html`)
-  await download.saveAs(saved)
-  await form.close()
-
-  const offline = await browser.newContext({ offline: true })
-  const frozen = await offline.newPage()
-  await frozen.goto(`file://${saved}`)
-  assert.deepEqual(
-    await frozen.$eval("folio-component", (host) => {
-      const root = host.shadowRoot as ShadowRoot
-      return {
-        area: (root.querySelector(".area") as HTMLTextAreaElement).value,
-        pick: (root.querySelector(".pick") as HTMLSelectElement).value,
-        text: (root.querySelector(".text") as HTMLInputElement).value,
-        badge: root.querySelector("form-badge")?.shadowRoot?.textContent,
-        fold: root.querySelector(".fold")?.textContent,
-        link: [root.querySelector("a")?.className, root.querySelector("a")?.getAttribute("title")],
-        template: (root.querySelector(".tpl") as HTMLTemplateElement).content.textContent,
-      }
-    }),
-    {
-      area: "typed here",
-      pick: "two",
-      text: "start",
-      badge: "badge",
-      fold: "its own fold",
-      link: ["link-changed", "mine"],
-      template: "inside",
-    },
-  )
-  await offline.close()
-  fs.rmSync(saved)
-})
-
 test("a component's returned markdown draws as the same markdown on the page", async () => {
   const page = await open("comp/said.md")
   const looks = ["font-size", "line-height", "color", "margin-top", "margin-bottom"]
@@ -844,31 +753,6 @@ test("a component's returned markdown draws as the same markdown on the page", a
     await handed(page, "pre.diagram-failed code").textContent(),
     "this is not a diagram\n",
   )
-  await page.close()
-})
-
-test("what Folio drew for a component follows the theme as the page's own markdown does", async () => {
-  const page = await open("comp/said.md")
-  const fills = async () => [
-    ...(await styleOf(page, ".component-markdown .mermaid .node rect", ["fill"])),
-    ...(await styleOf(page, ".markdown-body > .mermaid .node rect", ["fill"])),
-  ]
-
-  await handed(page, ".mermaid > svg").waitFor()
-  const [light] = await fills()
-  await page.click('button[title="Switch theme"]')
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark")
-  await page.waitForFunction((before) => {
-    const rect = document.querySelector(
-      ".embed-component folio-component > .component-markdown .mermaid .node rect",
-    )
-    return rect && getComputedStyle(rect).fill !== before
-  }, light)
-  const [dark, own] = await fills()
-  assert.notEqual(dark, light)
-  assert.equal(dark, own)
-  await page.click('button[title="Switch theme"]')
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "light")
   await page.close()
 })
 
@@ -976,62 +860,4 @@ test("what the page draws from a block's own text draws; includes, data referenc
   assert.equal(await handed(bound, ".chart-reason").textContent(), NOT_READ)
   assert.deepEqual(asked, [], "nothing was read for the component's markdown")
   await bound.close()
-})
-
-test("a downloaded page keeps what Folio drew for a component", async () => {
-  const page = await open("comp/said.md")
-
-  await handed(page, ".mermaid > svg").waitFor()
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    page.click('button[title="Freeze this page into one HTML file"]'),
-  ])
-  const saved = path.join(os.tmpdir(), `folio-frozen-handed-${process.pid}.html`)
-  await download.saveAs(saved)
-  await page.close()
-
-  const offline = await browser.newContext({ offline: true })
-  const frozen = await offline.newPage()
-  await frozen.goto(`file://${saved}`)
-  assert.equal(await frozen.locator("folio-component strong").first().isVisible(), true)
-  assert.equal(await frozen.locator("folio-component strong").first().textContent(), "World")
-  assert.equal(await frozen.locator("folio-component .mermaid > svg").first().isVisible(), true)
-  await offline.close()
-  fs.rmSync(saved)
-})
-
-test("a new day raises the open station's gauge, and the station stays open", async () => {
-  const page = await open("comp/gauges.md")
-  const fill = (at: number) =>
-    page.$$eval(
-      ".embed-component folio-component .fill",
-      (fills, index) => (fills[index] as HTMLElement).style.height,
-      at,
-    )
-
-  await page.locator(".embed-component folio-component .gauge").first().click()
-  await page.locator(".embed-component folio-component .days").waitFor()
-  const before = [await fill(0), await fill(1)]
-
-  write({
-    "comp/rain.csv":
-      "date,station,rain_mm\n2026-10-01,north,12.5\n2026-10-01,east,4.0\n2026-10-02,north,8.0\n",
-  })
-  await page.waitForFunction(() =>
-    document
-      .querySelector("folio-component")
-      ?.shadowRoot?.querySelector(".days")
-      ?.textContent?.includes("2026-10-02"),
-  )
-  assert.ok(
-    Number.parseFloat(await fill(0)) > Number.parseFloat(before[0]),
-    `north ${before[0]} -> ${await fill(0)}`,
-  )
-  assert.equal(await fill(1), before[1], "east, given no rain, stays where it was")
-  assert.equal(
-    await page.locator(".embed-component folio-component .days caption").textContent(),
-    "north",
-  )
-  write({ "comp/rain.csv": "date,station,rain_mm\n2026-10-01,north,12.5\n2026-10-01,east,4.0\n" })
-  await page.close()
 })

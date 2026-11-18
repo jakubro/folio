@@ -5,11 +5,22 @@
 
 import fs from "node:fs"
 import path from "node:path"
-import { belowRoot, confine, type Format, formatOf, globOf, isInside, isPruned } from "./files.ts"
+import {
+  belowRoot,
+  confine,
+  type Format,
+  formatOf,
+  type Glob,
+  globOf,
+  isInside,
+  isPruned,
+} from "./files.ts"
 
 export interface Reference {
   /** Resolved through symlinks, inside the served folder. */
   file: string
+  /** As the reference names it, before any link on the way is followed. */
+  written: string
   format: Format
   part: string
 }
@@ -111,7 +122,14 @@ export async function plan(
   folder: string,
   source: Source,
   { documents, reserve, absolute = false, walks, filesOnly = false }: Planning = {},
-): Promise<{ sql: string; files: string[]; documents: string[]; dirs: string[]; linked: boolean }> {
+): Promise<{
+  sql: string
+  files: string[]
+  documents: string[]
+  dirs: string[]
+  linked: boolean
+  written: string[]
+}> {
   const tree = treeOf(await parsed(runner, sql))
 
   if (tree.error && !/only select/i.test(tree.error_message)) {
@@ -127,6 +145,7 @@ export async function plan(
   const files = new Set<string>()
   const tables = new Set<string>()
   const dirs = new Set<string>()
+  const written = new Set<string>()
   let linked = false
   // The visit below is synchronous, and a walk of a large folder must not hold up the server.
   const walked = new Map(
@@ -161,6 +180,27 @@ export async function plan(
 
     return found.files
   }
+  // Only the files are asked for: every file named is gathered, a missing one with the rest.
+  const unresolved: string[] = []
+  const located = (name: string) => {
+    try {
+      return resolve(name, root, folder, absolute)
+    } catch (error) {
+      const missing = (error as { missing?: string }).missing
+
+      if (!filesOnly || missing === undefined) {
+        throw error
+      }
+
+      unresolved.push(missing)
+      return undefined
+    }
+  }
+  // A pattern as written, so a link on the way to the folders it walks is heard where it lives.
+  const asWritten = (pattern: string) => {
+    const asked = absolute ? fromRoot(root, pattern) : pattern
+    return asked.startsWith("/") ? path.join(root, asked) : path.resolve(folder, asked)
+  }
   // Bound once the whole tree is checked, so a refusal never leaves a source half-made and unawaited.
   const bindings: (() => Promise<void>)[] = []
   let inline = 0
@@ -178,14 +218,24 @@ export async function plan(
 
     if (record.type === "BASE_TABLE" && fileLike(record) && isPattern(String(record.table_name))) {
       const found = matched(String(record.table_name))
+      written.add(asWritten(String(record.table_name)))
       bindings.push(async () => {
         const bound = await source(found, String(record.table_name))
         record.alias ||= record.table_name
         rename(record, bound)
       })
     } else if (record.type === "BASE_TABLE" && fileLike(record)) {
-      const reference = resolve(String(record.table_name), root, folder, absolute)
-      linked ||= viaLink(String(record.table_name), reference, root, folder, absolute)
+      const reference = located(String(record.table_name))
+
+      if (!reference) {
+        return
+      }
+
+      if (viaLink(String(record.table_name), reference, root, folder, absolute)) {
+        linked = true
+        written.add(reference.written)
+      }
+
       files.add(relative(root, reference.file))
       bindings.push(async () => {
         const bound = await source(reference, String(record.table_name))
@@ -227,6 +277,12 @@ export async function plan(
 
         if (isPattern(literal.text)) {
           const found = matched(literal.text)
+          written.add(asWritten(literal.text))
+
+          // Only the files are asked for: a pattern matching nothing yet reads nothing, its folders watched.
+          if (found.length === 0 && filesOnly) {
+            return
+          }
 
           if (found.length === 0) {
             throw Object.assign(new Unreadable(`No data file matches ${literal.text}.`), {
@@ -290,8 +346,17 @@ export async function plan(
             })
           }
         } else {
-          const reference = resolve(literal.text, root, folder, absolute)
-          linked ||= viaLink(literal.text, reference, root, folder, absolute)
+          const reference = located(literal.text)
+
+          if (!reference) {
+            return
+          }
+
+          if (viaLink(literal.text, reference, root, folder, absolute)) {
+            linked = true
+            written.add(reference.written)
+          }
+
           files.add(relative(root, reference.file))
           literal.text = reference.file
 
@@ -308,9 +373,26 @@ export async function plan(
   }
 
   visit(tree.statements)
+
+  // A query file's own files are gathered as it is bound, a missing one among them or not.
+  if (filesOnly) {
+    for (const bind of bindings) {
+      await bind()
+    }
+  }
+
+  if (unresolved.length > 0) {
+    throw Object.assign(new Unreadable(`No data file at ${unresolved[0]}.`), {
+      missing: unresolved[0],
+      unresolved,
+      files: [...files],
+      dirs: [...dirs],
+    })
+  }
+
   reserve?.(inline)
 
-  for (const bind of bindings) {
+  for (const bind of filesOnly ? [] : bindings) {
     await bind()
   }
 
@@ -328,6 +410,7 @@ export async function plan(
     documents: [...tables],
     dirs: [...dirs],
     linked,
+    written: [...written],
   }
 }
 
@@ -448,7 +531,7 @@ export class Walks {
     dir: string,
     at: string,
     left: number,
-    regex: RegExp,
+    regex: Glob,
     root: string,
   ): Promise<void> {
     const { dirs } = kept
@@ -617,7 +700,7 @@ async function visitDir(
   dir: string,
   at: string,
   left: number,
-  regex: RegExp,
+  regex: Glob,
   root: string,
   files: Omit<Matched, "part">[],
   subdirs: string[],
@@ -641,7 +724,7 @@ async function visitDir(
     const file = real ? await fs.promises.stat(real).catch(() => undefined) : undefined
 
     if (real && format && format !== "sql" && file?.isFile()) {
-      files.push({ file: real, format, path: within })
+      files.push({ file: real, written: path.join(dir, dirent.name), format, path: within })
 
       if (real !== path.join(dir, dirent.name)) {
         linked.push(real)
@@ -721,7 +804,7 @@ function locate(
   name: string,
   root: string,
   folder: string,
-): { file: string; format: Format } | undefined {
+): { file: string; written: string; format: Format } | undefined {
   const target = address.startsWith("/") ? path.join(root, address) : path.resolve(folder, address)
   const real = isInside(root, target) ? confine(root, path.relative(root, target)) : undefined
 
@@ -731,7 +814,9 @@ function locate(
   }
 
   const format = real && formatOf(real)
-  return real && format && fs.statSync(real).isFile() ? { file: real, format } : undefined
+  return real && format && fs.statSync(real).isFile()
+    ? { file: real, written: target, format }
+    : undefined
 }
 
 function fromRoot(root: string, name: string): string {

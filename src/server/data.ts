@@ -12,7 +12,7 @@ import { CATEGORIES, numberOf, type Wanted, wanted } from "../client/tableviews.
 import type { DocumentTable } from "./documents.ts"
 import { type QueryFence, queriesOf, referencesIn } from "./embeds.ts"
 import { partOf } from "./failures.ts"
-import { type Format, formatOf } from "./files.ts"
+import { type Format, formatOf, isInside, openRegular, readRegularText } from "./files.ts"
 import { type BlocksOf, expand, expandText } from "./includes.ts"
 import { alive, startOf } from "./processes.ts"
 import {
@@ -36,6 +36,7 @@ interface PlannedFiles {
   documents: string[]
   dirs: string[]
   linked: boolean
+  written: string[]
 }
 
 interface Column {
@@ -64,6 +65,11 @@ export interface DataTable {
   error?: string
 }
 
+export interface LeftOut {
+  path: string
+  reason: string
+}
+
 /** What a document embeds: a file's rows, or the value a part of it names. */
 export interface Embedded {
   version: string
@@ -71,6 +77,7 @@ export interface Embedded {
   value?: unknown
   error?: string
   waiting?: string
+  leftOut?: LeftOut[]
 }
 
 export interface DataPage {
@@ -82,6 +89,8 @@ export interface DataPage {
   value?: unknown
   /** The start of a nested document too large to read whole, or one that does not parse. */
   text?: string
+  /** The keys down to each whole number the value holds as text, as it is too large for a double. */
+  exact?: string[][]
   /** What the page leaves out of a file that is otherwise read, and why. */
   note?: string
   tables?: DataTable[]
@@ -283,6 +292,24 @@ interface Run {
   /** Each view made for a file the query names, by its place in the folder, so no error shows the view. */
   views: Map<string, string>
   readers: number
+  leftOut: Map<string, string>
+  jsonFiles: Map<string, string>
+  stacks: Map<string, JsonPart[]>
+  shapes: Map<string, Map<string, string>>
+  loose: Map<string, Set<string>>
+  filled: Map<string, string>
+  clash?: unknown
+}
+
+interface JsonPart {
+  path: string
+  body: string
+}
+
+interface Typed {
+  key: string
+  nested: boolean
+  onePerType: JsonPart[]
 }
 
 /** Whether an error says only that a read or a query ran out of time, which a later try may not. */
@@ -296,6 +323,8 @@ export function timedOut(error: string): boolean {
 export function urgently<T>(work: () => T): T {
   return LANE.run(URGENT, work)
 }
+
+export class Reading extends Error {}
 
 /** Reads a served folder's data files; the engine starts on first use. */
 export class Data {
@@ -328,7 +357,7 @@ export class Data {
   /** The last run of each query, by folder and text, the most recently asked last. */
   readonly #queries = new Map<
     string,
-    { version: string; run: Promise<{ grid: Grid; files: string[] }> }
+    { version: string; run: Promise<{ grid: Grid; files: string[]; leftOut: LeftOut[] }> }
   >()
   #instance: Promise<Instance> | undefined
   #attached = 0
@@ -381,7 +410,7 @@ export class Data {
         case "duckdb":
           return { ...base, ...(await this.#database(file, table, rows, refinement)) }
         case "sql": {
-          const text = fs.readFileSync(file, "utf8")
+          const text = readRegularText(file)
           const ran = await this.query(text, path.dirname(file), { limit: QUERY_ROWS }).catch(
             (error: unknown) => error,
           )
@@ -508,7 +537,7 @@ export class Data {
       }
 
       if (format === "sql") {
-        return this.embedQuery(fs.readFileSync(file, "utf8"), path.dirname(file), version, part)
+        return this.embedQuery(readRegularText(file), path.dirname(file), version, part)
       }
 
       if (format === "json" || format === "yaml") {
@@ -539,13 +568,17 @@ export class Data {
 
   /** Embed a query's result, or the value a part of it names, as a file's rows are embedded. */
   async embedQuery(sql: string, folder: string, version: string, part: string): Promise<Embedded> {
+    const read = (leftOut: LeftOut[] = []) => ({ version, ...(leftOut.length > 0 && { leftOut }) })
+
     try {
-      const { grid } = await this.#shared(sql, folder, version)
-      return part ? { version, value: walk(records(grid), part) } : { version, grid }
+      const { grid, leftOut } = await this.#shared(sql, folder, version)
+      return part
+        ? { ...read(leftOut), value: walk(records(grid), part) }
+        : { ...read(leftOut), grid }
     } catch (error) {
       return error instanceof Reading
         ? { version, waiting: READING }
-        : { version, error: this.#message(error) }
+        : { ...read((error as { leftOut?: LeftOut[] }).leftOut), error: this.#message(error) }
     }
   }
 
@@ -579,21 +612,39 @@ export class Data {
 
   /**
    * Run one SELECT whose file references resolve against `folder`, stopping it after 10 s and
-   * keeping the first `limit` rows; it reads only the served folder. Names the files it read.
+   * keeping the first `limit` rows; it reads only the served folder. Names the files it read, and
+   * those a pattern matched and left out as unreadable, on a failure too.
    * `absolute` also takes a quoted path starting with the served folder's own path.
    */
   async query(
     sql: string,
     folder: string,
     { limit = ROWS, whole = false, absolute = false } = {},
-  ): Promise<{ grid: Grid; files: string[] }> {
+  ): Promise<{ grid: Grid; files: string[]; leftOut: LeftOut[] }> {
     return this.#with(async (connection, deadline) => {
       const run = runOn(connection, deadline)
+      const leftOut = () => [...run.leftOut].map(([at, reason]) => ({ path: at, reason }))
 
       try {
-        const planned = await this.#plan(run, sql, folder, [], absolute)
-        const grid = await gridOf(connection, planned, limit, false, whole)
-        return { grid, files: [...run.files] }
+        for (;;) {
+          try {
+            run.readers = 0
+            run.stacks.clear()
+            const planned = await this.#plan(run, sql, folder, [], absolute)
+            const grid = await gridOf(connection, planned, limit, false, whole)
+            return { grid, files: [...run.files], leftOut: leftOut() }
+          } catch (error) {
+            if (!(await this.#readsPast(run, error))) {
+              throw run.clash !== undefined && /^(Conversion|Binder) Error/.test(message(error))
+                ? run.clash
+                : error
+            }
+
+            if (Date.now() >= run.deadline) {
+              throw new Error(this.#stopped("The query"))
+            }
+          }
+        }
       } catch (error) {
         // The part an error escaped is kept against the error object, which a new Error would lose.
         if (
@@ -611,7 +662,7 @@ export class Data {
           text = text.replaceAll(view, name)
         }
 
-        throw new Error(this.#placed(text))
+        throw Object.assign(new Error(this.#placed(text)), { leftOut: leftOut() })
       } finally {
         for (const alias of run.attached) {
           await connection.run(`detach ${alias}`).catch(() => {})
@@ -665,7 +716,7 @@ export class Data {
 
   /** The data files a document's embeds, charts and queries read, as paths in the folder. */
   async dependencies(file: string): Promise<string[]> {
-    const text = fs.readFileSync(file, "utf8")
+    const text = readRegularText(file)
     return this.dependenciesFrom(
       file,
       referencesIn(text),
@@ -675,9 +726,44 @@ export class Data {
 
   /** The data files a document's embeds and queries read, from what they name, already parsed. */
   async dependenciesFrom(file: string, references: string[], sqls: string[]): Promise<string[]> {
+    return (await this.reachOf(file, references, sqls)).files
+  }
+
+  async reachOf(
+    file: string,
+    references: string[],
+    sqls: string[],
+  ): Promise<{ files: string[]; missing: string[]; walked: string[] }> {
     const folder = path.dirname(file)
     const found = new Set<string>()
+    const missing = new Set<string>()
+    const dirs = new Set<string>()
     const queries = sqls.map((sql) => ({ sql, folder }))
+    const absent = (error: unknown) => {
+      const {
+        missing: first,
+        unresolved,
+        files = [],
+      } = error as {
+        missing?: string
+        unresolved?: string[]
+        files?: string[]
+      }
+
+      for (const at of unresolved ?? (first === undefined ? [] : [first])) {
+        if (isInside(this.#root, at)) {
+          missing.add(this.#relative(at))
+        }
+      }
+
+      for (const read of files) {
+        found.add(read)
+      }
+
+      for (const dir of (error as { dirs?: string[] }).dirs ?? []) {
+        dirs.add(dir)
+      }
+    }
 
     for (const reference of references) {
       if (reference.startsWith("#")) {
@@ -689,22 +775,29 @@ export class Data {
         found.add(this.#relative(read))
 
         if (format === "sql") {
-          queries.push({ sql: fs.readFileSync(read, "utf8"), folder: path.dirname(read) })
+          queries.push({ sql: readRegularText(read), folder: path.dirname(read) })
         }
-      } catch {
-        // A reference that resolves to nothing reads nothing; the page shows why.
+      } catch (error) {
+        absent(error)
       }
     }
 
     for (const { sql, folder: from } of queries) {
-      const { files } = await this.#queryFiles(sql, from, []).catch(() => ({ files: [] }))
+      const planned = await this.#queryFiles(sql, from, []).catch((error: unknown) => {
+        absent(error)
+        return { files: [], dirs: [] }
+      })
 
-      for (const read of files) {
+      for (const read of planned.files) {
         found.add(read)
+      }
+
+      for (const dir of planned.dirs) {
+        dirs.add(dir)
       }
     }
 
-    return [...found].sort()
+    return { files: [...found].sort(), missing: [...missing].sort(), walked: [...dirs].sort() }
   }
 
   /**
@@ -745,9 +838,11 @@ export class Data {
     missing?: string
     tables?: string[]
     dirs?: string[]
+    /** The files read through a link on the way, as the reference or query names them. */
+    written?: string[]
   }> {
     try {
-      const { files, sql, documents, dirs } = await this.#readsOf(from, reference)
+      const { files, written, sql, documents, dirs } = await this.#readsOf(from, reference)
       // While the folder is read the tables move with every document; what reads them moves once it is whole.
       const tables =
         this.#documents?.ready === false ? READING : this.#documents?.versionOf(documents)
@@ -755,6 +850,7 @@ export class Data {
       return {
         files,
         version: versionOf(files, moved),
+        ...(written.length > 0 && { written }),
         ...(documents.length > 0 && { tables: documents }),
         ...(dirs.length > 0 && { dirs }),
       }
@@ -808,7 +904,11 @@ export class Data {
    * Embeds sharing a query share its run at one version of all it reads: asked while it runs or after,
    * until that version moves, the query runs once for all of them. Without a version nothing is shared.
    */
-  #shared(sql: string, folder: string, version: string): Promise<{ grid: Grid; files: string[] }> {
+  #shared(
+    sql: string,
+    folder: string,
+    version: string,
+  ): Promise<{ grid: Grid; files: string[]; leftOut: LeftOut[] }> {
     if (!version) {
       return this.query(sql, folder, { limit: QUERY_ROWS })
     }
@@ -973,7 +1073,7 @@ export class Data {
   #readable(file: string, format: Format): { read: string; stamp?: string } {
     const cut = format === "jsonl" ? unfinished(file) : undefined
     return cut
-      ? { read: this.#cut(file, cut), stamp: `${cut.mtimeMs}\0${cut.bytes}` }
+      ? { read: this.#cut(file, cut), stamp: `${fileVersion(file)}\0${cut.bytes}` }
       : { read: file }
   }
 
@@ -1371,13 +1471,14 @@ export class Data {
   #cut(file: string, { bytes, mtimeMs }: { bytes: number; mtimeMs: number }): string {
     const stem = createHash("sha1").update(file).digest("hex").slice(0, 16)
     const folder = path.join(this.#own, "cut")
-    const target = path.join(folder, `${stem}-${mtimeMs}-${bytes}.jsonl`)
+    const version = fileVersion(file) ?? String(mtimeMs)
+    const target = path.join(folder, `${stem}-${version}-${bytes}.jsonl`)
 
     fs.mkdirSync(folder, { recursive: true })
 
     if (!fs.existsSync(target)) {
       const written = `${target}.${randomUUID()}.tmp`
-      const handle = fs.openSync(file, "r")
+      const handle = openRegular(file)
       const buffer = Buffer.alloc(bytes)
 
       try {
@@ -1515,7 +1616,13 @@ export class Data {
   async #readsOf(
     from: string,
     reference: string,
-  ): Promise<{ files: string[]; sql: string; documents: string[]; dirs: string[] }> {
+  ): Promise<{
+    files: string[]
+    written: string[]
+    sql: string
+    documents: string[]
+    dirs: string[]
+  }> {
     const folder = path.dirname(from)
     const absolute = (files: string[]) => files.map((file) => path.join(this.#root, file))
 
@@ -1523,35 +1630,44 @@ export class Data {
       const fence = this.#fenceOf(from, reference.slice(1).split("#")[0])
 
       if (!fence) {
-        return { files: [], sql: "", documents: [], dirs: [] }
+        return { files: [], written: [], sql: "", documents: [], dirs: [] }
       }
 
       const read: string[] = []
-      const { files, documents, dirs } = await this.#queryFiles(fence.sql, folder, [], read).catch(
-        (error) => {
-          throw Object.assign(error, { read })
-        },
-      )
-      return { files: absolute(files), sql: fence.sql, documents, dirs }
+      const { files, written, documents, dirs } = await this.#queryFiles(
+        fence.sql,
+        folder,
+        [],
+        read,
+      ).catch((error) => {
+        throw Object.assign(error, { read })
+      })
+      return { files: absolute(files), written, sql: fence.sql, documents, dirs }
     }
 
-    const { file, format } = resolve(reference, this.#root, folder)
+    const { file, written, format } = resolve(reference, this.#root, folder)
 
     if (format !== "sql") {
-      return { files: [file], sql: "", documents: [], dirs: [] }
+      return { files: [file], written: [written], sql: "", documents: [], dirs: [] }
     }
 
     const read = [file]
-    const text = fs.readFileSync(file, "utf8")
-    const { files, documents, dirs } = await this.#queryFiles(
-      text,
-      path.dirname(file),
-      [file],
-      read,
-    ).catch((error) => {
+    const text = readRegularText(file)
+    const {
+      files,
+      written: within,
+      documents,
+      dirs,
+    } = await this.#queryFiles(text, path.dirname(file), [file], read).catch((error) => {
       throw Object.assign(error, { read })
     })
-    return { files: [file, ...absolute(files)], sql: "", documents, dirs }
+    return {
+      files: [file, ...absolute(files)],
+      written: [written, ...within],
+      sql: "",
+      documents,
+      dirs,
+    }
   }
 
   /** The files a query in the document `file` reads, and the one it names that is not there. */
@@ -1587,7 +1703,7 @@ export class Data {
     folder: string,
     nesting: string[],
     read: string[] = [],
-  ): Promise<{ files: string[]; documents: string[]; dirs: string[] }> {
+  ): Promise<PlannedFiles> {
     const key = `${folder}\0${nesting.join("\0")}\0${sql}`
     let held = this.#planned.get(key)
 
@@ -1667,7 +1783,21 @@ export class Data {
     nesting: string[],
     read: string[],
   ): Promise<PlannedFiles> {
-    const nested: PlannedFiles = { files: [], documents: [], dirs: [], linked: false }
+    const nested: PlannedFiles = { files: [], documents: [], dirs: [], linked: false, written: [] }
+    const unresolved: string[] = []
+    const merged = (error: unknown) => {
+      const failed = error as { unresolved?: string[]; files?: string[]; dirs?: string[] }
+
+      if (failed.unresolved === undefined) {
+        throw error
+      }
+
+      return Object.assign(error as object, {
+        unresolved: [...failed.unresolved, ...unresolved],
+        files: [...(failed.files ?? []), ...nested.files],
+        dirs: [...(failed.dirs ?? []), ...nested.dirs],
+      })
+    }
     const planned = await plan(
       parser,
       sql,
@@ -1679,15 +1809,34 @@ export class Data {
 
         if (format === "sql" && !nesting.includes(file) && nesting.length < NESTING) {
           read.push(file)
-          const text = fs.readFileSync(file, "utf8")
+          const text = readRegularText(file)
           const inner = await this.#filesOf(
             parser,
             text,
             path.dirname(file),
             [...nesting, file],
             read,
-          )
+          ).catch((error) => {
+            const {
+              unresolved: missing,
+              files = [],
+              dirs = [],
+            } = error as {
+              unresolved?: string[]
+              files?: string[]
+              dirs?: string[]
+            }
+
+            // A query file that cannot be planned reads nothing more; the query's own files still count.
+            if (missing === undefined) {
+              return { files: [], documents: [], dirs: [], linked: false, written: [] }
+            }
+
+            unresolved.push(...missing)
+            return { files, documents: [], dirs, linked: false, written: [] }
+          })
           nested.files.push(...inner.files)
+          nested.written.push(...inner.written)
           nested.documents.push(...inner.documents)
           nested.dirs.push(...inner.dirs)
           nested.linked ||= inner.linked
@@ -1700,13 +1849,25 @@ export class Data {
         walks: this.#walks,
         filesOnly: true,
       },
-    )
+    ).catch((error) => {
+      throw merged(error)
+    })
+
+    if (unresolved.length > 0) {
+      throw Object.assign(new Unreadable(`No data file at ${unresolved[0]}.`), {
+        missing: unresolved[0],
+        unresolved,
+        files: [...planned.files, ...nested.files],
+        dirs: [...planned.dirs, ...nested.dirs],
+      })
+    }
 
     return {
       files: [...planned.files, ...nested.files],
       documents: [...planned.documents, ...nested.documents],
       dirs: [...planned.dirs, ...nested.dirs],
       linked: planned.linked || nested.linked,
+      written: [...planned.written, ...nested.written],
     }
   }
 
@@ -1851,6 +2012,7 @@ export class Data {
     const copies = new Map(
       (await this.#convertedAll(run, yaml)).map((copy, at) => [yaml[at], copy] as const),
     )
+    const stack: JsonPart[] = []
 
     for (const match of found) {
       const { format, file, path: at, part } = match
@@ -1863,13 +2025,25 @@ export class Data {
         }
 
         parts.push({ body: named(at, await this.#source(run, match, nesting)), json: false })
-      } else if (format === "json" || format === "yaml") {
-        parts.push({
-          body: named(at, `read_json(${literal(copies.get(match) ?? file)})`),
-          json: true,
-        })
-      } else if (format === "jsonl") {
-        parts.push({ body: named(at, scan(file, format, false)), json: true })
+      } else if (format === "json" || format === "yaml" || format === "jsonl") {
+        const copy = copies.get(match)
+
+        if (copy instanceof Error) {
+          run.leftOut.set(at, this.#placed(message(copy)))
+          continue
+        }
+
+        if (run.leftOut.has(at)) {
+          continue
+        }
+
+        const body = named(
+          at,
+          format === "jsonl" ? scan(file, format, false) : `read_json(${literal(copy ?? file)})`,
+        )
+        run.jsonFiles.set(file, at)
+        stack.push({ path: at, body })
+        parts.push({ body: this.#loosened(run, written, body), json: true })
       } else {
         const times = placed.get(file) ?? 0
         const key = `${format}\0${format === "csv" ? JSON.stringify(layoutOf(file)) : ""}\0${times}`
@@ -1880,6 +2054,7 @@ export class Data {
       }
     }
 
+    run.stacks.set(written, [...(run.stacks.get(written) ?? []), ...stack])
     const bodies = await this.#lazy(run, parts, `'${written}'`)
 
     for (const matches of groups.values()) {
@@ -1918,15 +2093,192 @@ export class Data {
         filled.push(parts[at++].body)
       }
 
-      const table = `folio_view_${++this.#views}`
-      await run.connection.run(
-        `create temp table ${table} as select * from (${filled.join(" union all by name ")})`,
-      )
-      run.views.set(table, shown)
+      const read = `select * from (${filled.join(" union all by name ")})`
+      let table = run.filled.get(read)
+
+      if (!table) {
+        table = `folio_view_${++this.#views}`
+        await run.connection.run(`create temp table ${table} as ${read}`)
+        run.filled.set(read, table)
+        run.views.set(table, shown)
+      }
+
       bodies.push(`select * from ${table}`)
     }
 
     return bodies
+  }
+
+  /**
+   * Whether another try may answer: a JSON file that did not parse is left out, and a key that did not
+   * stack reads as JSON - the one the failure names, or, when it names none, each nested key typed apart
+   * that fails to stack.
+   */
+  async #readsPast(run: Run, error: unknown): Promise<boolean> {
+    const text = error instanceof Error ? error.message : ""
+
+    if (this.#leftOut(run, text)) {
+      return true
+    }
+
+    if (!text.startsWith("Conversion Error")) {
+      return false
+    }
+
+    const apart = new Map<string, Typed[]>()
+
+    try {
+      for (const [written, parts] of run.stacks) {
+        apart.set(written, await this.#typedApart(run, parts))
+      }
+    } catch (unread) {
+      return this.#leftOut(run, unread instanceof Error ? unread.message : "")
+    }
+
+    const named = /when casting from source column (.+)$/m.exec(text)?.[1]
+    const pending = [...apart].flatMap(([written, keys]) => {
+      const loose = run.loose.get(written) ?? new Set<string>()
+      run.loose.set(written, loose)
+
+      return keys.filter(({ key }) => !loose.has(key)).map((typed) => ({ written, typed, loose }))
+    })
+    const loosen = (found: typeof pending) => {
+      for (const { typed, loose } of found) {
+        loose.add(typed.key)
+      }
+
+      return found.length > 0
+    }
+
+    run.clash ??= error
+
+    if (loosen(pending.filter(({ typed }) => typed.key === named))) {
+      return true
+    }
+
+    if (named !== undefined) {
+      return false
+    }
+
+    const failing: typeof pending = []
+
+    for (const found of pending.filter(({ typed }) => typed.nested)) {
+      if (Date.now() >= run.deadline) {
+        return true
+      }
+
+      const failure = await this.#stackFailure(run, found.written, found.typed)
+
+      if (failure === undefined) {
+        continue
+      }
+
+      if (this.#leftOut(run, failure)) {
+        return true
+      }
+
+      if (failure.startsWith("INTERRUPT Error")) {
+        return false
+      }
+
+      failing.push(found)
+    }
+
+    return loosen(failing)
+  }
+
+  /** The engine's failure to stack a key, tried on one part of each type: a clash by value alone goes unseen. */
+  async #stackFailure(
+    run: Run,
+    written: string,
+    { key, onePerType }: Typed,
+  ): Promise<string | undefined> {
+    run.readers = 0
+
+    try {
+      const bodies = await this.#lazy(
+        run,
+        onePerType.map(({ body }) => ({
+          body: `select ${identifier(key)} from (${body})`,
+          json: true,
+        })),
+        `'${written}'`,
+      )
+      const view = await this.#stack(run, bodies, written)
+      await run.connection.run(`select count(${identifier(key)}) from ${view}`)
+      return undefined
+    } catch (failure) {
+      const reason = failure instanceof Error ? failure.message : ""
+
+      if (!/^[A-Za-z ]+ Error: /.test(reason)) {
+        throw failure
+      }
+
+      return reason
+    }
+  }
+
+  #leftOut(run: Run, failure: string): boolean {
+    const [, file, where] =
+      /^Invalid Input Error: Malformed JSON in file "(.+)", (at byte \d+ in .+)/.exec(failure) ?? []
+    const at = run.jsonFiles.get(file)
+
+    if (at === undefined || run.leftOut.has(at)) {
+      return false
+    }
+
+    run.leftOut.set(at, `Malformed JSON ${where.trim()}`)
+    return true
+  }
+
+  async #typedApart(run: Run, parts: JsonPart[]): Promise<Typed[]> {
+    const unread = parts.filter(({ body }) => !run.shapes.has(body))
+
+    for (let at = 0; at < unread.length; at += JSON_FILLED) {
+      const batch = unread.slice(at, at + JSON_FILLED)
+      const described = await run.connection.runAndReadAll(
+        batch
+          .map(
+            ({ body }, part) =>
+              `select ${part} as part, column_name, column_type from (describe ${body})`,
+          )
+          .join(" union all "),
+      )
+
+      for (const { body } of batch) {
+        run.shapes.set(body, new Map())
+      }
+
+      for (const [part, column, type] of described.getRowsJS()) {
+        run.shapes.get(batch[Number(part)].body)?.set(String(column), String(type))
+      }
+    }
+
+    const types = new Map<string, Map<string, JsonPart>>()
+
+    for (const part of parts) {
+      for (const [column, type] of run.shapes.get(part.body) ?? []) {
+        const seen = types.get(column) ?? new Map<string, JsonPart>()
+        types.set(column, seen.has(type) ? seen : seen.set(type, part))
+      }
+    }
+
+    return [...types]
+      .filter(([column, seen]) => column !== "filename" && seen.size > 1)
+      .map(([column, seen]) => ({
+        key: column,
+        nested: [...seen.keys()].some((type) => /^(?:STRUCT|MAP|UNION)\(|\]$|^JSON$/.test(type)),
+        onePerType: [...seen.values()],
+      }))
+  }
+
+  #loosened(run: Run, written: string, body: string): string {
+    const columns = run.shapes.get(body)
+    const keys = [...(run.loose.get(written) ?? [])].filter((key) => columns?.has(key))
+
+    return keys.length === 0
+      ? body
+      : `select * replace (${keys.map((key) => `to_json(${identifier(key)}) as ${identifier(key)}`).join(", ")}) from (${body})`
   }
 
   /** One view over every part, in nests of a hundred so no statement grows too deep to parse. */
@@ -1985,11 +2337,15 @@ export class Data {
    * The engine's interruption cannot stop a conversion, so the query stops at its deadline instead, and
    * the conversions go on to be kept for the next run.
    */
-  async #convertedAll(run: Run, matches: Matched[]): Promise<string[]> {
+  async #convertedAll(run: Run, matches: Matched[]): Promise<(string | Error)[]> {
     const converted = Promise.all(
       matches.map(({ file, path: at }) =>
         this.#converted(run, file).catch((error: Error) => {
-          throw new Error(`${at}: ${error.message}`)
+          if (timedOut(error.message)) {
+            throw new Error(`${at}: ${error.message}`)
+          }
+
+          return error
         }),
       ),
     )
@@ -2058,7 +2414,7 @@ export class Data {
         throw new Error(`${path.basename(file)} uses itself, or queries nest too deep.`)
       }
 
-      const text = fs.readFileSync(file, "utf8")
+      const text = readRegularText(file)
       body = await this.#plan(run, text, path.dirname(file), [...nesting, file])
     } else {
       body = `select * from ${scan(file, format, false)}`
@@ -2095,7 +2451,7 @@ export class Data {
         throw new Error(`${path.basename(file)} is too large to query.`)
       }
 
-      const { json, error } = await yamlJson(fs.readFileSync(file, "utf8"))
+      const { json, error } = await yamlJson(readRegularText(file))
 
       if (json === undefined || error) {
         throw new Error(error ?? "The file holds no value.")
@@ -2189,17 +2545,14 @@ export class Data {
     return target
   }
 
-  /** Named by the file's time and size, or by its own stamp when copying a measured part of it. */
+  /** Named by the file's version, or by its own stamp when copying a measured part of it. */
   #copyName(file: string, extension: string, table?: string, stamp?: string): string {
-    const stat = fs.statSync(file)
+    const version = fileVersion(file) ?? String(fs.statSync(file).mtimeMs)
     const key = table === undefined ? file : `${file}#${table}`
     const hash = (text: string) => createHash("sha1").update(text).digest("hex").slice(0, 16)
     const stem = hash(key)
     const folder = path.join(this.#own, "read")
-    const target = path.join(
-      folder,
-      `${stem}-${hash(stamp ?? `${stat.mtimeMs}\0${stat.size}`)}.${extension}`,
-    )
+    const target = path.join(folder, `${stem}-${hash(stamp ?? version)}.${extension}`)
 
     fs.mkdirSync(folder, { recursive: true })
 
@@ -2416,7 +2769,7 @@ export class Data {
 /** When a JSON Lines file's last line is cut short: its complete lines' bytes and its time. */
 function unfinished(file: string): { bytes: number; mtimeMs: number } | undefined {
   const { size, mtimeMs } = fs.statSync(file)
-  const handle = fs.openSync(file, "r")
+  const handle = openRegular(file)
   const chunks: Buffer[] = []
   let newline = -1
 
@@ -2506,7 +2859,7 @@ function scan(file: string, format: Format, lenient: boolean): string {
  */
 function layoutOf(file: string): { delimiter: string; skip: number } {
   const head = Buffer.alloc(START_BYTES)
-  const handle = fs.openSync(file, "r")
+  const handle = openRegular(file)
   let read: number
 
   try {
@@ -2549,7 +2902,7 @@ function layoutOf(file: string): { delimiter: string; skip: number } {
 async function nested(file: string, format: Format, size: number): Promise<Partial<DataPage>> {
   if (size > (format === "yaml" ? YAML_BYTES : TREE_BYTES)) {
     const head = Buffer.alloc(START_BYTES)
-    const handle = fs.openSync(file, "r")
+    const handle = openRegular(file)
 
     try {
       fs.readSync(handle, head, 0, START_BYTES, 0)
@@ -2557,15 +2910,15 @@ async function nested(file: string, format: Format, size: number): Promise<Parti
       fs.closeSync(handle)
     }
 
-    return { text: head.toString("utf8").replace(/\uFFFD*$/, "") }
+    return { text: head.toString("utf8").replace(/(?<!\uFFFD)\uFFFD*$/, "") }
   }
 
-  const text = fs.readFileSync(file, "utf8")
+  const text = readRegularText(file)
   let read: Partial<DataPage>
 
   if (format === "json") {
     try {
-      read = { value: JSON.parse(text) }
+      read = exactly(text)
     } catch (error) {
       return { error: message(error), text: text.slice(0, START_BYTES) }
     }
@@ -2574,7 +2927,7 @@ async function nested(file: string, format: Format, size: number): Promise<Parti
     read =
       json === undefined || error?.startsWith("The file refers to itself")
         ? { error: error ?? "The file holds no value.", text: text.slice(0, START_BYTES) }
-        : { value: JSON.parse(json), ...(error && { error }) }
+        : { ...exactly(json), ...(error && { error }) }
   }
 
   // A value nested past the limit could not be answered or drawn: each step down costs a call.
@@ -2604,6 +2957,33 @@ function deeperThan(value: unknown, limit: number): boolean {
   }
 
   return false
+}
+
+function exactly(text: string): { value: unknown; exact?: string[][] } {
+  if (!/\d{16}/.test(text)) {
+    return { value: JSON.parse(text) }
+  }
+
+  const value = JSON.parse(text, (_, parsed, context?: { source?: string }) =>
+    typeof parsed === "number" &&
+    !Number.isSafeInteger(parsed) &&
+    /^-?\d+$/.test(context?.source ?? "")
+      ? context?.source
+      : parsed,
+  )
+  const exact: string[][] = []
+  const walk = (kept: unknown, double: unknown, keys: string[]) => {
+    if (typeof kept === "string" && typeof double === "number") {
+      exact.push(keys)
+    } else if (kept !== null && typeof kept === "object") {
+      for (const [key, item] of Object.entries(kept)) {
+        walk(item, (double as Record<string, unknown>)[key], [...keys, key])
+      }
+    }
+  }
+  walk(value, JSON.parse(text), [])
+
+  return { value, ...(exact.length > 0 && { exact }) }
 }
 
 /** Parsed once per text, however many pages, embeds and queries ask at once. */
@@ -2983,6 +3363,14 @@ async function gridOf(
     DuckDBTypeId.ARRAY,
     DuckDBTypeId.UNION,
   ]
+  // As the engine writes them: the JavaScript converter gives a time as microseconds, an interval as an object.
+  const written = [
+    DuckDBTypeId.DATE,
+    DuckDBTypeId.TIME,
+    DuckDBTypeId.TIME_NS,
+    DuckDBTypeId.TIME_TZ,
+    DuckDBTypeId.INTERVAL,
+  ]
   const caps = columns.map(({ id, type }) =>
     whole && (nested.includes(id) || type === "JSON") ? NESTED_CHARS : cap,
   )
@@ -2993,7 +3381,7 @@ async function gridOf(
         ? `left(${at}::varchar, ${caps[index] + 1})`
         : id === DuckDBTypeId.VARCHAR || id === DuckDBTypeId.BIT
           ? `left(${at}::varchar, ${cap + 1})`
-          : id === DuckDBTypeId.DATE
+          : written.includes(id)
             ? `${at}::varchar`
             : id === DuckDBTypeId.BLOB
               ? `octet_length(${at}) || ' bytes'`
@@ -3113,6 +3501,12 @@ function runOn(connection: Connection, deadline: number): Run {
     held: [],
     views: new Map(),
     readers: 0,
+    leftOut: new Map(),
+    jsonFiles: new Map(),
+    stacks: new Map(),
+    shapes: new Map(),
+    loose: new Map(),
+    filled: new Map(),
   }
 }
 
@@ -3511,5 +3905,3 @@ function message(error: unknown): string {
     .filter((line) => line.trim() && !/^LINE \d+:/.test(line) && !/^\s*\^+\s*$/.test(line))
     .join(" ")
 }
-
-class Reading extends Error {}

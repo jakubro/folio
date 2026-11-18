@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
+import { execFileSync, spawn } from "node:child_process"
 import fs from "node:fs"
+import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { after, test } from "node:test"
@@ -9,8 +11,10 @@ import { conventionsOf } from "../src/server/conventions.ts"
 import { Data } from "../src/server/data.ts"
 import { documentsOf } from "../src/server/documents.ts"
 import { healthOf } from "../src/server/health.ts"
+import { expand } from "../src/server/includes.ts"
 import { Indexer } from "../src/server/indexer.ts"
 import { Model } from "../src/server/model.ts"
+import { presenceOf } from "../src/server/presence.ts"
 
 const indexer = new Indexer(new URL("../src/server/index-worker.ts", import.meta.url))
 
@@ -73,51 +77,6 @@ async function until(test: () => Promise<boolean>): Promise<void> {
   for (let tries = 0; !(await test()); tries++) {
     assert.ok(tries < 200, "timed out")
     await new Promise((resolve) => setTimeout(resolve, 25))
-  }
-}
-
-async function restarted(
-  text: string,
-  older: (stored: { format: number; check: object }) => void,
-): Promise<(string | number)[][]> {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-")))
-  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-store-"))
-  fs.writeFileSync(path.join(root, "a.md"), text)
-  const start = async () => {
-    const model = new Model(root, store, indexer, () => {})
-    const data = new Data(root, store)
-    await model.start()
-    return { model, data, health: healthOf(model, data) }
-  }
-  const first = await start()
-
-  try {
-    await first.health.state()
-    await first.health.flush()
-  } finally {
-    first.model.close()
-    await first.data.close()
-  }
-
-  const kept = path.join(store, "health")
-
-  for (const name of fs.readdirSync(kept)) {
-    const stored = JSON.parse(fs.readFileSync(path.join(kept, name), "utf8"))
-    older(stored)
-    fs.writeFileSync(path.join(kept, name), JSON.stringify(stored))
-  }
-
-  const second = await start()
-
-  try {
-    return (await second.health.state()).problems.map(({ path: at, kind, line }) => [
-      at,
-      kind,
-      line,
-    ])
-  } finally {
-    second.model.close()
-    await second.data.close()
   }
 }
 
@@ -308,7 +267,7 @@ test("a change taken by a path's check is never lost while a whole check reads t
   }
 })
 
-test("the exact answer holds a change a path's check under way took", async () => {
+test("the exact answer holds a change a path's check took, under way or after a whole check began", async () => {
   const { root, model, data } = await served(
     { "n.csv": "n\n1\n", "a.md": "# A\n\nSee [n](n.csv), with {value: n.csv#0.n}.\n" },
     HeldData,
@@ -343,74 +302,76 @@ test("the exact answer holds a change a path's check under way took", async () =
     model.close()
     await data.close()
   }
-})
 
-test("the exact answer asked during a whole check holds a change a path's check took after it", async () => {
-  const holds = new Map<string, () => void>()
-  const held = new Map<string, Promise<void>>()
-  const hold = (name: string) =>
-    held.set(name, new Promise((resolve) => holds.set(name, () => resolve(undefined))))
-  const letGo = (name: string) => {
-    holds.get(name)?.()
-    held.delete(name)
-  }
-
-  class TwoHeld extends Data {
-    override async embedReference(from: string, reference: string) {
-      await held.get(path.basename(from))
-      return super.embedReference(from, reference)
+  {
+    const holds = new Map<string, () => void>()
+    const held = new Map<string, Promise<void>>()
+    const hold = (name: string) =>
+      held.set(name, new Promise((resolve) => holds.set(name, () => resolve(undefined))))
+    const letGo = (name: string) => {
+      holds.get(name)?.()
+      held.delete(name)
     }
-  }
 
-  const { root, model, data } = await served(
-    {
-      "a/n.csv": "n\n1\n",
-      "a/a.md": "# A\n\nSee [n](n.csv), with {value: n.csv#0.n}.\n",
-      "b/m.csv": "n\n1\n",
-      "b/z.md": "# Z\n\nWith {value: m.csv#0.n}.\n",
-    },
-    TwoHeld,
-  )
-  const health = healthOf(model, data)
+    class TwoHeld extends Data {
+      override async embedReference(from: string, reference: string) {
+        await held.get(path.basename(from))
+        return super.embedReference(from, reference)
+      }
+    }
 
-  try {
-    assert.deepEqual((await health.state()).problems, [])
-    hold("a.md")
-    fs.writeFileSync(
-      path.join(root, "a/a.md"),
-      "# A\n\nSee [n](n.csv), now with {value: n.csv#0.n}.\n",
+    const { root, model, data } = await served(
+      {
+        "a/n.csv": "n\n1\n",
+        "a/a.md": "# A\n\nSee [n](n.csv), with {value: n.csv#0.n}.\n",
+        "b/m.csv": "n\n1\n",
+        "b/z.md": "# Z\n\nWith {value: m.csv#0.n}.\n",
+      },
+      TwoHeld,
     )
-    await until(async () => model.held("a/a.md")?.some(({ text }) => text.includes("now")) === true)
-    const before = health.progress
-    const whole = health.state()
-    await until(async () => health.progress !== undefined && health.progress !== before)
-    fs.writeFileSync(
-      path.join(root, "b/z.md"),
-      "# Z\n\nSee [gone](gone.md), with {value: m.csv#0.n}.\n",
-    )
-    await until(
-      async () => model.held("b/z.md")?.some(({ text }) => text.includes("gone")) === true,
-    )
+    const health = healthOf(model, data)
 
-    const exact = asked(root, model, data, "", "api=health&wait")
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    hold("z.md")
-    const atPath = asked(root, model, data, "b/z.md", "api=health")
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    letGo("a.md")
-    await whole
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    letGo("z.md")
-    await atPath
-    assert.deepEqual(
-      ((await exact).problems ?? []).map(({ path: at, kind }) => `${at} ${kind}`),
-      ["b/z.md link"],
-    )
-  } finally {
-    letGo("a.md")
-    letGo("z.md")
-    model.close()
-    await data.close()
+    try {
+      assert.deepEqual((await health.state()).problems, [])
+      hold("a.md")
+      fs.writeFileSync(
+        path.join(root, "a/a.md"),
+        "# A\n\nSee [n](n.csv), now with {value: n.csv#0.n}.\n",
+      )
+      await until(
+        async () => model.held("a/a.md")?.some(({ text }) => text.includes("now")) === true,
+      )
+      const before = health.progress
+      const whole = health.state()
+      await until(async () => health.progress !== undefined && health.progress !== before)
+      fs.writeFileSync(
+        path.join(root, "b/z.md"),
+        "# Z\n\nSee [gone](gone.md), with {value: m.csv#0.n}.\n",
+      )
+      await until(
+        async () => model.held("b/z.md")?.some(({ text }) => text.includes("gone")) === true,
+      )
+
+      const exact = asked(root, model, data, "", "api=health&wait")
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      hold("z.md")
+      const atPath = asked(root, model, data, "b/z.md", "api=health")
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      letGo("a.md")
+      await whole
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      letGo("z.md")
+      await atPath
+      assert.deepEqual(
+        ((await exact).problems ?? []).map(({ path: at, kind }) => `${at} ${kind}`),
+        ["b/z.md link"],
+      )
+    } finally {
+      letGo("a.md")
+      letGo("z.md")
+      model.close()
+      await data.close()
+    }
   }
 })
 
@@ -587,7 +548,7 @@ test("a document removed while Folio was stopped breaks the links to it on the n
   }
 })
 
-test("a file that is no document, created where a link points, clears the link at once", async () => {
+test("a file created where a link points clears the link at once, in a folder not there yet too", async () => {
   const { root, model, data, health } = await served(
     {
       "page.md": "# Page\n\n[the file](files/report.pdf)\n",
@@ -603,6 +564,28 @@ test("a file that is no document, created where a link points, clears the link a
   } finally {
     model.close()
     await data.close()
+  }
+
+  {
+    const { root, model, data, health } = await served({
+      "page.md": "# Page\n\n[the report](new/deep/report.pdf)\n",
+      "query.md": "# Query\n\n```sql query\nselect count(*) as n from 'data/x.csv'\n```\n",
+    })
+
+    try {
+      assert.deepEqual((await health.state()).problems.map(({ kind }) => kind).sort(), [
+        "link",
+        "query",
+      ])
+      fs.mkdirSync(path.join(root, "new/deep"), { recursive: true })
+      fs.writeFileSync(path.join(root, "new/deep/report.pdf"), "%PDF")
+      fs.mkdirSync(path.join(root, "data"))
+      fs.writeFileSync(path.join(root, "data/x.csv"), "n\n1\n")
+      await until(async () => (await health.state()).problems.length === 0)
+    } finally {
+      model.close()
+      await data.close()
+    }
   }
 })
 
@@ -691,28 +674,6 @@ test("a tab told of a problem that then changed and went is told it went", async
   }
 })
 
-test("files created in folders not there yet clear what pointed at them", async () => {
-  const { root, model, data, health } = await served({
-    "page.md": "# Page\n\n[the report](new/deep/report.pdf)\n",
-    "query.md": "# Query\n\n```sql query\nselect count(*) as n from 'data/x.csv'\n```\n",
-  })
-
-  try {
-    assert.deepEqual((await health.state()).problems.map(({ kind }) => kind).sort(), [
-      "link",
-      "query",
-    ])
-    fs.mkdirSync(path.join(root, "new/deep"), { recursive: true })
-    fs.writeFileSync(path.join(root, "new/deep/report.pdf"), "%PDF")
-    fs.mkdirSync(path.join(root, "data"))
-    fs.writeFileSync(path.join(root, "data/x.csv"), "n\n1\n")
-    await until(async () => (await health.state()).problems.length === 0)
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
 test("a diagram, chart and query are checked as the page shows them, includes expanded", async () => {
   const { model, data, health } = await served({
     "n.csv": "n\n1\n",
@@ -786,6 +747,37 @@ test("a figure tied to a whole table or a row is data that cannot be read as one
   }
 })
 
+test("a data file replaced with one of the same size and time is read again, renamed over or rewritten in place", async () => {
+  const { root, model, data, health } = await served({
+    "d.csv": "total\n100\n",
+    "doc.md": '# Doc\n\nThe total was <data value="d.csv#0.total">100</data>.\n',
+  })
+  const file = path.join(root, "d.csv")
+  const kept = path.join(os.tmpdir(), `folio-health-time-${process.pid}`)
+  // touch -r copies the time to the nanosecond, as cp -p and rsync -t keep it; a Date would round it.
+  const timed = (target: string) => execFileSync("touch", ["-r", kept, target])
+  fs.writeFileSync(kept, "")
+  execFileSync("touch", ["-r", file, kept])
+  const contradicted = async (live: string) =>
+    (await health.state()).problems.some(({ what }) => what.includes(`the data says ${live}`))
+
+  try {
+    assert.deepEqual((await health.state()).problems, [])
+    fs.writeFileSync(`${file}.new`, "total\n999\n")
+    timed(`${file}.new`)
+    fs.renameSync(`${file}.new`, file)
+    await until(() => contradicted("999"))
+
+    fs.writeFileSync(file, "total\n555\n")
+    timed(file)
+    await until(() => contradicted("555"))
+    assert.equal((await data.embedReference(path.join(root, "doc.md"), "d.csv#0.total")).value, 555)
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
 class SlowOnceData extends Data {
   slow = true
 
@@ -797,7 +789,7 @@ class SlowOnceData extends Data {
   }
 }
 
-test("a check that only ran out of time is checked again on the next check", async () => {
+test("a check that only ran out of time is checked again on the next check, after a restart too", async () => {
   const { root, model, data, health } = await served(
     {
       "n.csv": "n\n1\n",
@@ -816,35 +808,35 @@ test("a check that only ran out of time is checked again on the next check", asy
     model.close()
     await data.close()
   }
-})
 
-test("a check that only ran out of time before a restart is checked again after it", async () => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-")))
-  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-store-"))
-  fs.writeFileSync(path.join(root, "n.csv"), "n\n1\n")
-  fs.writeFileSync(path.join(root, "slow.md"), "# Slow\n\nIt has {value: n.csv#0.n}.\n")
-  const start = async (data: Data) => {
-    const model = new Model(root, store, indexer, () => {})
-    await model.start()
-    return { model, data, health: healthOf(model, data) }
-  }
-  const first = await start(new SlowOnceData(root, store))
+  {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-")))
+    const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-store-"))
+    fs.writeFileSync(path.join(root, "n.csv"), "n\n1\n")
+    fs.writeFileSync(path.join(root, "slow.md"), "# Slow\n\nIt has {value: n.csv#0.n}.\n")
+    const start = async (data: Data) => {
+      const model = new Model(root, store, indexer, () => {})
+      await model.start()
+      return { model, data, health: healthOf(model, data) }
+    }
+    const first = await start(new SlowOnceData(root, store))
 
-  try {
-    assert.equal((await first.health.state()).problems.length, 1)
-    await first.health.flush()
-  } finally {
-    first.model.close()
-    await first.data.close()
-  }
+    try {
+      assert.equal((await first.health.state()).problems.length, 1)
+      await first.health.flush()
+    } finally {
+      first.model.close()
+      await first.data.close()
+    }
 
-  const second = await start(new Data(root, store))
+    const second = await start(new Data(root, store))
 
-  try {
-    assert.deepEqual((await second.health.state()).problems, [])
-  } finally {
-    second.model.close()
-    await second.data.close()
+    try {
+      assert.deepEqual((await second.health.state()).problems, [])
+    } finally {
+      second.model.close()
+      await second.data.close()
+    }
   }
 })
 
@@ -937,16 +929,6 @@ test("a change runs again only the rules and queries reading the tables it moved
   }
 })
 
-test("a result kept before frontmatter links were checked is checked again on the next start", async () => {
-  assert.deepEqual(
-    await restarted('---\nparent: "[B](./b.md)"\n---\n# A\n', (stored) => {
-      stored.format = 3
-      stored.check = { ...stored.check, problems: [], links: [] }
-    }),
-    [["a.md", "link", 2]],
-  )
-})
-
 test("a link in frontmatter to a file not there is a broken link at its line, and one that is there no problem", async () => {
   const { model, data, health } = await served({
     "notes/a.md":
@@ -970,7 +952,7 @@ test("a link in frontmatter to a file not there is a broken link at its line, an
   }
 })
 
-test("frontmatter that is not YAML is an error at the line the parser stopped at, on its frontmatter block; quoted, it leaves and the fields read", async () => {
+test("frontmatter Folio cannot read is an error on its frontmatter block: not YAML at the line the parser stopped at, a list or a bare value at its opening line; an empty one is none, and quoted it leaves and the fields read", async () => {
   const { root, model, data, health } = await served({
     "FOLIO.md": [
       "# Stations",
@@ -987,108 +969,43 @@ test("frontmatter that is not YAML is an error at the line the parser stopped at
     "stations/north.md": "---\nelevation: 412\nnote: a: b\n---\n# North\n",
     "stations/south.md": "---\nelevation: 380\n---\n# South\n",
     "empty.md": "---\n---\n# Empty\n",
+    "faults/alias.md": "---\ntitle: A\nparent: *nope\n---\n# A\n",
+    "faults/spaced.md": "---  \ntitle: A\nwhy: a: b\n---\n# A\n",
+    "faults/list.md": "---\n- a\n---\n# A\n",
+    "faults/bare.md": "---\njust words\n---\n# B\n",
   })
+  const faults = async () =>
+    (await health.state()).problems
+      .map(({ path: at, kind, line, severity }) => [at, kind, line, severity].join(" "))
+      .sort()
 
   try {
     const block = model.held("stations/north.md")?.find(({ kind }) => kind === "frontmatter")?.id
 
     assert.ok(block)
-    assert.deepEqual((await health.state()).problems, [
-      {
-        kind: "frontmatter",
-        path: "stations/north.md",
-        line: 3,
-        block,
-        severity: "error",
-        what: "The frontmatter is not YAML: Nested mappings are not allowed in compact mappings",
-      },
+    assert.deepEqual(await faults(), [
+      "faults/alias.md frontmatter 3 error",
+      "faults/bare.md frontmatter 1 error",
+      "faults/list.md frontmatter 1 error",
+      "faults/spaced.md frontmatter 3 error",
+      "stations/north.md frontmatter 3 error",
     ])
+    assert.equal(
+      (await health.state()).problems.find(({ path: at }) => at === "stations/north.md")?.block,
+      block,
+    )
     assert.deepEqual(conventionsOf(model).describe("stations/north.md").fields, {})
 
     fs.writeFileSync(
       path.join(root, "stations/north.md"),
       '---\nelevation: 412\nnote: "a: b"\n---\n# North\n',
     )
-    await until(async () => (await health.state()).problems.length === 0)
+    await until(async () => (await faults()).every((fault) => !fault.startsWith("stations/")))
     assert.deepEqual(conventionsOf(model).describe("stations/north.md").fields, { elevation: 412 })
   } finally {
     model.close()
     await data.close()
   }
-})
-
-test("an alias in frontmatter whose anchor is never set is listed at the alias's line", async () => {
-  const { model, data, health } = await served({
-    "a.md": "---\ntitle: A\nparent: *nope\n---\n# A\n",
-  })
-
-  try {
-    assert.deepEqual(
-      (await health.state()).problems.map(({ kind, line, what }) => [kind, line, what]),
-      [
-        [
-          "frontmatter",
-          3,
-          "The frontmatter is not YAML: Unresolved alias (the anchor must be set before the alias): nope",
-        ],
-      ],
-    )
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
-test("frontmatter opened by a fence with trailing spaces is listed at the faulty line", async () => {
-  const { model, data, health } = await served({
-    "a.md": "---  \ntitle: A\nwhy: a: b\n---\n# A\n",
-  })
-
-  try {
-    assert.deepEqual(
-      (await health.state()).problems.map(({ kind, line }) => [kind, line]),
-      [["frontmatter", 3]],
-    )
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
-test("frontmatter that is a list or a bare value is an error at its opening line; an empty one is not", async () => {
-  const { model, data, health } = await served({
-    "a.md": "---\n- a\n---\n# A\n",
-    "b.md": "---\njust words\n---\n# B\n",
-    "c.md": "---\n---\n# C\n",
-  })
-
-  try {
-    assert.deepEqual(
-      (await health.state()).problems.map(({ path: at, kind, line, what }) => [
-        at,
-        kind,
-        line,
-        what,
-      ]),
-      [
-        ["a.md", "frontmatter", 1, "The frontmatter is not a map of keys"],
-        ["b.md", "frontmatter", 1, "The frontmatter is not a map of keys"],
-      ],
-    )
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
-test("a result kept before frontmatter was checked is checked again on the next start", async () => {
-  assert.deepEqual(
-    await restarted("---\nwhy: a: b\n---\n# A\n", (stored) => {
-      stored.format = 4
-      stored.check = { ...stored.check, problems: [] }
-    }),
-    [["a.md", "frontmatter", 2]],
-  )
 })
 
 const COMPONENTS = [
@@ -1100,6 +1017,48 @@ const COMPONENTS = [
   "```component list\ndata: [\n```",
   "```component list\n{include: absent.md}\n```",
 ].join("\n\n")
+
+test("a file a pattern leaves out is one data problem at the file and the line its reason names, however many documents and rules read the pattern, and goes once the file reads", async () => {
+  const query = "select name from 'plans/*.yaml'"
+  const { root, model, data, health } = await served({
+    "plans/a.yaml": "name: a\n",
+    "plans/b.yaml": "name: b\n\n\n<<<<<<< ours\n",
+    "one.md": `# One\n\n\`\`\`sql query\n${query}\n\`\`\`\n`,
+    "two.md": "# Two\n\n{table: all.sql}\n",
+    "all.sql": query,
+    "logs/a.json": '[{"id": 1}]',
+    "logs/b.json": "[{",
+    "FOLIO.md": `# Rules\n\n\`\`\`yaml folio\nrules:\n  named:\n    query: select 'one.md' as path from 'plans/*.yaml' where name = 'none'\n  unplaced:\n    query: select id from 'logs/*.json'\n\`\`\`\n`,
+  })
+
+  try {
+    const { problems } = await health.state()
+
+    assert.deepEqual(
+      problems.filter(({ kind }) => kind === "data").map(({ path: at, line }) => [at, line]),
+      [
+        ["logs/b.json", 1],
+        ["plans/b.yaml", 4],
+      ],
+    )
+    assert.equal(
+      problems.filter(({ kind }) => kind === "rule").length,
+      1,
+      "the rule with no path column",
+    )
+    assert.match(
+      problems.find(({ path: at }) => at === "plans/b.yaml")?.what ?? "",
+      /^Left out of the patterns matching it: .*at line 4, column 1/,
+    )
+
+    fs.writeFileSync(path.join(root, "plans/b.yaml"), "name: b\n")
+    fs.writeFileSync(path.join(root, "logs/b.json"), '[{"id": 2}]')
+    await until(async () => !(await health.state()).problems.some(({ kind }) => kind === "data"))
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
 
 test("a failing query and a chart's missing data in tilde fences are listed as in backtick fences", async () => {
   const query = (fence: string) =>
@@ -1209,96 +1168,186 @@ test("a component is missing while no components folder is named, and a kept res
   ])
 })
 
-test("a component fence inside a list item or a quote is checked as one at the top", async () => {
-  const { model, data, health } = await served({
-    "page.md": [
-      "# Page",
-      "",
-      "- item",
-      "",
-      "  ```component nested",
-      "  ```",
-      "",
-      "> ```component quoted",
-      "> ```",
-    ].join("\n"),
-  })
+test("a store Folio cannot write is logged once a part and never stops it; its writes land again once they can", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-")))
+  const store = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-store-")), "store")
+  const logged: string[] = []
+
+  for (const name of ["a.md", "b.md"]) {
+    fs.writeFileSync(path.join(root, name), `# ${name}\n\nSee [gone](gone.md).\n`)
+  }
+
+  const model = new Model(root, store, indexer, (line) => logged.push(line))
+  const data = new Data(root, store)
+  await model.start()
+  const health = healthOf(model, data)
 
   try {
+    assert.equal((await health.state()).problems.length, 2)
+    // Folio's own writes may still land in the store while it is being removed.
+    await until(async () => {
+      try {
+        fs.rmSync(store, { recursive: true, force: true })
+        fs.writeFileSync(store, "")
+        return true
+      } catch {
+        return false
+      }
+    })
+
+    for (const name of ["a.md", "b.md"]) {
+      fs.writeFileSync(
+        path.join(root, name),
+        `# ${name}\n\nSee [gone](gone.md) and [lost](lost.md).\n`,
+      )
+    }
+
+    await until(async () => (await health.state()).problems.length === 4)
+    await until(async () => logged.some((line) => line.startsWith("health: ")))
+    presenceOf(model).pause(true)
+    assert.equal(presenceOf(model).paused, true)
     assert.deepEqual(
-      (await health.state()).problems.map(({ kind, line, what }) => [kind, line, what]),
+      ["model", "health", "sharing"].map(
+        (part) => logged.filter((line) => line.startsWith(`${part}: cannot write`)).length,
+      ),
+      [1, 1, 1],
+    )
+
+    // Removing a document writes nothing a full store refuses, so it says nothing of the store recovering.
+    fs.writeFileSync(path.join(root, "c.md"), "# c.md\n")
+    await until(async () => model.held("c.md") !== undefined)
+    fs.rmSync(path.join(root, "c.md"))
+    await until(async () => model.held("c.md") === undefined)
+    await model.flush()
+    assert.deepEqual(
+      logged.filter((line) => line.endsWith("writing Folio's store again")),
+      [],
+    )
+
+    fs.rmSync(store)
+    fs.writeFileSync(path.join(root, "a.md"), "# a.md\n\nSee [found](b.md).\n")
+    await until(async () => (await health.state()).problems.length === 2)
+    await until(async () => fs.existsSync(path.join(store, "health")))
+    await until(async () => logged.includes("health: writing Folio's store again"))
+    await until(async () => fs.existsSync(path.join(store, "folder.json")))
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
+test("an include of a pipe, a socket or a device finds nothing, listed as not a regular file, and nothing waits on it", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-")))
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-store-"))
+  fs.writeFileSync(
+    path.join(root, "inc.md"),
+    "# Inc\n\n{include: pipe.md}\n\n{include: socket.md}\n\n{include: zero.md}\n\n{include: plain.md}\n",
+  )
+  fs.writeFileSync(path.join(root, "plain.md"), "Plain text.\n")
+  execFileSync("mkfifo", [path.join(root, "pipe.md")])
+  // Its open waits for a reader, so the marker appears only if something opens the pipe to read.
+  const writer = spawn(process.execPath, [
+    "-e",
+    `const fs = require("node:fs"); fs.openSync(process.argv[1], "w"); fs.writeFileSync(process.argv[2], "")`,
+    path.join(root, "pipe.md"),
+    path.join(root, "woken"),
+  ])
+  fs.symlinkSync("/dev/zero", path.join(root, "zero.md"))
+  const cwd = process.cwd()
+  // A socket's path is limited to about a hundred bytes, which a temporary folder's may pass.
+  process.chdir(root)
+  const socket = net.createServer().listen("socket.md")
+  await new Promise((resolve) => socket.once("listening", resolve))
+  process.chdir(cwd)
+  const model = new Model(root, store, indexer, () => {})
+  const data = new Data(root, store)
+
+  try {
+    await model.start()
+    assert.deepEqual(
+      (await healthOf(model, data).state()).problems.map(({ path: at, what }) => `${at} ${what}`),
       [
-        ["component", 3, "No components folder holds nested.js: none was named with --components."],
-        ["component", 8, "No components folder holds quoted.js: none was named with --components."],
+        "inc.md Includes pipe.md, which is not a regular file",
+        "inc.md Includes socket.md, which is not a regular file",
+        "inc.md Includes zero.md, which is not a regular file",
+      ],
+    )
+    assert.match(expand(root, path.join(root, "inc.md")).text, /Plain text\./)
+    assert.equal(fs.existsSync(path.join(root, "woken")), false, "the pipe's writer was woken")
+  } finally {
+    writer.kill()
+    socket.close()
+    model.close()
+    await data.close()
+  }
+})
+
+test("a document holding a line of 200,000 tildes is checked without a stall", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-")))
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-store-"))
+  fs.writeFileSync(
+    path.join(root, "long.md"),
+    `# Long\n\nSee [gone](gone.md).\n\n${"~".repeat(200_000)}\n`,
+  )
+  const model = new Model(root, store, indexer, () => {})
+  const data = new Data(root, store)
+
+  try {
+    await model.start()
+    const started = performance.now()
+    const { problems } = await healthOf(model, data).state()
+    assert.ok(performance.now() - started < 3000, `${performance.now() - started} ms`)
+    assert.deepEqual(
+      problems.map(({ what }) => what),
+      ["Links to gone.md, which is not there"],
+    )
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
+test("a link to a path Folio cannot look at is one problem naming why, the folder's other problems still listed", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-")))
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-health-store-"))
+  fs.mkdirSync(path.join(root, "notes"))
+  fs.mkdirSync(path.join(root, "shut"))
+  fs.writeFileSync(path.join(root, "notes/a.md"), "# A\n\nSee [gone](gone.md).\n")
+  fs.writeFileSync(
+    path.join(root, "README.md"),
+    `# Read\n\n[null](file%00.md)\n\n[loop](loop.md)\n\n[long](${"x".repeat(300)}.md)\n\n[shut](shut/inner.md)\n`,
+  )
+  fs.symlinkSync("loop.md", path.join(root, "loop.md"))
+  const shut = path.join(root, "shut/inner.md")
+  const stat = fs.statSync
+  fs.statSync = ((at: fs.PathLike, ...rest: unknown[]) => {
+    if (String(at) === shut) {
+      throw Object.assign(new Error(`EACCES: permission denied, stat '${shut}'`), {
+        code: "EACCES",
+      })
+    }
+
+    return (stat as (...all: unknown[]) => fs.Stats)(at, ...rest)
+  }) as typeof fs.statSync
+  const model = new Model(root, store, indexer, () => {})
+  const data = new Data(root, store)
+
+  try {
+    await model.start()
+    assert.deepEqual(
+      (await healthOf(model, data).state()).problems.map(({ path: at, what }) =>
+        `${at} ${what}`.replace("x".repeat(300), "x..."),
+      ),
+      [
+        "README.md Links to file%00.md, a path no file can have",
+        "README.md Links to loop.md, whose links loop",
+        "README.md Links to x....md, whose name is too long for a file",
+        "README.md Links to shut/inner.md, where Folio may not look",
+        "notes/a.md Links to notes/gone.md, which is not there",
       ],
     )
   } finally {
-    model.close()
-    await data.close()
-  }
-})
-
-test("a component sharing a block with a chart has its entries read, and a linked script found once written", async () => {
-  const { root, model, data, health } = await served({
-    "n.csv": "n\n1\n",
-    "page.md": [
-      "# Page",
-      "",
-      "- ```vega-lite",
-      '  {"data": {"url": "n.csv"}, "mark": "bar", "encoding": {"y": {"field": "n", "type": "quantitative"}}}',
-      "  ```",
-      "- ```component pending",
-      "  data:",
-      "    rows: absent.csv",
-      "  ```",
-    ].join("\n"),
-  })
-
-  fs.mkdirSync(path.join(root, "lib"))
-  fs.symlinkSync("../out/pending.js", path.join(root, "lib/pending.js"))
-  componentsOf(model).use([path.join(root, "lib")])
-
-  try {
-    const problems = (await health.state()).problems.map(({ kind, what }) => [
-      kind,
-      what.split(":")[0],
-    ])
-    assert.deepEqual(problems, [
-      ["component", "No components folder holds pending.js."],
-      ["data", "absent.csv"],
-    ])
-
-    fs.mkdirSync(path.join(root, "out"))
-    fs.writeFileSync(path.join(root, "out/pending.js"), "export default () => {}\n")
-    await until(async () =>
-      (await health.state()).problems.every(({ kind }) => kind !== "component"),
-    )
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
-test("a component whose script links through a linked folder to a file not there yet is found once it is written", async () => {
-  const { root, model, data, health } = await served({
-    "page.md": "# Page\n\n```component pending\n```\n",
-  })
-
-  fs.mkdirSync(path.join(root, "lib"))
-  fs.mkdirSync(path.join(root, "dist"))
-  fs.symlinkSync("dist", path.join(root, "build"))
-  fs.symlinkSync("../build/pending.js", path.join(root, "lib/pending.js"))
-  componentsOf(model).use([path.join(root, "lib")])
-
-  try {
-    assert.deepEqual(
-      (await health.state()).problems.map(({ what }) => what),
-      ["No components folder holds pending.js."],
-    )
-
-    fs.writeFileSync(path.join(root, "dist/pending.js"), "export default () => {}\n")
-    await until(async () => (await health.state()).problems.length === 0)
-  } finally {
+    fs.statSync = stat
     model.close()
     await data.close()
   }

@@ -8,8 +8,33 @@ import remarkRehype from "remark-rehype"
 import { unified } from "unified"
 import { verdict } from "../src/client/claims.ts"
 import { blocks } from "../src/server/blocks.ts"
+import { claimsIn } from "../src/server/embeds.ts"
 
-test("a figure matches its data at the precision it was typed with", () => {
+test("a figure matches its data at the precision it was typed with: within half a unit of its last digit, at any size", () => {
+  assert.deepEqual(verdict("1,234,567,890", 1_234_567_891), {
+    state: "contradicted",
+    live: "1,234,567,891",
+  })
+  assert.equal(verdict("$12,345,678,901", 12_345_678_913).state, "contradicted")
+  assert.equal(verdict("0.000000001", 0.000000002).state, "contradicted")
+  assert.equal(verdict("1,234,567,890", 1_234_567_890.4).state, "matching")
+  assert.equal(verdict("0.000000001", 0.0000000014).state, "matching")
+  assert.equal(verdict("0.3", 0.1 + 0.2).state, "matching")
+  assert.equal(verdict("33.3%", 0.333).state, "matching")
+  assert.equal(verdict("1.2", 1.25).state, "matching")
+  assert.deepEqual(verdict("1234567890123456790", "1234567890123456789"), {
+    state: "contradicted",
+    live: "1234567890123456789",
+  })
+  assert.deepEqual(verdict("1,234,567,890,123,456,000", "1234567890123456789"), {
+    state: "contradicted",
+    live: "1,234,567,890,123,456,789",
+  })
+  assert.equal(verdict("-1234567890123456789", "-1234567890123456789").state, "matching")
+  assert.deepEqual(verdict("1,234,567,890.1B", "1234567890123456789"), {
+    state: "matching",
+    live: "1,234,567,890.1B",
+  })
   assert.equal(verdict("81.0%", 0.8104).state, "matching")
   assert.equal(verdict("81%", 0.806).state, "matching")
   assert.deepEqual(verdict("81%", 0.816), { state: "contradicted", live: "82%" })
@@ -128,4 +153,20 @@ test("a range cannot be checked against one number, and a date is no range", () 
   assert.equal(verdict("2026-10-15", 5).state, "contradicted")
   assert.equal(verdict("2026-10", 5).state, "contradicted")
   assert.equal(verdict("-3", -2.6).state, "matching")
+})
+
+test("a figure's opening tag is read in time proportional to it, however many value= it holds", () => {
+  assert.deepEqual(
+    claimsIn(
+      "Accuracy <data value=\"runs.csv#0.acc\">62%</data> and <DATA  VALUE = 'b.csv#0'>3</DATA>.",
+    ),
+    [
+      { reference: "runs.csv#0.acc", figure: "62%" },
+      { reference: "b.csv#0", figure: "3" },
+    ],
+  )
+
+  const started = performance.now()
+  claimsIn(`Tag <data${" value=1".repeat(20_000)} t=">" >1</data>.`)
+  assert.ok(performance.now() - started < 1000, `${performance.now() - started} ms`)
 })

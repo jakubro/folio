@@ -5,7 +5,7 @@
 
 import fs from "node:fs"
 import path from "node:path"
-import { isInside, isPruned } from "./files.ts"
+import { isInside, isPruned, statOf } from "./files.ts"
 import { repositoryOf, touched } from "./git.ts"
 import type { ValueResult, Version } from "./history.ts"
 import type { Model } from "./model.ts"
@@ -46,13 +46,25 @@ export async function digest(
   const documents: DigestDocument[] = []
 
   for (const urlPath of [...(await candidates(root, model, from, to))].sort()) {
-    const versions = await history.versions(urlPath)
+    const file = path.join(root, urlPath)
+    const first = await history.firstKnown(urlPath)
+    const born = birthOf(file)
+    const births = await history.births(urlPath)
+    // A first save keeps the file's time, which a copy keeps too: it is dated by the birth it recorded.
+    const versions = (await history.versions(urlPath))
+      .map((version) => {
+        const birth = births.get(`${version.id}\0${version.at}`)
+        return birth !== undefined && !version.seen.includes("committed")
+          ? { ...version, at: birth }
+          : version
+      })
+      .sort((a, b) => b.at - a.at)
     const start = latest(versions, from)
     const end = latest(versions, to)
     const was = start && !start.removed
     const is = end && !end.removed
 
-    if (!was && is && (seenBorn(versions, to) || bornIn(path.join(root, urlPath), from))) {
+    if (!was && is && (seenBorn(versions, to, first) || (from < born && born <= to))) {
       documents.push({ path: urlPath, status: "created", to: end.id })
     } else if (!was && is) {
       documents.push({ path: urlPath, status: "changed", to: end.id })
@@ -105,9 +117,9 @@ async function candidates(
   }
 
   for (const urlPath of model.paths()) {
-    const time = fs.statSync(path.join(root, urlPath), { throwIfNoEntry: false })?.mtimeMs ?? 0
+    const stat = statOf(path.join(root, urlPath))
 
-    if (from < time && time <= to) {
+    if ([stat?.mtimeMs ?? 0, stat?.birthtimeMs ?? 0].some((time) => from < time && time <= to)) {
       found.add(urlPath)
     }
   }
@@ -116,15 +128,19 @@ async function candidates(
 }
 
 /**
- * A document seen only as the file on disk may have existed long before: it was created in the
- * period only if Folio or git saw it come to be, or the file itself was born in it.
+ * A document seen only as the file on disk, or in the text Folio kept on first knowing it, may have existed
+ * long before: it was created in the period only if Folio or git saw it come to be, or the file itself was
+ * born in it.
  */
-function seenBorn(versions: Version[], to: number): boolean {
-  return versions.some(({ at, seen }) => at <= to && seen.some((how) => how !== "file"))
+function seenBorn(versions: Version[], to: number, first?: { id: string }): boolean {
+  return versions.some(
+    ({ id, at, seen }) =>
+      at <= to && seen.some((how) => how === "committed" || (how === "saved" && id !== first?.id)),
+  )
 }
 
-function bornIn(file: string, from: number): boolean {
-  return (fs.statSync(file, { throwIfNoEntry: false })?.birthtimeMs ?? 0) > from
+function birthOf(file: string): number {
+  return statOf(file)?.birthtimeMs ?? 0
 }
 
 function latest(versions: Version[], at: number): Version | undefined {

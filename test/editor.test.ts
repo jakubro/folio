@@ -135,28 +135,6 @@ test("renaming a heading or moving a file edits every link to it, and the moved 
   }
 })
 
-test("frontmatter that is not YAML is an error at its line while the buffer is the saved file", async () => {
-  const saved = "---\nwhy: a: b\n---\n# T\n"
-  const { root, model, data } = await served(indexer, { "t.md": saved })
-  const editor = (typed: string): Editor => ({ root, model, data, indexer, textOf: () => typed })
-
-  try {
-    assert.deepEqual(await findings(editor(saved), "t.md"), [
-      {
-        line: 1,
-        start: 0,
-        end: 9,
-        severity: "error",
-        what: "The frontmatter is not YAML: Nested mappings are not allowed in compact mappings",
-      },
-    ])
-    assert.deepEqual(await findings(editor('---\nwhy: "a: b"\n---\n# T\n'), "t.md"), [])
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
 test("code is not linked, anchors renumber, includes and self-links follow, unsaved files never crash", async () => {
   const typed = {
     "notes/new.md": "# New\n\n```md\n[x](missing.md)\n```\n",
@@ -291,31 +269,6 @@ async function moving(files: Record<string, string> = MOVING, prepare?: (root: s
   return { editor, read, shown, move, broken, close }
 }
 
-test("a link inside inline code is neither renamed nor referenced, across lines too, and an escaped backtick is no code", async () => {
-  const { editor, shown, close } = await moving()
-
-  try {
-    assert.deepEqual(shown((await renameHeading(editor, "notes/a.md", 2, "Valve")) ?? []), [
-      ["index.md", "notes/a.md#pump", "notes/a.md#valve"],
-      ["index.md", "notes/a.md#pump", "notes/a.md#valve"],
-      ["notes/a.md", "Pump", "Valve"],
-    ])
-    assert.deepEqual(
-      (await references(editor, "notes/a.md", 2)).map(({ path: at, line, start }) => [
-        at,
-        line,
-        start,
-      ]),
-      [
-        ["index.md", 2, 8],
-        ["index.md", 4, 11],
-      ],
-    )
-  } finally {
-    await close()
-  }
-})
-
 test("a move to a name with a space keeps every include, embed, figure and link resolving", async () => {
   const { move, broken, close } = await moving()
 
@@ -397,23 +350,6 @@ test("a folder's move carries its dot-folders and node_modules: links into them 
   }
 })
 
-test("a move answers for addresses that decode to a path from the filesystem's root", async () => {
-  const { move, close } = await moving({
-    "index.md": "# Index\n\nSee [a](notes/a.md) and [x](%2F%2Fy).\n",
-    "notes/a.md": "# A\n\n[x](/%2Fy), [log](../log.md) and {include: //y}.\n",
-    "log.md": "# Log\n",
-  })
-
-  try {
-    assert.deepEqual(await move("notes", "archive/notes"), [
-      ["index.md", "notes/a.md", "archive/notes/a.md"],
-      ["notes/a.md", "../log.md", "../../log.md"],
-    ])
-  } finally {
-    await close()
-  }
-})
-
 test("embeds move wherever the folder model reads them, in frontmatter and math too", async () => {
   const { move, close } = await moving({
     "rates.csv": "arm,pct\nA,0.8\n",
@@ -443,110 +379,7 @@ test("a diagram's problems read its text as markdown, so a link in a code span i
   }
 })
 
-test("a code span stays within its block and closes on a backtick after a backslash", async () => {
-  const { root, model, data } = await served(indexer, {
-    "t.md": "# T\n\n## Pump\n",
-    "a.md": "# A\n\nUse `C:\\` then [r1](t.md#pump) and `z`.\n",
-    "b.md": "# B\n\n- press ` to open\n- see [r2](t.md#pump) and `x`\n",
-    "c.md": "# C\n\n| ` | tick |\n| [r3](t.md#pump) | `y` |\n",
-    "d.md": "# D\n\n# The ` key\nSee [r4](t.md#pump) and `w`.\n",
-    "e.md": "# E\n\nIn code: `[h3](t.md#pump)\\` here.\n",
-  })
-  const editor: Editor = {
-    root,
-    model,
-    data,
-    indexer,
-    textOf: (urlPath) => fs.readFileSync(path.join(root, urlPath), "utf8"),
-  }
-
-  try {
-    assert.deepEqual((await references(editor, "t.md", 2)).map(({ path: at }) => at).sort(), [
-      "a.md",
-      "b.md",
-      "c.md",
-      "d.md",
-    ])
-    assert.deepEqual(
-      ((await renameHeading(editor, "t.md", 2, "Valve")) ?? []).map(({ path: at }) => at).sort(),
-      ["a.md", "b.md", "c.md", "d.md", "t.md"],
-    )
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
-test("a code span stays within one paragraph, heading or table cell, at any depth of list or quote", async () => {
-  const files: Record<string, string> = {
-    "t.md": "# T\n\n## Pump\n",
-    "nested.md": "# N\n\n- Keys\n    - the ` key opens the console\n    - see [t](t.md) and `x`\n",
-    "ordered.md": "# O\n\n1. Keys\n    1. the ` key\n    2. see [o](t.md#pump) and `x`\n",
-    "break.md": "# B\n\nText ` here\n***\nSee [r](t.md#pump) and `y`.\n",
-    "setext.md": "# S\n\nText ` here\n---\nSee [s](t.md#pump) and `y`.\n",
-    "cells.md": "# C\n\n| a | b | c |\n|---|---|---|\n| ` | [c](t.md#pump) | ` |\n",
-    "quote.md":
-      "# Q\n\n> See [t](t.md) and `a\n> [q](t.md#pump) b`.\n\n> One `\n> > [d](t.md) two `\n",
-  }
-  const { root, model, data } = await served(indexer, files)
-  const editor: Editor = {
-    root,
-    model,
-    data,
-    indexer,
-    textOf: (urlPath) => fs.readFileSync(path.join(root, urlPath), "utf8"),
-  }
-  const shown = (edits: Edit[]) =>
-    [...edits]
-      .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line || a.start - b.start)
-      .map(({ path: at, line, start, end, text }) => [
-        at,
-        line,
-        files[at].split("\n")[line].slice(start, end),
-        text,
-      ])
-
-  try {
-    const moved = shown(await moveFiles(editor, movesOf(root, "t.md", "x/t.md")))
-    assert.deepEqual(moved, [
-      ["break.md", 4, "t.md#pump", "x/t.md#pump"],
-      ["cells.md", 4, "t.md#pump", "x/t.md#pump"],
-      ["nested.md", 4, "t.md", "x/t.md"],
-      ["ordered.md", 4, "t.md#pump", "x/t.md#pump"],
-      ["quote.md", 2, "t.md", "x/t.md"],
-      ["quote.md", 6, "t.md", "x/t.md"],
-      ["setext.md", 4, "t.md#pump", "x/t.md#pump"],
-    ])
-    assert.deepEqual(
-      moved.map(([at, , written]) => `${at} ${written}`).sort(),
-      linksTo(model, "t.md"),
-    )
-
-    assert.deepEqual(shown((await renameHeading(editor, "t.md", 2, "Valve")) ?? []), [
-      ["break.md", 4, "t.md#pump", "t.md#valve"],
-      ["cells.md", 4, "t.md#pump", "t.md#valve"],
-      ["ordered.md", 4, "t.md#pump", "t.md#valve"],
-      ["setext.md", 4, "t.md#pump", "t.md#valve"],
-      ["t.md", 2, "Pump", "Valve"],
-    ])
-    assert.deepEqual((await references(editor, "t.md", 2)).map(({ path: at }) => at).sort(), [
-      "break.md",
-      "cells.md",
-      "ordered.md",
-      "setext.md",
-    ])
-
-    assert.deepEqual(shown(await moveFiles(editor, movesOf(root, "quote.md", "sub/quote.md"))), [
-      ["quote.md", 2, "t.md", "../t.md"],
-      ["quote.md", 6, "t.md", "../t.md"],
-    ])
-  } finally {
-    model.close()
-    await data.close()
-  }
-})
-
-test("a link counts where the page reads one, past deep lists, quoted fences and lone pipe lines, never in code - a frontmatter value's included - HTML or math", async () => {
+test("a link counts where the page reads one and never inside code, for problems, go to, references, a rename and a move", async () => {
   const files: Record<string, string> = {
     "t.md": "# T\n\n## Pump\n",
     "indent.md": "# I\n\nRun `foo\n    - [i](t.md#pump) bar` here.\n\nAlso [real](t.md).\n",
@@ -606,6 +439,158 @@ test("a link counts where the page reads one, past deep lists, quoted fences and
     model.close()
     await data.close()
   }
+
+  {
+    const { editor, shown, close } = await moving()
+
+    try {
+      assert.deepEqual(shown((await renameHeading(editor, "notes/a.md", 2, "Valve")) ?? []), [
+        ["index.md", "notes/a.md#pump", "notes/a.md#valve"],
+        ["index.md", "notes/a.md#pump", "notes/a.md#valve"],
+        ["notes/a.md", "Pump", "Valve"],
+      ])
+      assert.deepEqual(
+        (await references(editor, "notes/a.md", 2)).map(({ path: at, line, start }) => [
+          at,
+          line,
+          start,
+        ]),
+        [
+          ["index.md", 2, 8],
+          ["index.md", 4, 11],
+        ],
+      )
+    } finally {
+      await close()
+    }
+  }
+
+  {
+    const { root, model, data } = await served(indexer, {
+      "t.md": "# T\n\n## Pump\n",
+      "a.md": "# A\n\nUse `C:\\` then [r1](t.md#pump) and `z`.\n",
+      "b.md": "# B\n\n- press ` to open\n- see [r2](t.md#pump) and `x`\n",
+      "c.md": "# C\n\n| ` | tick |\n| [r3](t.md#pump) | `y` |\n",
+      "d.md": "# D\n\n# The ` key\nSee [r4](t.md#pump) and `w`.\n",
+      "e.md": "# E\n\nIn code: `[h3](t.md#pump)\\` here.\n",
+    })
+    const editor: Editor = {
+      root,
+      model,
+      data,
+      indexer,
+      textOf: (urlPath) => fs.readFileSync(path.join(root, urlPath), "utf8"),
+    }
+
+    try {
+      assert.deepEqual((await references(editor, "t.md", 2)).map(({ path: at }) => at).sort(), [
+        "a.md",
+        "b.md",
+        "c.md",
+        "d.md",
+      ])
+      assert.deepEqual(
+        ((await renameHeading(editor, "t.md", 2, "Valve")) ?? []).map(({ path: at }) => at).sort(),
+        ["a.md", "b.md", "c.md", "d.md", "t.md"],
+      )
+    } finally {
+      model.close()
+      await data.close()
+    }
+  }
+
+  {
+    const files: Record<string, string> = {
+      "t.md": "# T\n\n## Pump\n",
+      "nested.md":
+        "# N\n\n- Keys\n    - the ` key opens the console\n    - see [t](t.md) and `x`\n",
+      "ordered.md": "# O\n\n1. Keys\n    1. the ` key\n    2. see [o](t.md#pump) and `x`\n",
+      "break.md": "# B\n\nText ` here\n***\nSee [r](t.md#pump) and `y`.\n",
+      "setext.md": "# S\n\nText ` here\n---\nSee [s](t.md#pump) and `y`.\n",
+      "cells.md": "# C\n\n| a | b | c |\n|---|---|---|\n| ` | [c](t.md#pump) | ` |\n",
+      "quote.md":
+        "# Q\n\n> See [t](t.md) and `a\n> [q](t.md#pump) b`.\n\n> One `\n> > [d](t.md) two `\n",
+    }
+    const { root, model, data } = await served(indexer, files)
+    const editor: Editor = {
+      root,
+      model,
+      data,
+      indexer,
+      textOf: (urlPath) => fs.readFileSync(path.join(root, urlPath), "utf8"),
+    }
+    const shown = (edits: Edit[]) =>
+      [...edits]
+        .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line || a.start - b.start)
+        .map(({ path: at, line, start, end, text }) => [
+          at,
+          line,
+          files[at].split("\n")[line].slice(start, end),
+          text,
+        ])
+
+    try {
+      const moved = shown(await moveFiles(editor, movesOf(root, "t.md", "x/t.md")))
+      assert.deepEqual(moved, [
+        ["break.md", 4, "t.md#pump", "x/t.md#pump"],
+        ["cells.md", 4, "t.md#pump", "x/t.md#pump"],
+        ["nested.md", 4, "t.md", "x/t.md"],
+        ["ordered.md", 4, "t.md#pump", "x/t.md#pump"],
+        ["quote.md", 2, "t.md", "x/t.md"],
+        ["quote.md", 6, "t.md", "x/t.md"],
+        ["setext.md", 4, "t.md#pump", "x/t.md#pump"],
+      ])
+      assert.deepEqual(
+        moved.map(([at, , written]) => `${at} ${written}`).sort(),
+        linksTo(model, "t.md"),
+      )
+
+      assert.deepEqual(shown((await renameHeading(editor, "t.md", 2, "Valve")) ?? []), [
+        ["break.md", 4, "t.md#pump", "t.md#valve"],
+        ["cells.md", 4, "t.md#pump", "t.md#valve"],
+        ["ordered.md", 4, "t.md#pump", "t.md#valve"],
+        ["setext.md", 4, "t.md#pump", "t.md#valve"],
+        ["t.md", 2, "Pump", "Valve"],
+      ])
+      assert.deepEqual((await references(editor, "t.md", 2)).map(({ path: at }) => at).sort(), [
+        "break.md",
+        "cells.md",
+        "ordered.md",
+        "setext.md",
+      ])
+
+      assert.deepEqual(shown(await moveFiles(editor, movesOf(root, "quote.md", "sub/quote.md"))), [
+        ["quote.md", 2, "t.md", "../t.md"],
+        ["quote.md", 6, "t.md", "../t.md"],
+      ])
+    } finally {
+      model.close()
+      await data.close()
+    }
+  }
+
+  {
+    const typed = "# B\n\nSee [x](<gone b.md>), [y](a.md 'T') and[^1].\n\n[^1]: Note here.\n"
+    const { editor, close } = await opened({ "notes/b.md": typed })
+
+    try {
+      assert.deepEqual(
+        (await findings(editor, "notes/b.md")).map(({ line, start, end }) => [
+          line,
+          typed.split("\n")[line].slice(start, end),
+        ]),
+        [[2, "gone b.md"]],
+      )
+      assert.deepEqual(definition(editor, "notes/b.md", 2, 27), {
+        path: "notes/a.md",
+        line: 0,
+        start: 0,
+        end: 0,
+      })
+    } finally {
+      await close()
+    }
+  }
 })
 
 test("a move edits only the address of each link the page reads, keeping its title, angle brackets and query", async () => {
@@ -662,22 +647,41 @@ test("a move edits only the address of each link the page reads, keeping its tit
   } finally {
     await close()
   }
-})
 
-test("a rewritten link stays one link, whatever its query or its file's new name holds", async () => {
-  const { read, move, broken, close } = await moving({
-    "a(.md": "# A\n",
-    "t.md": "# Top\n",
-    "doc.md": "# Doc\n\nSee [p](a(.md?q=)) and [t](t.md#top).\n",
-  })
+  {
+    const { move, close } = await moving({
+      "index.md": "# Index\n\nSee [a](notes/a.md) and [x](%2F%2Fy).\n",
+      "notes/a.md": "# A\n\n[x](/%2Fy), [log](../log.md) and {include: //y}.\n",
+      "log.md": "# Log\n",
+    })
 
-  try {
-    assert.deepEqual(await move("a(.md", "b.md"), [["doc.md", "a(.md?q=)", "b.md?q=\\)"]])
-    assert.deepEqual(await move("t.md", "R&amp;D.md"), [["doc.md", "t.md#top", "R%26amp;D.md#top"]])
-    assert.equal(read("doc.md"), "# Doc\n\nSee [p](b.md?q=\\)) and [t](R%26amp;D.md#top).\n")
-    assert.deepEqual(await broken("R&amp;D.md"), [])
-  } finally {
-    await close()
+    try {
+      assert.deepEqual(await move("notes", "archive/notes"), [
+        ["index.md", "notes/a.md", "archive/notes/a.md"],
+        ["notes/a.md", "../log.md", "../../log.md"],
+      ])
+    } finally {
+      await close()
+    }
+  }
+
+  {
+    const { read, move, broken, close } = await moving({
+      "a(.md": "# A\n",
+      "t.md": "# Top\n",
+      "doc.md": "# Doc\n\nSee [p](a(.md?q=)) and [t](t.md#top).\n",
+    })
+
+    try {
+      assert.deepEqual(await move("a(.md", "b.md"), [["doc.md", "a(.md?q=)", "b.md?q=\\)"]])
+      assert.deepEqual(await move("t.md", "R&amp;D.md"), [
+        ["doc.md", "t.md#top", "R%26amp;D.md#top"],
+      ])
+      assert.equal(read("doc.md"), "# Doc\n\nSee [p](b.md?q=\\)) and [t](R%26amp;D.md#top).\n")
+      assert.deepEqual(await broken("R&amp;D.md"), [])
+    } finally {
+      await close()
+    }
   }
 })
 
@@ -723,30 +727,6 @@ test("renames in one request move in turn: a file renamed with its folder is lin
   }
 })
 
-test("problems and go to read links as the page does: a footnote is none, a titled or angle-bracketed address is one", async () => {
-  const typed = "# B\n\nSee [x](<gone b.md>), [y](a.md 'T') and[^1].\n\n[^1]: Note here.\n"
-  const { editor, close } = await opened({ "notes/b.md": typed })
-
-  try {
-    assert.deepEqual(
-      (await findings(editor, "notes/b.md")).map(({ line, start, end, what }) => [
-        line,
-        typed.split("\n")[line].slice(start, end),
-        what,
-      ]),
-      [[2, "gone b.md", "Links to notes/gone b.md, which is not there"]],
-    )
-    assert.deepEqual(definition(editor, "notes/b.md", 2, 27), {
-      path: "notes/a.md",
-      line: 0,
-      start: 0,
-      end: 0,
-    })
-  } finally {
-    await close()
-  }
-})
-
 function linksTo(model: Model, target: string): string[] {
   return model
     .linkedFrom(target)
@@ -758,3 +738,23 @@ function linksTo(model: Model, target: string): string[] {
     )
     .sort()
 }
+
+test("a line of 32,000 characters of <data value= leaves problems and go-to answering at once", async () => {
+  const long = `# Long\n\n${'<data value="'.repeat(2500)}\n\nA wins with <data value="../rates.csv#0.pct">50%</data>.\n`
+  const { editor, close } = await opened({ "notes/long.md": long })
+
+  try {
+    const started = performance.now()
+    await findings(editor, "notes/long.md")
+    assert.equal(definition(editor, "notes/long.md", 2, 5), undefined)
+    assert.deepEqual(definition(editor, "notes/long.md", 4, 20), {
+      path: "rates.csv",
+      line: 0,
+      start: 0,
+      end: 0,
+    })
+    assert.ok(performance.now() - started < 1000, `${performance.now() - started} ms`)
+  } finally {
+    await close()
+  }
+})

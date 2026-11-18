@@ -4,7 +4,8 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import type { Data } from "./data.ts"
-import { isDocument, renderable } from "./files.ts"
+import { isDocument, openRegular, renderable, statOf } from "./files.ts"
+import { includedIn } from "./includes.ts"
 import type { Model } from "./model.ts"
 import type { EmbedVersions, ReadRecord } from "./reads.ts"
 import { fileVersion } from "./versions.ts"
@@ -32,9 +33,10 @@ interface Edges {
   includes: string[]
   data: string[]
   queries: Record<string, string>
+  /** Folders where a file appearing or going moves what the document reads: a missing file's, a pattern's. */
+  watched: string[]
 }
 
-const INCLUDE = /(?<!\\)\{include:\s*([^}\n]*?)\s*\}/g
 /** Documents are read in slices this size between turns of the event loop. */
 const SLICE = 100
 const IMPACTS = new WeakMap<Model, Impact>()
@@ -63,6 +65,7 @@ export class Impact {
   readonly #includedBy = new Map<string, Set<string>>()
   readonly #readBy = new Map<string, Set<string>>()
   readonly #contents = new Map<string, { state: string; hash: Promise<string | undefined> }>()
+  readonly #heard = new Set<string>()
   #stale = true
   #refreshing: Promise<void> | undefined
 
@@ -71,6 +74,10 @@ export class Impact {
     this.#model = model
     this.#data = data
     model.listen(() => {
+      this.#stale = true
+    })
+    model.listenFolders((dir) => {
+      this.#heard.add(dir)
       this.#stale = true
     })
   }
@@ -154,7 +161,7 @@ export class Impact {
 
     for (const { path: depended } of await this.dependencies(urlPath)) {
       const hash = await this.#content(depended)
-      const changed = fs.statSync(path.join(this.#root, depended), { throwIfNoEntry: false })
+      const changed = statOf(path.join(this.#root, depended))
 
       if (hash !== undefined && changed && changed.ctimeMs <= at) {
         found[depended] = hash
@@ -173,7 +180,7 @@ export class Impact {
     const found: Upstream[] = []
 
     for (const dependency of await this.dependencies(urlPath)) {
-      const stat = fs.statSync(path.join(this.#root, dependency.path), { throwIfNoEntry: false })
+      const stat = statOf(path.join(this.#root, dependency.path))
       const seen = held?.[dependency.path]
 
       if (
@@ -198,10 +205,7 @@ export class Impact {
 
       if (document && isDocument(document.kind) && reference !== undefined) {
         const { files, version } = await this.#data.reads(document.file, reference)
-        const at = Math.max(
-          0,
-          ...files.map((file) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0),
-        )
+        const at = Math.max(0, ...files.map((file) => statOf(file)?.mtimeMs ?? 0))
         versions.set(key, { version, at })
       }
     }
@@ -212,7 +216,7 @@ export class Impact {
   /** Any write moves a file's change time, so a file restored with its old modification time is read again. */
   #content(urlPath: string): Promise<string | undefined> {
     const file = path.join(this.#root, urlPath)
-    const stat = fs.statSync(file, { throwIfNoEntry: false })
+    const stat = statOf(file)
 
     if (!stat?.isFile()) {
       return Promise.resolve(undefined)
@@ -227,7 +231,16 @@ export class Impact {
 
     const hash = new Promise<string | undefined>((resolve) => {
       const digest = createHash("sha1")
-      fs.createReadStream(file)
+      let handle: number
+
+      try {
+        handle = openRegular(file)
+      } catch {
+        resolve(undefined)
+        return
+      }
+
+      fs.createReadStream(file, { fd: handle })
         .on("data", (chunk) => digest.update(chunk))
         .on("end", () => resolve(digest.digest("hex")))
         .on("error", () => resolve(undefined))
@@ -246,6 +259,8 @@ export class Impact {
   async #index(): Promise<void> {
     const paths = this.#model.paths()
     const present = new Set(paths)
+    const heard = new Set(this.#heard)
+    this.#heard.clear()
 
     for (let start = 0; start < paths.length; start += SLICE) {
       await new Promise((resolve) => setImmediate(resolve))
@@ -254,7 +269,12 @@ export class Impact {
         const hash = this.#model.hashOf(urlPath)
         const held = this.#edges.get(urlPath)
 
-        if (hash !== undefined && (held?.hash !== hash || !current(this.#root, held.queries))) {
+        if (
+          hash !== undefined &&
+          (held?.hash !== hash ||
+            !current(this.#root, held.queries) ||
+            held.watched.some((dir) => heard.has(dir)))
+        ) {
           this.#set(urlPath, await this.#reach(urlPath, hash))
         }
       }
@@ -273,8 +293,9 @@ export class Impact {
     const includes = new Set<string>()
 
     for (const text of texts) {
-      for (const [, written] of text.matchAll(INCLUDE)) {
-        const target = within(urlPath, written.replace(/#.*$/, ""))
+      for (const written of includedIn(text)) {
+        const hash = written.indexOf("#")
+        const target = within(urlPath, hash < 0 ? written : written.slice(0, hash))
 
         if (target) {
           includes.add(target)
@@ -286,19 +307,27 @@ export class Impact {
     const sqls = blocks.some((block) => block.queries)
       ? this.#data.documentQueries(path.join(this.#root, urlPath)).map(({ sql }) => sql)
       : []
-    const data =
+    const { files, missing, walked } =
       references.length + sqls.length > 0
         ? await this.#data
-            .dependenciesFrom(path.join(this.#root, urlPath), references, sqls)
-            .catch(() => [])
-        : []
+            .reachOf(path.join(this.#root, urlPath), references, sqls)
+            .catch(() => ({ files: [], missing: [], walked: [] }))
+        : { files: [], missing: [], walked: [] }
+    const data = [...files, ...missing]
     const queries = Object.fromEntries(
       data
         .filter((file) => file.endsWith(".sql"))
         .map((file) => [file, fileVersion(path.join(this.#root, file)) ?? ""]),
     )
 
-    return { hash, includes: [...includes], data, queries }
+    const watched = [
+      ...new Set([
+        ...walked,
+        ...missing.flatMap((file) => folders(path.dirname(path.join(this.#root, file)))),
+      ]),
+    ]
+
+    return { hash, includes: [...includes], data, queries, watched }
   }
 
   #set(urlPath: string, edges: Edges | undefined): void {
@@ -346,4 +375,15 @@ function current(root: string, queries: Record<string, string>): boolean {
   return Object.entries(queries).every(
     ([file, version]) => (fileVersion(path.join(root, file)) ?? "") === version,
   )
+}
+
+/** A folder and, while it is missing, each one above it up to the first there, so its making is heard. */
+function folders(dir: string): string[] {
+  const found = [dir]
+
+  for (let at = dir; !fs.existsSync(at) && path.dirname(at) !== at; at = path.dirname(at)) {
+    found.push(path.dirname(at))
+  }
+
+  return found
 }

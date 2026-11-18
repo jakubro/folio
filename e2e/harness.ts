@@ -97,7 +97,7 @@ export const FILES: Record<string, string> = {
 let server: ChildProcess
 /** Filled at a test file's top level: its Folio starts with them before its first test. */
 export const SERVE_ARGS: string[] = []
-export let port = 0
+let port = 0
 export let base = ""
 export let output = ""
 export let browser: Browser

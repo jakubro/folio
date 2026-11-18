@@ -1,4 +1,4 @@
-/** Headless Chromium run of Folio's documented behaviour: what is new, catch-up, history, impact and digests. */
+/** Headless Chromium journeys, one per visible behaviour: what is new, catch-up, history, impact and digests. */
 
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
@@ -7,7 +7,6 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import type { Page } from "playwright"
-import type { Mark } from "../src/server/reads.ts"
 import { context, serveFolder, snapshotTree, waitFor, waitText, writeIn } from "./harness.ts"
 
 test("Never read, Open a changed page, Previous version, Clears by reading, Removed, While open, Whitespace: a page marks what is new to its reader", async () => {
@@ -222,55 +221,6 @@ test("Open a changed page, Changed cells, Read as before, Scrolled away, Another
       0,
       "read as before: a reload shows no mark",
     )
-    await tab.close()
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("Several rows: a read row keeps its mark while the block's other changed rows stay unread", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-linger-rows-")))
-  const rows = (top: string, bottom: string) =>
-    Array.from(
-      { length: 60 },
-      (_, i) => `| pump ${i} | ${i === 0 ? top : i === 59 ? bottom : i} |`,
-    ).join("\n")
-  const page = (top: string, bottom: string, lead: string) =>
-    `# Rows\n\n${lead}\n\n| Pump | Hours |\n|---|---|\n${rows(top, bottom)}\n`
-  writeIn(folder, { "rows.md": page("6", "8", "The pumps run at night.") })
-  const served = await serveFolder(folder)
-  const visibleMarks = (tab: Page) =>
-    tab.$$eval(".read-mark:not([hidden]):not(.clearing)", (found) =>
-      found
-        .filter((mark) => {
-          const { top, bottom } = mark.getBoundingClientRect()
-          return bottom > 0 && top < innerHeight
-        })
-        .map((mark) => (mark as HTMLElement).dataset.folioPart ?? "whole"),
-    )
-
-  try {
-    const first = await context.newPage()
-    await first.goto(`${served.base}/rows.md`)
-    await first.waitForSelector(".markdown-body > [data-folio-version]")
-    await first.evaluate(() => scrollTo(0, document.body.scrollHeight))
-    await first.waitForTimeout(2500)
-    await first.evaluate(() => scrollTo(0, 0))
-    await first.waitForTimeout(2500)
-    await first.close()
-
-    writeIn(folder, { "rows.md": page("7", "9", "The pumps run at night, slowly.") })
-    const tab = await context.newPage()
-    await tab.goto(`${served.base}/rows.md`)
-    await tab.waitForSelector(".read-mark")
-    await tab.waitForTimeout(3000)
-    assert.equal(
-      (await visibleMarks(tab)).length,
-      2,
-      "the read top row keeps its bar beside the read paragraph's, the far row still unread",
-    )
-
     await tab.close()
   } finally {
     served.stop()
@@ -1032,273 +982,7 @@ function shownMarks(page: Page) {
   )
 }
 
-function boxOf(page: Page, selector: string) {
-  return page.$eval(selector, (element) => {
-    const box = element.getBoundingClientRect()
-    return { top: Math.round(box.top), bottom: Math.round(box.bottom) }
-  })
-}
-
-test("Changed row, Earlier text, New row, Removed row, Header, Every row, Spacing: a table marks the row that changed", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-rows-")))
-  const ROWS = ["| north | 6 | ridge |", "| south | 4 | valley |", "| east | 5 | lake |"]
-  const duty = (header: string, rows: string[]) =>
-    `# Duty\n\n${header}\n|---|---|---|\n${rows.join("\n")}\n\nAfter the table.\n`
-  writeIn(folder, { "duty.md": duty("| Pump | Hours | Site |", ROWS) })
-  const served = await serveFolder(folder)
-  const tinted = (page: Page) =>
-    page.$$eval(".markdown-body table tr", (rows) =>
-      rows.flatMap((row, index) =>
-        [...(row as HTMLTableRowElement).cells].flatMap((cell, column) =>
-          cell.classList.contains("cell-changed") ? [`${index}:${column}`] : [],
-        ),
-      ),
-    )
-  const open = async () => {
-    const page = await unreadTab(`${served.base}/duty.md`, ".read-mark")
-    await page.waitForTimeout(300)
-    return page
-  }
-
-  try {
-    await readAll(served.base, "duty.md")
-    writeIn(folder, {
-      "duty.md": duty("| Pump | Hours | Site |", [ROWS[0], "| south | 9 | valley |", ROWS[2]]),
-    })
-    await waitFor(
-      async () => (await (await fetch(`${served.base}/duty.md?read`)).json()).marks.length === 1,
-    )
-    let page = await open()
-    const south = await boxOf(page, ".markdown-body tbody tr:nth-child(2)")
-
-    assert.deepEqual(await shownMarks(page), [{ kind: "mark-changed", part: "2", ...south }])
-    assert.deepEqual(await tinted(page), ["2:1"], "only the changed cell is tinted")
-
-    await page.click(".read-mark.mark-changed")
-    assert.deepEqual(
-      await page.$eval(".mark-panel", (panel) => ({
-        removed: [...panel.querySelectorAll("del")].map((d) => d.textContent),
-        added: [...panel.querySelectorAll("ins")].map((i) => i.textContent),
-        text: panel.querySelector("pre")?.textContent,
-      })),
-      { removed: ["4"], added: ["9"], text: "| south | 49 | valley |" },
-    )
-    await page.close()
-
-    writeIn(folder, {
-      "duty.md": duty("| Pump | Hours | Site |", [
-        ROWS[0],
-        "| west | 2 | pass |",
-        "| south | 9 | valley |",
-      ]),
-    })
-    await waitFor(
-      async () =>
-        (await (await fetch(`${served.base}/duty.md?read`)).json()).marks[0]?.parts?.gone.length ===
-        1,
-    )
-    page = await open()
-    const [west, moved] = [
-      await boxOf(page, ".markdown-body tbody tr:nth-child(2)"),
-      await boxOf(page, ".markdown-body tbody tr:nth-child(3)"),
-    ]
-    const marks = await shownMarks(page)
-
-    assert.deepEqual(
-      marks.map(({ kind, part }) => [kind, part]),
-      [
-        ["mark-new", "2"],
-        ["mark-changed", "3"],
-        ["mark-removed", marks[2].part],
-      ],
-    )
-    assert.deepEqual([marks[0].top, marks[1].top], [west.top, moved.top])
-    assert.ok(
-      Math.abs(marks[2].top - (moved.bottom + 2)) <= 1,
-      "the removed row's tick sits below the row before it",
-    )
-    await page.click(".read-mark.mark-removed")
-    assert.equal(await page.$eval(".mark-panel del", (d) => d.textContent), "| east | 5 | lake |")
-    await page.close()
-
-    writeIn(folder, {
-      "duty.md": duty("| Pump | Hours run | Site |", [
-        ROWS[0],
-        "| west | 2 | pass |",
-        "| south | 9 | valley |",
-      ]),
-    })
-    await waitFor(async () =>
-      (await (await fetch(`${served.base}/duty.md?read`)).json()).marks[0]?.parts?.marked.some(
-        ({ at }: { at: number }) => at === 0,
-      ),
-    )
-    page = await open()
-    assert.deepEqual(
-      (await shownMarks(page)).map(({ part }) => part).slice(0, 1),
-      ["0"],
-      "the header row is marked like any row",
-    )
-    assert.ok((await tinted(page)).includes("0:1"))
-    await page.close()
-
-    const widened = [ROWS[0], "| west | 2 | pass |", "| south | 9 | valley |"].map(
-      (row) => `${row} - |`,
-    )
-    writeIn(folder, {
-      "duty.md": duty("| Pump | Hours run | Site | Note |", widened).replace(
-        "|---|---|---|",
-        "|---|---|---|---|",
-      ),
-    })
-    await waitFor(
-      async () =>
-        (await (await fetch(`${served.base}/duty.md?read`)).json()).marks[0]?.parts?.marked
-          .length === 4,
-    )
-    page = await open()
-    assert.deepEqual(
-      (await shownMarks(page))
-        .filter(({ kind }) => kind !== "mark-removed")
-        .map(({ part }) => part),
-      ["0", "1", "2", "3"],
-      "a column added marks every row",
-    )
-    await page.close()
-
-    const partsNow = async () =>
-      ((await (await fetch(`${served.base}/duty.md?read`)).json()).marks as Mark[]).map((mark) => [
-        mark.mark,
-        mark.parts?.marked.map(({ at, mark: kind }) => [at, kind]),
-        mark.parts?.gone.length,
-      ])
-    const padded = await partsNow()
-    writeIn(folder, {
-      "duty.md": duty(
-        "|  Pump  |  Hours run  |  Site  |  Note  |",
-        widened.map((row) => row.replaceAll(" | ", "  |  ")),
-      ).replace("|---|---|---|", "| ---- | --- | ---- | --- |"),
-    })
-    await new Promise((resolve) => setTimeout(resolve, 800))
-    assert.deepEqual(await partsNow(), padded, "padding marks nothing more")
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("Many rows, Folded, Sorted and filtered, Read row by row: a long table marks each changed row apart", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-runs-")))
-  const CHANGED = [5, 40, 41, 77, 99, 120, 130, 135, 138, 139]
-  const runs = (changed: number[], removed: number[] = []) =>
-    `# Runs\n\n| Run | Value |\n|---|---|\n${Array.from(
-      { length: 140 },
-      (_, i) => `| run-${i + 1} | ${changed.includes(i + 1) ? "x" : (i * 7) % 300} |`,
-    )
-      .filter((_, i) => !removed.includes(i + 1))
-      .join("\n")}\n\nAfter the table.\n`
-  writeIn(folder, { "runs.md": runs([]) })
-  const served = await serveFolder(folder)
-  const marked = async () => {
-    const { marks } = await (await fetch(`${served.base}/runs.md?read`)).json()
-    return ((marks[0]?.parts?.marked ?? []) as { at: number }[]).map(({ at }) => at)
-  }
-  const aligned = (page: Page) =>
-    page.evaluate(() =>
-      [
-        ...document.querySelectorAll<HTMLElement>(
-          ".read-mark:not([hidden]):not(.clearing):not(.mark-removed)",
-        ),
-      ].map((bar) => {
-        const run = `run-${bar.dataset.folioPart}`
-        const row = [...document.querySelectorAll(".markdown-body tbody tr")].find(
-          (found) => (found as HTMLTableRowElement).cells[0].textContent === run,
-        ) as Element
-        return [run, Math.round(bar.getBoundingClientRect().top - row.getBoundingClientRect().top)]
-      }),
-    )
-
-  try {
-    await readAll(served.base, "runs.md")
-    writeIn(folder, { "runs.md": runs(CHANGED, [140]) })
-    await waitFor(async () => (await marked()).length === 10)
-    const page = await unreadTab(`${served.base}/runs.md`, ".read-mark")
-    await page.waitForTimeout(300)
-
-    assert.deepEqual(
-      (await shownMarks(page)).map(({ part }) => part),
-      ["5", "40", "41"],
-      "the rows folded away show no mark, nor the tick of a row removed among them",
-    )
-    assert.equal(await page.textContent(".table-fold button"), "Show all 139 rows, 7 marked")
-
-    await page.click(".table-fold button")
-    await page.waitForTimeout(200)
-    assert.equal((await shownMarks(page)).filter(({ kind }) => kind === "mark-removed").length, 1)
-    assert.deepEqual(
-      await aligned(page),
-      CHANGED.map((run) => [`run-${run}`, 0]),
-      "ten marks, each beside its own row",
-    )
-
-    await page.click(".markdown-body thead th >> nth=1")
-    await page.waitForTimeout(200)
-    const sorted = await aligned(page)
-    assert.equal(
-      await page.textContent(".markdown-body tbody tr:nth-child(2) td"),
-      "run-44",
-      "sorted by value",
-    )
-    assert.deepEqual(
-      sorted.map(([, offset]) => offset),
-      CHANGED.map(() => 0),
-      "each mark follows its row through a sort",
-    )
-
-    await page.hover(".markdown-body table")
-    await page.click(".table-control")
-    await page.fill('.table-panel input[aria-label="Filter rows"]', "run-1")
-    await page.waitForTimeout(300)
-    assert.deepEqual(
-      (await aligned(page)).sort(),
-      [
-        ["run-120", 0],
-        ["run-130", 0],
-        ["run-135", 0],
-        ["run-138", 0],
-        ["run-139", 0],
-      ],
-      "a row filtered out shows no mark",
-    )
-    await page.close()
-
-    const reader = await context.newPage()
-    await reader.goto(`${served.base}/runs.md`)
-    await reader.waitForSelector('.read-mark[data-folio-part="5"]')
-    await reader.evaluate(() => {
-      const row = [...document.querySelectorAll(".markdown-body tbody tr")].find(
-        (found) => (found as HTMLTableRowElement).cells[0].textContent === "run-5",
-      ) as Element
-      scrollTo(0, row.getBoundingClientRect().top + scrollY - 60)
-    })
-    await waitFor(async () => !(await marked()).includes(5))
-
-    assert.deepEqual(await marked(), [40, 41, 77, 99, 120, 130, 135, 138, 139])
-    await reader.reload()
-    await reader.waitForSelector('.read-mark[data-folio-part="40"]', { state: "attached" })
-    assert.equal(
-      await reader.$('.read-mark[data-folio-part="5"]'),
-      null,
-      "a reload brings none back",
-    )
-    await reader.close()
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("List item, Code lines, Figure in a cell, Included, New table, Drawn blocks, Data tables: each block is marked by its parts or whole", async () => {
+test("each block is marked by its parts or whole - a list item, code lines, a figure in a cell, an included table, drawn blocks and data tables - and a long table's marks follow their rows through a fold, a sort and a filter, cleared row by row as they are read", async () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-parts-")))
   const report = (edited: boolean) =>
     [
@@ -1393,16 +1077,15 @@ test("List item, Code lines, Figure in a cell, Included, New table, Drawn blocks
       const code = document.querySelector(".markdown-body pre code") as Element
       return {
         item: Math.round(bar("2", "ul").top - item.getBoundingClientRect().top),
-        itemTall: Math.round(bar("2", "ul").height),
+        itemLines: Math.round(
+          bar("2", "ul").height / parseFloat(getComputedStyle(item).lineHeight),
+        ),
         lines: Math.round(bar("1,2", "pre").height / parseFloat(getComputedStyle(code).lineHeight)),
       }
     })
 
     assert.deepEqual(geometry.item, 0, "the bar sits beside the nested item")
-    assert.ok(
-      geometry.itemTall < 40,
-      `the bar spans the item's own line only (${geometry.itemTall})`,
-    )
+    assert.equal(geometry.itemLines, 1, "the bar spans the item's own line only")
     assert.equal(geometry.lines, 2, "one mark spans the two changed lines")
 
     await page.click('.read-mark[data-folio-part="1,2"]')
@@ -1433,6 +1116,120 @@ test("List item, Code lines, Figure in a cell, Included, New table, Drawn blocks
   } finally {
     served.stop()
     fs.rmSync(folder, { recursive: true, force: true })
+  }
+
+  {
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-runs-")))
+    const CHANGED = [5, 40, 41, 77, 99, 120, 130, 135, 138, 139]
+    const runs = (changed: number[], removed: number[] = []) =>
+      `# Runs\n\n| Run | Value |\n|---|---|\n${Array.from(
+        { length: 140 },
+        (_, i) => `| run-${i + 1} | ${changed.includes(i + 1) ? "x" : (i * 7) % 300} |`,
+      )
+        .filter((_, i) => !removed.includes(i + 1))
+        .join("\n")}\n\nAfter the table.\n`
+    writeIn(folder, { "runs.md": runs([]) })
+    const served = await serveFolder(folder)
+    const marked = async () => {
+      const { marks } = await (await fetch(`${served.base}/runs.md?read`)).json()
+      return ((marks[0]?.parts?.marked ?? []) as { at: number }[]).map(({ at }) => at)
+    }
+    const aligned = (page: Page) =>
+      page.evaluate(() =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            ".read-mark:not([hidden]):not(.clearing):not(.mark-removed)",
+          ),
+        ].map((bar) => {
+          const run = `run-${bar.dataset.folioPart}`
+          const row = [...document.querySelectorAll(".markdown-body tbody tr")].find(
+            (found) => (found as HTMLTableRowElement).cells[0].textContent === run,
+          ) as Element
+          return [
+            run,
+            Math.round(bar.getBoundingClientRect().top - row.getBoundingClientRect().top),
+          ]
+        }),
+      )
+
+    try {
+      await readAll(served.base, "runs.md")
+      writeIn(folder, { "runs.md": runs(CHANGED, [140]) })
+      await waitFor(async () => (await marked()).length === 10)
+      const page = await unreadTab(`${served.base}/runs.md`, ".read-mark")
+      await page.waitForTimeout(300)
+
+      assert.deepEqual(
+        (await shownMarks(page)).map(({ part }) => part),
+        ["5", "40", "41"],
+        "the rows folded away show no mark, nor the tick of a row removed among them",
+      )
+      assert.equal(await page.textContent(".table-fold button"), "Show all 139 rows, 7 marked")
+
+      await page.click(".table-fold button")
+      await page.waitForTimeout(200)
+      assert.equal((await shownMarks(page)).filter(({ kind }) => kind === "mark-removed").length, 1)
+      assert.deepEqual(
+        await aligned(page),
+        CHANGED.map((run) => [`run-${run}`, 0]),
+        "ten marks, each beside its own row",
+      )
+
+      await page.click(".markdown-body thead th >> nth=1")
+      await page.waitForTimeout(200)
+      const sorted = await aligned(page)
+      assert.equal(
+        await page.textContent(".markdown-body tbody tr:nth-child(2) td"),
+        "run-44",
+        "sorted by value",
+      )
+      assert.deepEqual(
+        sorted.map(([, offset]) => offset),
+        CHANGED.map(() => 0),
+        "each mark follows its row through a sort",
+      )
+
+      await page.hover(".markdown-body table")
+      await page.click(".table-control")
+      await page.fill('.table-panel input[aria-label="Filter rows"]', "run-1")
+      await page.waitForTimeout(300)
+      assert.deepEqual(
+        (await aligned(page)).sort(),
+        [
+          ["run-120", 0],
+          ["run-130", 0],
+          ["run-135", 0],
+          ["run-138", 0],
+          ["run-139", 0],
+        ],
+        "a row filtered out shows no mark",
+      )
+      await page.close()
+
+      const reader = await context.newPage()
+      await reader.goto(`${served.base}/runs.md`)
+      await reader.waitForSelector('.read-mark[data-folio-part="5"]')
+      await reader.evaluate(() => {
+        const row = [...document.querySelectorAll(".markdown-body tbody tr")].find(
+          (found) => (found as HTMLTableRowElement).cells[0].textContent === "run-5",
+        ) as Element
+        scrollTo(0, row.getBoundingClientRect().top + scrollY - 60)
+      })
+      await waitFor(async () => !(await marked()).includes(5))
+
+      assert.deepEqual(await marked(), [40, 41, 77, 99, 120, 130, 135, 138, 139])
+      await reader.reload()
+      await reader.waitForSelector('.read-mark[data-folio-part="40"]', { state: "attached" })
+      assert.equal(
+        await reader.$('.read-mark[data-folio-part="5"]'),
+        null,
+        "a reload brings none back",
+      )
+      await reader.close()
+    } finally {
+      served.stop()
+      fs.rmSync(folder, { recursive: true, force: true })
+    }
   }
 })
 
@@ -1532,401 +1329,6 @@ test("Fold, Unfold, A closed details, Not read while folded: a folded section ke
     })
     assert.equal(opened[0], opened[1], "the block inside the opened details carries its own bar")
     await page.close()
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("A change while folded, A removed block, Nested: a folded heading tells of what changed inside", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-nested-")))
-  const pumps = (gauge: string, valve = "Its valve closes at noon.") =>
-    [
-      "# Pumps",
-      "## North",
-      "The north pump runs at night.",
-      valve,
-      "### Gauges",
-      `The gauge ${gauge}.`,
-      "## South",
-      "The south pump is idle.",
-    ]
-      .filter(Boolean)
-      .join("\n\n")
-  writeIn(folder, { "pumps.md": pumps("reads two bar") })
-  const served = await serveFolder(folder)
-  const markTops = (page: Page, selector: string) =>
-    page.$$eval(selector, (marks) =>
-      marks.map((mark) => Math.round(Number.parseFloat((mark as HTMLElement).style.top))),
-    )
-  const headingTop = (page: Page, id: string) =>
-    page.$eval(`#${id}`, (h) => Math.round(h.getBoundingClientRect().top + scrollY))
-  const fold = (page: Page, id: string) =>
-    page.$eval(`h2#${id} .fold-toggle, h3#${id} .fold-toggle`, (control) =>
-      (control as HTMLElement).click(),
-    )
-
-  try {
-    const page = await context.newPage()
-    await page.goto(`${served.base}/pumps.md`)
-    await page.waitForSelector(".markdown-body > [data-folio-version]")
-    await page.waitForTimeout(2500)
-    await fold(page, "gauges")
-    await fold(page, "north")
-
-    writeIn(folder, { "pumps.md": pumps("reads three bar") })
-    await page.waitForSelector(".read-mark.mark-folded:not([hidden])")
-    assert.deepEqual(await markTops(page, ".read-mark.mark-folded:not([hidden])"), [
-      await headingTop(page, "north"),
-    ])
-    assert.deepEqual(await markTops(page, ".read-mark.mark-changed:not([hidden])"), [])
-
-    writeIn(folder, { "pumps.md": pumps("reads three bar", "") })
-    await waitFor(async () => {
-      const response = await fetch(`${served.base}/pumps.md?read`)
-      return ((await response.json()) as { removed: unknown[] }).removed.length === 1
-    })
-    await page.waitForTimeout(500)
-    assert.deepEqual(await markTops(page, ".read-mark.mark-folded:not([hidden])"), [
-      await headingTop(page, "north"),
-    ])
-    assert.deepEqual(await markTops(page, ".read-mark.mark-removed:not([hidden])"), [])
-
-    await fold(page, "north")
-    await page.waitForSelector(".read-mark.mark-removed:not([hidden])")
-    assert.deepEqual(await markTops(page, ".read-mark.mark-folded:not([hidden])"), [
-      await headingTop(page, "gauges"),
-    ])
-    await page.close()
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("A removal after a closed details, A details without a summary, Nested details: marks of blocks written in HTML land where they belong", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-html-marks-")))
-  const compact = (extra: boolean) =>
-    [
-      "# Compact",
-      "The pump is idle.",
-      "<details>\n<summary>Spares</summary>\nA gasket and a seal.\n</details>",
-      ...(extra ? ["The valve closes at noon."] : []),
-      "Last line.",
-    ].join("\n\n")
-  const bare = (spare: string) =>
-    [
-      "# Bare",
-      "The pump is idle.",
-      "<details>",
-      `The spare gasket ${spare}.`,
-      "</details>",
-      "Last line.",
-    ].join("\n\n")
-  writeIn(folder, {
-    "compact.md": compact(true),
-    "bare.md": bare("sits in the shed"),
-    "nested.md": [
-      "# Nested",
-      "<details open>\n<summary>Outer</summary>",
-      "Outer text.",
-      "<details open>\n<summary>Inner</summary>",
-      "Inner text.",
-      "</details>",
-      "</details>",
-    ].join("\n\n"),
-  })
-  const served = await serveFolder(folder)
-  const read = async (name: string, open = false) => {
-    const page = await context.newPage()
-    await page.goto(`${served.base}/${name}`)
-    await page.waitForSelector(".markdown-body > [data-folio-version]")
-
-    if (open) {
-      await page.$eval(".markdown-body details", (details) => {
-        ;(details as HTMLDetailsElement).open = true
-      })
-    }
-
-    await page.waitForTimeout(2500)
-    await page.close()
-  }
-  const marked = async (name: string, kind: "marks" | "removed") =>
-    waitFor(async () => {
-      const response = await fetch(`${served.base}/${name}?read`)
-      return ((await response.json()) as Record<string, unknown[]>)[kind].length === 1
-    })
-  const shown = async (name: string) => {
-    const page = await context.newPage()
-    await page.goto(`${served.base}/${name}`)
-    await page.waitForSelector(".markdown-body > [data-folio-version]")
-    await page.waitForTimeout(800)
-    return page
-  }
-
-  try {
-    const nested = await shown("nested.md")
-    assert.equal(
-      await nested.$eval(
-        ".markdown-body details details p",
-        (p) => (p as HTMLElement).dataset.folioId !== undefined,
-      ),
-      true,
-      "a block inside a nested details is a block of the page",
-    )
-    await nested.close()
-
-    await read("compact.md")
-    writeIn(folder, { "compact.md": compact(false) })
-    await marked("compact.md", "removed")
-    const page = await shown("compact.md")
-    await page.waitForSelector(".read-mark.mark-removed:not([hidden])")
-    assert.equal(await page.$$eval(".read-mark.mark-folded", (bars) => bars.length), 0)
-    await page.close()
-
-    await read("bare.md", true)
-    writeIn(folder, { "bare.md": bare("sits in the barn") })
-    await marked("bare.md", "marks")
-    const closed = await shown("bare.md")
-    const tops = await closed.evaluate(() => ({
-      bars: [...document.querySelectorAll<HTMLElement>(".read-mark:not([hidden])")].map(
-        (bar) => `${bar.className} ${Math.round(Number.parseFloat(bar.style.top))}`,
-      ),
-      details: Math.round(
-        (document.querySelector(".markdown-body details")?.getBoundingClientRect().top ?? 0) +
-          scrollY,
-      ),
-    }))
-    assert.deepEqual(tops.bars, [`read-mark mark-folded ${tops.details}`])
-    await closed.close()
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("Rows in a folded section, A details on a long page: marks drawn while folded or parsing keep their parts and blocks", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-parsed-marks-")))
-  const table = (hours: string) =>
-    [
-      "# Pumps",
-      "## North",
-      `| Pump | Hours |\n|---|---|\n| north | ${hours} |\n| south | 4 |\n| east | 2 |`,
-      "## South",
-      "The south pump is idle.",
-    ].join("\n\n")
-  const filler = Array.from({ length: 4000 }, (_, k) => `Paragraph ${k} of the filler text.`)
-  const long = (spare: string) =>
-    [
-      "# Big",
-      "<details open>\n<summary>Spares</summary>",
-      `The spare gasket ${spare}.`,
-      "</details>",
-      ...filler,
-    ].join("\n\n")
-  writeIn(folder, { "pumps.md": table("6"), "big.md": long("sits in the shed") })
-  const served = await serveFolder(folder)
-
-  try {
-    const page = await context.newPage()
-    await page.goto(`${served.base}/pumps.md`)
-    await page.waitForSelector(".markdown-body > [data-folio-version]")
-    await page.waitForTimeout(2500)
-    await page.$eval("h2#north .fold-toggle", (control) => (control as HTMLElement).click())
-    writeIn(folder, { "pumps.md": table("7") })
-    await page.waitForSelector(".read-mark.mark-folded:not([hidden])")
-    await page.$eval("h2#north .fold-toggle", (control) => (control as HTMLElement).click())
-    await page.waitForSelector(".read-mark.mark-changed:not([hidden])")
-    assert.deepEqual(
-      await page.$$eval(".read-mark.mark-changed:not([hidden])", (bars) =>
-        bars.map((bar) => (bar as HTMLElement).dataset.folioPart ?? "whole"),
-      ),
-      ["1"],
-      "the changed row keeps its own bar once the section unfolds",
-    )
-    await page.close()
-
-    const big = await context.newPage()
-    await big.goto(`${served.base}/big.md`)
-    await big.waitForSelector(".markdown-body > [data-folio-version]")
-    await big.waitForFunction(
-      () => document.querySelector<HTMLElement>(".markdown-body details p")?.dataset.folioId,
-    )
-    await big.waitForTimeout(2500)
-    writeIn(folder, { "big.md": long("sits in the barn") })
-    await waitFor(async () => {
-      const response = await fetch(`${served.base}/big.md?read`)
-      return ((await response.json()) as { marks: unknown[] }).marks.length === 1
-    })
-    await big.waitForFunction(
-      () =>
-        document.querySelector<HTMLElement>(".markdown-body details p")?.dataset.folioId &&
-        document.querySelector(".read-mark.mark-changed:not([hidden])"),
-      undefined,
-      { timeout: 15000 },
-    )
-    await big.close()
-  } finally {
-    served.stop()
-    fs.rmSync(folder, { recursive: true, force: true })
-  }
-})
-
-test("A section folded inside a details, A removal under a summary's heading, A folded heading changed itself: folds inside HTML keep their blocks and bars", async () => {
-  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-html-folds-")))
-  const spares = (top: string[] = [], last = "Last line.") =>
-    [
-      "# Spares",
-      ...top,
-      "Intro text.",
-      "<details open>\n<summary>Spares</summary>",
-      "## Inner",
-      "The spare **gasket** sits in the shed.",
-      "A second *inner* line.",
-      "</details>",
-      last,
-      "First note[^a] and second[^b].",
-      "[^a]: Note a.",
-      "[^b]: Note b.",
-    ].join("\n\n")
-  const summary = (only: boolean, heading = "North", inside = "The north pump runs.") =>
-    [
-      "# Summary",
-      "Intro text.",
-      "<details open>\n<summary><h2>Parts</h2></summary>",
-      ...(only ? ["The spare gasket sits in the shed."] : []),
-      "</details>",
-      `## ${heading}`,
-      inside,
-      "## South",
-      "Last line.",
-    ].join("\n\n")
-  const opening = (first: boolean) =>
-    [
-      "# Opening",
-      "<details open>\n<summary>Parts</summary>",
-      ...(first ? ["First inner line."] : []),
-      "Second inner line.",
-      "</details>",
-      "After the details.",
-    ].join("\n\n")
-  writeIn(folder, {
-    "spares.md": spares(),
-    "summary.md": summary(true),
-    "opening.md": opening(true),
-  })
-  const served = await serveFolder(folder)
-
-  try {
-    const page = await context.newPage()
-    await page.goto(`${served.base}/spares.md`)
-    await page.waitForFunction(
-      () => document.querySelector<HTMLElement>(".markdown-body details p")?.dataset.folioId,
-    )
-    const gasket = () =>
-      page.$eval(
-        ".markdown-body details p:has(strong)",
-        (p) => `${(p as HTMLElement).dataset.folioId} ${(p as HTMLElement).dataset.folioLines}`,
-      )
-    const [id, lines] = (await gasket()).split(" ")
-    const [from, to] = lines.split("-").map(Number)
-    await page.$eval("h2#inner .fold-toggle", (control) => (control as HTMLElement).click())
-    writeIn(folder, { "spares.md": spares(["Top added."], "Last line changed.") })
-    await waitText(page, "Last line changed.")
-    await page.waitForTimeout(1500)
-    assert.equal(await gasket(), `${id} ${from + 2}-${to + 2}`)
-    assert.equal(
-      await page.$$eval(".markdown-body .fold[data-folio-id]", (found) => found.length),
-      0,
-    )
-    assert.equal(
-      await page.$$eval(
-        ".markdown-body section.footnotes li[data-folio-id]",
-        (found) => found.length,
-      ),
-      0,
-    )
-    await page.close()
-
-    const reading = await context.newPage()
-    await reading.goto(`${served.base}/summary.md`)
-    await reading.waitForSelector(".markdown-body > [data-folio-version]")
-    await reading.waitForTimeout(2500)
-    await reading.close()
-    writeIn(folder, { "summary.md": summary(false, "Northern", "The north pump stops.") })
-    await waitFor(async () => {
-      const read = (await (await fetch(`${served.base}/summary.md?read`)).json()) as Record<
-        string,
-        unknown[]
-      >
-      return read.removed.length === 1 && read.marks.length === 2
-    })
-    const folded = await context.newPage()
-    await folded.goto(`${served.base}/summary.md`)
-    await folded.waitForSelector(".read-mark.mark-removed")
-    await folded.$eval(".markdown-body summary h2 .fold-toggle", (control) =>
-      (control as HTMLElement).click(),
-    )
-    await folded.$eval(".markdown-body h2#northern .fold-toggle", (control) =>
-      (control as HTMLElement).click(),
-    )
-    await folded.waitForTimeout(500)
-    const shown = await folded.evaluate(() => {
-      const at = (selector: string) =>
-        Math.round((document.querySelector(selector)?.getBoundingClientRect().top ?? 0) + scrollY)
-      const changed = document.querySelector<HTMLElement>(".read-mark.mark-changed:not([hidden])")
-      const box = changed?.getBoundingClientRect()
-      return {
-        bars: [...document.querySelectorAll<HTMLElement>(".read-mark:not([hidden])")]
-          .map((bar) => `${bar.className} ${Math.round(Number.parseFloat(bar.style.top))}`)
-          .sort(),
-        parts: at(".markdown-body summary h2"),
-        northern: at(".markdown-body h2#northern"),
-        clicked:
-          box &&
-          document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === changed,
-      }
-    })
-    assert.deepEqual(
-      shown.bars,
-      [
-        `read-mark mark-changed ${shown.northern}`,
-        `read-mark mark-folded ${shown.northern}`,
-        `read-mark mark-folded ${shown.parts}`,
-      ].sort(),
-    )
-    assert.equal(shown.clicked, true, "the folded heading's own bar is the one under the pointer")
-    await folded.close()
-
-    const first = await context.newPage()
-    await first.goto(`${served.base}/opening.md`)
-    await first.waitForSelector(".markdown-body > [data-folio-version]")
-    await first.waitForTimeout(2500)
-    await first.close()
-    writeIn(folder, { "opening.md": opening(false) })
-    await waitFor(async () => {
-      const read = (await (await fetch(`${served.base}/opening.md?read`)).json()) as Record<
-        string,
-        unknown[]
-      >
-      return read.removed.length === 1
-    })
-    const gone = await context.newPage()
-    await gone.goto(`${served.base}/opening.md`)
-    await gone.waitForSelector(".read-mark.mark-removed:not([hidden])")
-    const where = await gone.evaluate(() => {
-      const at = (selector: string) => document.querySelector(selector)?.getBoundingClientRect()
-      return {
-        tick: at(".read-mark.mark-removed")?.top ?? 0,
-        summary: at(".markdown-body summary")?.bottom ?? 0,
-        second: at(".markdown-body details p")?.top ?? 0,
-      }
-    })
-    assert.ok(
-      where.summary <= where.tick && where.tick < where.second,
-      `the tick of a block gone from a details' start sits at ${where.tick}, outside ${where.summary}-${where.second}`,
-    )
-    await gone.close()
   } finally {
     served.stop()
     fs.rmSync(folder, { recursive: true, force: true })

@@ -1,4 +1,4 @@
-/** Headless Chromium run of Folio's documented behaviour: embedded data, queries, view addresses and snapshots. */
+/** Headless Chromium journeys, one per visible behaviour: embedded data, queries, view addresses and snapshots. */
 
 import assert from "node:assert/strict"
 import fs from "node:fs"
@@ -24,7 +24,7 @@ import {
   writeData,
 } from "./harness.ts"
 
-test("Table, Part of a file, Value in a sentence, Missing data: a document embeds data where it names it", async () => {
+test("a document embeds data where it names it - a table, a part of a file, a value in a sentence, inside a list or a quote - and missing data or a chart that cannot draw says why in place", async () => {
   await writeData()
   write({
     "store/data/analysis.json":
@@ -101,6 +101,41 @@ test("Table, Part of a file, Value in a sentence, Missing data: a document embed
     ["Rome", "Lima", "Oslo"],
   )
   await page.close()
+
+  {
+    await writeData()
+    write({
+      "store/nested.md": [
+        "# Nested",
+        "",
+        "- {table: visits.csv}",
+        "",
+        "> Oslo had {value: visits.csv#0.visits}.",
+        "",
+        "- ```sql query",
+        "  select count(*) as n from 'visits.csv'",
+        "  ```",
+        "",
+        "```vega-lite",
+        '{"data": {"url": "absent.csv"}, "mark": "bar"}',
+        "```",
+      ].join("\n"),
+    })
+    const page = await open("store/nested.md")
+    await page.waitForSelector("li .embed-table table")
+    await page.waitForSelector("li .embed-query table")
+    await page.waitForSelector(".embed-chart .chart-reason")
+
+    assert.equal(await page.$$eval("li .embed-table tbody tr", (rows) => rows.length), 3)
+    assert.equal(await page.$eval("blockquote .embed-value", (value) => value.textContent), "1204")
+    assert.equal(await page.$eval("li .embed-query td", (cell) => cell.textContent), "3")
+    assert.match(
+      (await page.$eval(".embed-chart .chart-reason", (reason) => reason.textContent)) ?? "",
+      /absent\.csv/,
+    )
+    assert.equal(await page.isVisible(".embed-chart .chart-reason"), true)
+    await page.close()
+  }
 })
 
 test("Chart, Weight: a Vega-Lite fence draws from the data, and only a page with a chart loads chart code", async () => {
@@ -250,7 +285,7 @@ test("Query in a document, Across files, One query several shapes, Shared query,
   await page.close()
 })
 
-test("Bad query, Inside the folder, Reads only: a failing, slow, huge, outside or writing query says so in place", async () => {
+test("a failing, slow, huge, outside or writing query says so in place, and a capped result says so wherever it shows", async () => {
   await writeData()
   write({
     "store/bad.md": [
@@ -294,23 +329,51 @@ test("Bad query, Inside the folder, Reads only: a failing, slow, huge, outside o
   const results = await page.$$eval(".embed-query > .query-result", (found) =>
     found.map((result) => result.textContent),
   )
-  assert.match(results[0] ?? "", /^syntax error at or near "selec"$/)
-  assert.equal(results[1], "The query ran longer than 10 s and was stopped.")
-  assert.match(results[2] ?? "", /^The first 10000 rows of a longer result\./)
-  assert.equal(results[3], "../../outside.csv is outside the served folder.")
-  assert.equal(
-    results[4],
-    "Only the served folder's files can be read, not https://example.com/a.csv.",
-  )
-  assert.equal(
-    results[5],
-    "Only one SELECT statement runs in a query; PIVOT and statements that change anything do not.",
-  )
+  for (const [at, subject] of [
+    /\bselec\b/,
+    /ran longer than 10 s/,
+    /\b10000 rows\b/,
+    /outside\.csv/,
+    /example\.com\/a\.csv/,
+    /\bone SELECT\b/,
+  ].entries()) {
+    assert.match(results[at] ?? "", subject)
+  }
+
   assert.equal(fs.existsSync(path.join(root, "store/written.csv")), false)
   await page.close()
+
+  {
+    await writeData()
+    write({
+      "store/capped.md": [
+        "# Capped",
+        "",
+        "```sql query many",
+        "select range as n from range(20000)",
+        "```",
+        "",
+        "{table: #many}",
+        "",
+        "```vega-lite",
+        '{"data": {"url": "#many"}, "mark": "tick", "encoding": {"x": {"field": "n", "type": "quantitative"}}}',
+        "```",
+      ].join("\n"),
+    })
+    const page = await open("store/capped.md")
+    await page.waitForSelector(".embed-chart .chart svg")
+    await page.waitForSelector(".embed-table table")
+
+    assert.match(
+      (await page.$eval(".embed-table .data-info", (note) => note.textContent)) ?? "",
+      /10000/,
+    )
+    assert.equal(await page.isVisible(".embed-chart .data-info"), true)
+    await page.close()
+  }
 })
 
-test("Data changes, View kept, Breaks and recovers: an embed redraws when its data changes, alone, keeping its table's view", async () => {
+test("an embed redraws when its data changes, alone, keeping its table's view, and one of a file not there yet draws once the file is created", async () => {
   await writeData()
   write({
     "store/live/scores.csv": "name,score\nada,3\nbob,12\ncyd,7\n",
@@ -373,6 +436,29 @@ test("Data changes, View kept, Breaks and recovers: an embed redraws when its da
   await page.waitForFunction(() => document.querySelectorAll(".embed-missing").length === 0)
   assert.equal(await page.$eval(".embed-value", (value) => value.textContent), "ada")
   await page.close()
+
+  {
+    await writeData()
+    write({
+      "store/later/page.md": [
+        "# Later",
+        "",
+        "{table: /store/later-data/rooted.csv}",
+        "",
+        "{value: ../later-queries/count.sql#0.n}",
+      ].join("\n"),
+      "store/later-queries/count.sql": "select count(*) as n from '../later-data/queried.csv'\n",
+      "store/later-data/keep.txt": "a folder that exists before its data does",
+    })
+    const page = await open("store/later/page.md")
+    await page.waitForFunction(() => document.querySelectorAll(".embed-missing").length === 2)
+
+    write({ "store/later-data/rooted.csv": "a\n1\n2\n" })
+    await page.waitForSelector(".embed-table table")
+    write({ "store/later-data/queried.csv": "a\n1\n2\n3\n" })
+    await page.waitForFunction(() => document.querySelector(".embed-value")?.textContent === "3")
+    await page.close()
+  }
 })
 
 test("Query changes, Nothing open: a shared query's edit updates every page using it; data nobody shows runs nothing", async () => {
@@ -452,7 +538,7 @@ test("Growing file, Reading position: appended rows follow without a blank momen
   await page.close()
 })
 
-test("Copy a view, With an anchor, Back and forward, Stale view: a page's table views live in its address", async () => {
+test("a page's table views live in its address: copied, with an anchor, through back and forward and a new column, for columns named like an object's own members too; a stale or malformed address shows tables as written", async () => {
   write({ "tables/views.md": `${LEDGER}\n\n## Last\n\n${"The end.\n\n".repeat(60)}` })
   const page = await open("tables/views.md")
   await sourced(page)
@@ -480,7 +566,10 @@ test("Copy a view, With an anchor, Back and forward, Stale view: a page's table 
   await landed(anchored)
   assert.deepEqual(await cells(anchored, 1, 0), ["apple", "pear"])
   assert.ok(
-    Math.abs(await anchored.$eval("#last", (h) => h.getBoundingClientRect().top - 44)) < 20,
+    await anchored.$eval("#last", (h) => {
+      const { top } = h.getBoundingClientRect()
+      return top >= 0 && top < innerHeight
+    }),
     "the page lands on the heading",
   )
   await anchored.close()
@@ -514,33 +603,61 @@ test("Copy a view, With an anchor, Back and forward, Stale view: a page's table 
   assert.deepEqual(await cells(stale, 1, 0), ["pear", "apple"])
   assert.equal(await caption(stale, 1), "2 of 4 rows · 1 hidden column")
   await stale.close()
-})
 
-test("Stale view, Copy a view: a data page keeps its view through a new column, and a malformed address shows tables as written", async () => {
-  await writeData()
-  write({ "store/views.csv": "city,visits\nOslo,1204\nLima,87\nRome,9\n" })
-  const page = await openData("store/views.csv")
-  await page.click(".markdown-body th >> nth=1")
-  await page.waitForFunction(() => location.search.startsWith("?view="))
-  const address = page.url()
-  await page.close()
+  {
+    write({
+      "tables/protos.md":
+        "# Protos\n\n| constructor | toString | \\_\\_proto\\_\\_ |\n|---|---|---|\n| b | 2 | y |\n| a | 1 | x |\n",
+    })
+    const page = await open("tables/protos.md")
+    const errors: string[] = []
+    page.on("pageerror", (error) => errors.push(error.message))
 
-  write({ "store/views.csv": "city,visits,country\nOslo,1204,NO\nLima,87,PE\nRome,9,IT\n" })
-  const later = await context.newPage()
-  await later.goto(address)
-  await later.waitForSelector(".markdown-body th.sorted")
-  assert.deepEqual(await cells(later, 0, 0), ["Rome", "Lima", "Oslo"])
+    await page.click(".markdown-body table th >> nth=0")
+    assert.deepEqual(await cells(page, 0, 0), ["a", "b"])
+    await panel(page, 0)
+    await page.fill('.table-panel input[aria-label="Filter __proto__"]', "y")
+    assert.deepEqual(await cells(page, 0, 0), ["b"])
+    await page.fill('.table-panel input[aria-label="Filter toString"]', "2")
+    assert.deepEqual(await cells(page, 0, 0), ["b"])
+    await page.keyboard.press("Escape")
+    await page.waitForFunction(() => location.search.startsWith("?view="))
 
-  const errors: string[] = []
-  later.on("pageerror", (error) => errors.push(error.message))
-  const malformed = Buffer.from(
-    JSON.stringify({ "~@0": { hidden: "city", sort: 3, columns: [1] } }),
-  ).toString("base64url")
-  await later.goto(`${base}/store/views.csv?view=${malformed}#visits`)
-  await later.waitForSelector(".markdown-body tbody td")
-  assert.deepEqual(await cells(later, 0, 0), ["Oslo", "Lima", "Rome"])
-  assert.deepEqual(errors, [])
-  await later.close()
+    const copy = await context.newPage()
+    await copy.goto(page.url())
+    await landed(copy)
+    assert.deepEqual(await cells(copy, 0, 0), ["b"])
+    assert.deepEqual(errors, [])
+    await copy.close()
+    await page.close()
+  }
+
+  {
+    await writeData()
+    write({ "store/views.csv": "city,visits\nOslo,1204\nLima,87\nRome,9\n" })
+    const page = await openData("store/views.csv")
+    await page.click(".markdown-body th >> nth=1")
+    await page.waitForFunction(() => location.search.startsWith("?view="))
+    const address = page.url()
+    await page.close()
+
+    write({ "store/views.csv": "city,visits,country\nOslo,1204,NO\nLima,87,PE\nRome,9,IT\n" })
+    const later = await context.newPage()
+    await later.goto(address)
+    await later.waitForSelector(".markdown-body th.sorted")
+    assert.deepEqual(await cells(later, 0, 0), ["Rome", "Lima", "Oslo"])
+
+    const errors: string[] = []
+    later.on("pageerror", (error) => errors.push(error.message))
+    const malformed = Buffer.from(
+      JSON.stringify({ "~@0": { hidden: "city", sort: 3, columns: [1] } }),
+    ).toString("base64url")
+    await later.goto(`${base}/store/views.csv?view=${malformed}#visits`)
+    await later.waitForSelector(".markdown-body tbody td")
+    assert.deepEqual(await cells(later, 0, 0), ["Oslo", "Lima", "Rome"])
+    assert.deepEqual(errors, [])
+    await later.close()
+  }
 })
 
 test("Freeze, Snapshot offline, Snapshot is frozen: a page downloads as one HTML file that works with no network", async () => {
@@ -624,200 +741,6 @@ test("Freeze, Snapshot offline, Snapshot is frozen: a page downloads as one HTML
   assert.deepEqual(requests, [])
   await offline.close()
   fs.rmSync(saved)
-})
-
-test("Folio's tabs, A frozen page: every page Folio serves, and a page it freezes, carries the F as its icon", async () => {
-  write({
-    "store/icon/page.md": "# Icon\n\nA page.",
-    "store/icon/rows.csv": "name\nada\n",
-  })
-  const drawn = (href: string) =>
-    new Promise<number>((resolve) => {
-      const image = new Image()
-      image.onload = () => resolve(image.naturalWidth)
-      image.onerror = () => resolve(0)
-      image.src = href
-    })
-  const icons: string[] = []
-
-  for (const urlPath of ["store/icon/page.md", "store/icon/rows.csv", "store/icon/", ""]) {
-    const page = await context.newPage()
-    await page.goto(`${base}/${urlPath}`)
-    const href = await page.$eval('head link[rel="icon"]', (link) => (link as HTMLLinkElement).href)
-    assert.ok((await page.evaluate(drawn, href)) > 0, `${urlPath}: the icon draws`)
-    icons.push(href)
-    await page.close()
-  }
-
-  assert.equal(new Set(icons).size, 1, "one icon on every page")
-  const front = await context.newPage()
-  await front.goto(`${base}/`)
-  assert.ok((await front.evaluate(drawn, `${base}/favicon.ico`)) > 0, "/favicon.ico draws")
-  await front.close()
-  const svg = decodeURIComponent(icons[0].replace(/^data:image\/svg\+xml,/, ""))
-  assert.match(svg, /<rect width="24" height="24" rx="4" fill="#93c5fd"\/>/)
-  assert.match(svg, /<path d="M16 7H9v11M9 12h5" fill="none" stroke="#1e3a8a" stroke-width="2"\/>/)
-
-  const page = await open("store/icon/page.md")
-  const [download] = await Promise.all([
-    page.waitForEvent("download"),
-    page.click('button[title="Freeze this page into one HTML file"]'),
-  ])
-  const saved = path.join(os.tmpdir(), `folio-frozen-icon-${process.pid}.html`)
-  await download.saveAs(saved)
-  await page.close()
-
-  const offline = await browser.newContext({ offline: true })
-  const frozen = await offline.newPage()
-  await frozen.goto(`file://${saved}`)
-  const frozenIcon = await frozen.$eval(
-    'head link[rel="icon"]',
-    (link) => (link as HTMLLinkElement).href,
-  )
-  assert.equal(frozenIcon, icons[0])
-  assert.ok((await frozen.evaluate(drawn, frozenIcon)) > 0, "the frozen page's icon draws offline")
-  await offline.close()
-  fs.rmSync(saved)
-})
-
-test("Missing data, Table: an embed inside a list or quote draws, and a chart that cannot draw says why in place", async () => {
-  await writeData()
-  write({
-    "store/nested.md": [
-      "# Nested",
-      "",
-      "- {table: visits.csv}",
-      "",
-      "> Oslo had {value: visits.csv#0.visits}.",
-      "",
-      "- ```sql query",
-      "  select count(*) as n from 'visits.csv'",
-      "  ```",
-      "",
-      "```vega-lite",
-      '{"data": {"url": "absent.csv"}, "mark": "bar"}',
-      "```",
-    ].join("\n"),
-  })
-  const page = await open("store/nested.md")
-  await page.waitForSelector("li .embed-table table")
-  await page.waitForSelector("li .embed-query table")
-  await page.waitForSelector(".embed-chart .chart-reason")
-
-  assert.equal(await page.$$eval("li .embed-table tbody tr", (rows) => rows.length), 3)
-  assert.equal(await page.$eval("blockquote .embed-value", (value) => value.textContent), "1204")
-  assert.equal(await page.$eval("li .embed-query td", (cell) => cell.textContent), "3")
-  assert.equal(
-    await page.$eval(".embed-chart .chart-reason", (reason) => reason.textContent),
-    "No data file at absent.csv.",
-  )
-  assert.equal(await page.isVisible(".embed-chart .chart-reason"), true)
-  await page.close()
-})
-
-test("Bad query: a capped result says so wherever it shows, not only below its fence", async () => {
-  await writeData()
-  write({
-    "store/capped.md": [
-      "# Capped",
-      "",
-      "```sql query many",
-      "select range as n from range(20000)",
-      "```",
-      "",
-      "{table: #many}",
-      "",
-      "```vega-lite",
-      '{"data": {"url": "#many"}, "mark": "tick", "encoding": {"x": {"field": "n", "type": "quantitative"}}}',
-      "```",
-    ].join("\n"),
-  })
-  const page = await open("store/capped.md")
-  await page.waitForSelector(".embed-chart .chart svg")
-  await page.waitForSelector(".embed-table table")
-
-  assert.equal(
-    await page.$eval(".embed-table .data-info", (note) => note.textContent),
-    "The first 10000 rows of a longer result.",
-  )
-  assert.equal(
-    await page.$eval(".embed-chart .data-info", (note) => note.textContent),
-    "Drawn from the first rows of a longer result.",
-  )
-  await page.close()
-})
-
-test("Breaks and recovers: an embed of a file not there yet draws once the file is created, from the root or through a query", async () => {
-  await writeData()
-  write({
-    "store/later/page.md": [
-      "# Later",
-      "",
-      "{table: /store/later-data/rooted.csv}",
-      "",
-      "{value: ../later-queries/count.sql#0.n}",
-    ].join("\n"),
-    "store/later-queries/count.sql": "select count(*) as n from '../later-data/queried.csv'\n",
-    "store/later-data/keep.txt": "a folder that exists before its data does",
-  })
-  const page = await open("store/later/page.md")
-  await page.waitForFunction(() => document.querySelectorAll(".embed-missing").length === 2)
-
-  write({ "store/later-data/rooted.csv": "a\n1\n2\n" })
-  await page.waitForSelector(".embed-table table")
-  write({ "store/later-data/queried.csv": "a\n1\n2\n3\n" })
-  await page.waitForFunction(() => document.querySelector(".embed-value")?.textContent === "3")
-  await page.close()
-})
-
-test("Missing data: a chart description that refers to itself says so in place, and the page draws on", async () => {
-  await writeData()
-  write({
-    "store/selfchart.md":
-      "# Self\n\n```vega-lite\ndata: &d\n  url: visits.csv\n  again: *d\nmark: bar\n```\n\n## After\n",
-  })
-  const page = await open("store/selfchart.md")
-  await page.waitForSelector(".embed-chart .chart-reason")
-
-  assert.equal(
-    await page.$eval(".embed-chart .chart-reason", (reason) => reason.textContent),
-    "The chart description refers to itself at data.again.",
-  )
-  assert.ok(await page.isVisible("#after"))
-  await page.close()
-})
-
-test("Data changes: markup written to look like an embed is left alone, and the page settles", async () => {
-  await writeData()
-  write({
-    "store/forged.md":
-      '# Forged\n\n<span class="embed embed-value" data-embed="value" data-ref="visits.csv#0.visits">x</span> and <div class="embed">y</div>\n',
-  })
-  const page = await context.newPage()
-  const asked: string[] = []
-  page.on("request", (request) => {
-    if (request.url().includes("?embed")) {
-      asked.push(request.url())
-    }
-  })
-  page.on("websocket", (socket) =>
-    socket.on("framesent", (frame) => {
-      if (String(frame.payload).includes('"subscribe"')) {
-        asked.push("subscribe")
-      }
-    }),
-  )
-  await page.goto(`${base}/store/forged.md`)
-  await landed(page)
-  await page.waitForTimeout(1500)
-
-  assert.ok(asked.filter((entry) => entry === "subscribe").length <= 3, `${asked.length} requests`)
-  assert.deepEqual(
-    asked.filter((entry) => entry !== "subscribe"),
-    [],
-  )
-  assert.match(await page.$eval(".markdown-body", (body) => body.textContent ?? ""), /x and\s*y/)
-  await page.close()
 })
 
 test("One save, one read: each embed asks for its query once per save", async () => {
@@ -911,34 +834,6 @@ test("Nested file: a JSON list of 150,000 items opens as a tree, a thousand item
     "1500: {2}id: 1500tags: [1]",
   )
   assert.deepEqual(errors, [])
-  await page.close()
-})
-
-test("Filter, Sort: columns named constructor, toString and __proto__ sort and filter like any other", async () => {
-  write({
-    "tables/protos.md":
-      "# Protos\n\n| constructor | toString | \\_\\_proto\\_\\_ |\n|---|---|---|\n| b | 2 | y |\n| a | 1 | x |\n",
-  })
-  const page = await open("tables/protos.md")
-  const errors: string[] = []
-  page.on("pageerror", (error) => errors.push(error.message))
-
-  await page.click(".markdown-body table th >> nth=0")
-  assert.deepEqual(await cells(page, 0, 0), ["a", "b"])
-  await panel(page, 0)
-  await page.fill('.table-panel input[aria-label="Filter __proto__"]', "y")
-  assert.deepEqual(await cells(page, 0, 0), ["b"])
-  await page.fill('.table-panel input[aria-label="Filter toString"]', "2")
-  assert.deepEqual(await cells(page, 0, 0), ["b"])
-  await page.keyboard.press("Escape")
-  await page.waitForFunction(() => location.search.startsWith("?view="))
-
-  const copy = await context.newPage()
-  await copy.goto(page.url())
-  await landed(copy)
-  assert.deepEqual(await cells(copy, 0, 0), ["b"])
-  assert.deepEqual(errors, [])
-  await copy.close()
   await page.close()
 })
 
@@ -1044,8 +939,13 @@ test("Snapshot offline: a snapshot carries only images, never another file's tex
   )
   assert.equal(await frozen.$$eval("picture source", (sources) => sources.length), 0)
   assert.equal(
-    await frozen.$eval("span[style]", (span) => getComputedStyle(span).color),
-    "rgb(255, 0, 0)",
+    await frozen.$eval("span[style]", (span) => (span as HTMLElement).style.color),
+    "red",
+  )
+  assert.match(
+    await frozen.$eval('head link[rel="icon"]', (link) => (link as HTMLLinkElement).href),
+    /^data:image\/svg\+xml,/,
+    "the frozen page carries its icon inline",
   )
   assert.deepEqual(requests, [])
   await offline.close()

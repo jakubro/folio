@@ -9,7 +9,9 @@ import path from "node:path"
 import { conventionsOf, type Declaration } from "./conventions.ts"
 import type { Data } from "./data.ts"
 import { recordsOf, runDeclared } from "./declared.ts"
+import { statOf } from "./files.ts"
 import type { Model } from "./model.ts"
+import { storeFailed, storeWrote } from "./store.ts"
 
 interface Outlived {
   path: string
@@ -160,10 +162,7 @@ async function changedAt(model: Model, kept: Kept, urlPath: string): Promise<num
   }
 
   const [newest] = await model.history.versions(urlPath)
-  const at =
-    newest?.at ??
-    fs.statSync(path.join(model.root, urlPath), { throwIfNoEntry: false })?.mtimeMs ??
-    0
+  const at = newest?.at ?? statOf(path.join(model.root, urlPath))?.mtimeMs ?? 0
   kept.times.set(urlPath, { hash, at })
   kept.moved = true
   return at
@@ -214,5 +213,8 @@ function keep(model: Model, kept: Kept): void {
       await fs.promises.writeFile(`${file}.tmp`, JSON.stringify({ format: KEPT_FORMAT, times }))
       await fs.promises.rename(`${file}.tmp`, file)
     })
-    .catch((error: Error) => model.log(`stale: cannot keep the documents' times: ${error.message}`))
+    .then(
+      () => storeWrote(model.log, model.store, "stale"),
+      (error: unknown) => storeFailed(model.log, model.store, "stale", error),
+    )
 }

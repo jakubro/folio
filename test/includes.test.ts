@@ -70,7 +70,7 @@ test("leaves an unresolved target, one outside root and a cycle as written, mark
   )
 })
 
-test("an escaped include stays as written without its backslash, unresolved, unmarked and unreported", () => {
+test("an escaped include stays as written without its backslash, and a YAML flow map whose first key is include as it is: unresolved, unmarked and unreported", () => {
   const root = fixture({
     "page.md": "a \\{include: x.md} b `\\{include: x.md}`\n",
     "x.md": "X",
@@ -79,6 +79,15 @@ test("an escaped include stays as written without its backslash, unresolved, unm
 
   assert.equal(text, "a {include: x.md} b `{include: x.md}`\n")
   assert.deepEqual(problems, [])
+
+  {
+    const map = '{include: ["a.*"], exclude: [], sample: 0.5}'
+    const root = fixture({ "page.md": `---\nfilter: ${map}\n---\n\nAlso ${map} in prose.\n` })
+    const { text, problems } = expand(root, path.join(root, "page.md"))
+
+    assert.equal(text, `---\nfilter: ${map}\n---\n\nAlso ${map} in prose.\n`)
+    assert.deepEqual(problems, [])
+  }
 })
 
 test("an include resolves inside inline code and code blocks too, and is marked there when missing", () => {
@@ -107,7 +116,7 @@ test("includes the same file twice when it is not a cycle", async () => {
   assert.equal((await expand(root, path.join(root, "page.md"))).text, "x+x")
 })
 
-test("maps each line of every file, once per place it is included, to the expanded lines it spans", async () => {
+test("maps each line of every file, once per place it is included, to the expanded lines it spans, and records which file each expanded line starts with", async () => {
   const root = fixture({
     "page.md": "top\n{include: part.md}\nmid {include: part.md} end\nlast",
     "part.md": "p1\n{include: leaf.md}",
@@ -126,6 +135,20 @@ test("maps each line of every file, once per place it is included, to the expand
       ["leaf.md", [6, 7], [6, 7]],
     ],
   )
+
+  {
+    const root = fixture({
+      "page.md": "See {include: word.md} here.\n{include: item.md}\nlast",
+      "word.md": "folio",
+      "item.md": "- item\n",
+    })
+    const { owners, instances } = expand(root, path.join(root, "page.md"))
+
+    assert.deepEqual(
+      owners.slice(1).map((owner) => path.basename(instances[owner].file)),
+      ["page.md", "item.md", "page.md", "page.md"],
+    )
+  }
 })
 
 test("takes a heading's section up to the next heading of its level or higher, and a block by its id", async () => {
@@ -210,27 +233,19 @@ function parsed(_file: string, text: string) {
   return blocks(text, "markdown")
 }
 
-test("records which file each expanded line starts with", () => {
-  const root = fixture({
-    "page.md": "See {include: word.md} here.\n{include: item.md}\nlast",
-    "word.md": "folio",
-    "item.md": "- item\n",
-  })
-  const { owners, instances } = expand(root, path.join(root, "page.md"))
-
-  assert.deepEqual(
-    owners.slice(1).map((owner) => path.basename(instances[owner].file)),
-    ["page.md", "item.md", "page.md", "page.md"],
-  )
-})
-
-test("a part keeps the line break after it, so what follows the include stays apart", () => {
+test("a part keeps the line break after it, so what follows the include stays apart, at the end of a file without a final line break too", () => {
   const root = fixture({
     "a.md": "# A\n\n## B\n\nlast\n",
     "page.md": "{include: a.md#b}\nafter\n",
   })
 
   assert.equal(expand(root, path.join(root, "page.md"), parsed).text, "## B\n\nlast\n\nafter\n")
+
+  {
+    const root = fixture({ "a.md": "# A\n\n## B\n\nlast", "page.md": "{include: a.md#b}\nafter\n" })
+
+    assert.equal(expand(root, path.join(root, "page.md"), parsed).text, "## B\n\nlast\n\nafter\n")
+  }
 })
 
 test("a document includes a section of itself from outside it; a section holding its own include is a cycle", () => {
@@ -247,13 +262,7 @@ test("a document includes a section of itself from outside it; a section holding
   )
 })
 
-test("a part at the end of a file without a final line break still stays apart from what follows", () => {
-  const root = fixture({ "a.md": "# A\n\n## B\n\nlast", "page.md": "{include: a.md#b}\nafter\n" })
-
-  assert.equal(expand(root, path.join(root, "page.md"), parsed).text, "## B\n\nlast\n\nafter\n")
-})
-
-test("a part reached again through another file is a cycle at once, shown by its marker", () => {
+test("a part reached again through another file, or a whole file holding a part being expanded, is a cycle at once, shown by its marker", () => {
   const root = fixture({
     "a.md": "# A\n\n## X\n\n{include: b.md#y}\n",
     "b.md": "## Y\n\n{include: a.md#x}\n",
@@ -261,19 +270,19 @@ test("a part reached again through another file is a cycle at once, shown by its
   const { text } = expand(root, path.join(root, "a.md"), parsed)
 
   assert.equal(shown(text), "# A\n\n## X\n\n## Y\n\n[loop 3 b.md|{include: a.md#x}]\n\n")
-})
 
-test("a whole file holding a part being expanded is a cycle at once, shown by its marker", () => {
-  const root = fixture({
-    "page.md": "{include: a.md#x}\n",
-    "a.md": "# A\n\n## X\n\n{include: b.md}\n\n## Other\n\no\n",
-    "b.md": "B {include: a.md}\n",
-  })
+  {
+    const root = fixture({
+      "page.md": "{include: a.md#x}\n",
+      "a.md": "# A\n\n## X\n\n{include: b.md}\n\n## Other\n\no\n",
+      "b.md": "B {include: a.md}\n",
+    })
 
-  assert.equal(
-    shown(expand(root, path.join(root, "page.md"), parsed).text),
-    "## X\n\nB [loop 1 b.md|{include: a.md}]\n\n\n\n",
-  )
+    assert.equal(
+      shown(expand(root, path.join(root, "page.md"), parsed).text),
+      "## X\n\nB [loop 1 b.md|{include: a.md}]\n\n\n\n",
+    )
+  }
 })
 
 test("one section included twice, or by two files, is no cycle", () => {
@@ -303,15 +312,6 @@ test("names each include that finds nothing or leads back to itself, by the file
     { file: index, line: 5, column: 0, target: "gone.md", why: "missing" },
     { file: index, line: 7, column: 0, target: "a.md#no-such", why: "missing" },
   ])
-})
-
-test("a YAML flow map whose first key is include is no include", () => {
-  const map = '{include: ["a.*"], exclude: [], sample: 0.5}'
-  const root = fixture({ "page.md": `---\nfilter: ${map}\n---\n\nAlso ${map} in prose.\n` })
-  const { text, problems } = expand(root, path.join(root, "page.md"))
-
-  assert.equal(text, `---\nfilter: ${map}\n---\n\nAlso ${map} in prose.\n`)
-  assert.deepEqual(problems, [])
 })
 
 test("two includes missing on one line are told apart by where on the line each stands", () => {

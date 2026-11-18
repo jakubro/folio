@@ -21,16 +21,17 @@ import {
   type Declaration,
   type RuleDefinition,
 } from "./conventions.ts"
-import { type Data, timedOut } from "./data.ts"
+import { type Data, type LeftOut, timedOut } from "./data.ts"
 import { Drawing } from "./drawing.ts"
 import { componentData, type Fence, fencesOf, queryFences } from "./embeds.ts"
 import { guarded } from "./failures.ts"
-import { confine, isInside, linkTarget } from "./files.ts"
+import { confine, isInside, linkTarget, unseenWhy } from "./files.ts"
 import { type Expansion, expand } from "./includes.ts"
 import { frontmatterOf } from "./kinds.ts"
 import type { Model } from "./model.ts"
 import { claimStates } from "./provenance.ts"
 import { savedOf } from "./saved.ts"
+import { storeFailed, storeWrote } from "./store.ts"
 import { fileVersion, pageState } from "./versions.ts"
 
 type ProblemKind = (typeof CHECKS)[number]
@@ -116,14 +117,15 @@ const KINDS: readonly ProblemKind[] = CHECKS
 const DOCUMENT = /\.(md|markdown|mermaid|mmd)$/i
 const INCLUDE = /\{include:/
 const CHART = /^\s*(`{3,}|~{3,})\s*vega-lite\b/
-const COMPONENT = /(?:`{3,}|~{3,})[ \t]*component\b/
+const COMPONENT = /(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*component\b/
 const HTML_ID = /\b(?:id|name)\s*=\s*["']([^"']+)["']/g
 const NO_HTML = new Set(["code", "diagram", "math", "frontmatter"])
 const SLICE = 100
 const LOG_KEPT = 100
-const FORMAT = 5
+const FORMAT = 6
 const RETRY_MS = 30_000
 const BATCH = 64
+const DIAGRAMS_SLACK = 256
 
 const DRAW_WORKER = new URL(
   import.meta.url.endsWith(".ts") ? "./draw-worker.ts" : "./draw-worker.js",
@@ -181,6 +183,7 @@ class Health {
   readonly #data: Data
   readonly #drawing: Drawing
   readonly #diagrams = new Map<string, Promise<string | undefined>>()
+  #diagramsLive = 0
   readonly #checked = new Map<string, Checked>()
   readonly #documents = new Map<string, DocumentCheck>()
   /** Documents whose result read document tables, and the documents a change named since the last check. */
@@ -204,6 +207,7 @@ class Health {
   readonly #waiting = new Set<string>()
   readonly #checkingNow = new Map<string, number>()
   readonly #landed = new Map<string, number>()
+  readonly #inFlight = new Map<string, number>()
   /** Taken by a check of the whole folder and not checked yet: a path's check takes them too. */
   readonly #owed = new Set<string>()
   #started = 0
@@ -597,8 +601,15 @@ class Health {
   ): Promise<void> {
     const started = ++this.#started
     const hash = this.#model.hashOf(urlPath)
-    const check =
-      hash === undefined ? undefined : await this.#checkedNow(urlPath, hash, exists, anchors)
+    this.#inFlight.set(urlPath, (this.#inFlight.get(urlPath) ?? 0) + 1)
+    let check: DocumentCheck | undefined
+
+    try {
+      check =
+        hash === undefined ? undefined : await this.#checkedNow(urlPath, hash, exists, anchors)
+    } finally {
+      this.#inFlight.set(urlPath, (this.#inFlight.get(urlPath) ?? 1) - 1)
+    }
 
     this.#owed.delete(urlPath)
 
@@ -609,6 +620,14 @@ class Health {
       if (check) {
         this.#remember(urlPath, check)
       }
+    }
+
+    // A gone document's turn is kept only while an older check of it may still land.
+    if (!this.#model.hashOf(urlPath) && this.#inFlight.get(urlPath) === 0) {
+      this.#inFlight.delete(urlPath)
+      this.#landed.delete(urlPath)
+    } else if (this.#inFlight.get(urlPath) === 0) {
+      this.#inFlight.delete(urlPath)
     }
   }
 
@@ -723,7 +742,12 @@ class Health {
   /** A file cut short by a stop fails to parse, and its document is checked anew. */
   #save(paths: string[]): void {
     this.#saving = this.#saving.then(async () => {
-      await fs.promises.mkdir(this.#store, { recursive: true })
+      try {
+        await fs.promises.mkdir(this.#store, { recursive: true })
+      } catch (error) {
+        storeFailed(this.#model.log, this.#store, "health", error)
+        return
+      }
 
       for (let start = 0; start < paths.length; start += BATCH) {
         await Promise.all(paths.slice(start, start + BATCH).map((urlPath) => this.#write(urlPath)))
@@ -755,13 +779,14 @@ class Health {
         if (this.#written.get(urlPath) !== written) {
           await fs.promises.writeFile(file, text)
           this.#written.set(urlPath, written)
+          storeWrote(this.#model.log, this.#store, "health")
         }
       } else {
         await fs.promises.rm(file, { force: true })
         this.#written.delete(urlPath)
       }
     } catch (error) {
-      this.#model.log(`health: cannot store ${urlPath}: ${(error as Error).message}`)
+      storeFailed(this.#model.log, this.#store, "health", error)
     }
   }
 
@@ -945,11 +970,11 @@ class Health {
     const held = this.#documents.get(urlPath)
 
     for (const target of held?.links ?? []) {
-      this.#linkedBy.get(target)?.delete(urlPath)
+      unlisted(this.#linkedBy, target, urlPath)
     }
 
     for (const target of held?.includes ?? []) {
-      this.#includedBy.get(target)?.delete(urlPath)
+      unlisted(this.#includedBy, target, urlPath)
     }
 
     for (const dir of held?.dirs ?? []) {
@@ -975,7 +1000,7 @@ class Health {
     }
 
     for (const kind of held?.names ?? []) {
-      this.#naming.get(kind)?.delete(urlPath)
+      unlisted(this.#naming, kind, urlPath)
     }
 
     this.#documents.delete(urlPath)
@@ -1118,7 +1143,9 @@ class Health {
         }
 
         if (!there) {
-          found.push({ kind: "link", ...at, what: `Links to ${target.path}, which is not there` })
+          const why = unseenWhy(path.join(this.#root, target.path)) ?? "which is not there"
+          const written = target.path.replaceAll("\0", "%00")
+          found.push({ kind: "link", ...at, what: `Links to ${written}, ${why}` })
           continue
         }
 
@@ -1192,7 +1219,9 @@ class Health {
           what:
             why === "loop"
               ? `Includes ${target}, which leads back to itself`
-              : `Includes ${target}, which is not there`,
+              : why === "irregular"
+                ? `Includes ${target}, which is not a regular file`
+                : `Includes ${target}, which is not there`,
         } satisfies Problem,
       ]
     })
@@ -1275,16 +1304,19 @@ class Health {
     folder: string,
     broken: (what: string) => Problem[],
   ): Promise<Problem[]> {
-    const { grid, error } = await this.#data.embedQuery(rule.query, folder, "", "")
+    const { grid, error, leftOut } = await this.#data.embedQuery(rule.query, folder, "", "")
 
     if (!grid) {
-      return broken(error ?? "it returns no rows.")
+      return [...broken(error ?? "it returns no rows."), ...unread(leftOut)]
     }
 
     const names = grid.columns.map((column) => column.name)
 
     if (!names.includes("path")) {
-      return broken("it returns no path column, so its violations land nowhere.")
+      return [
+        ...broken("it returns no path column, so its violations land nowhere."),
+        ...unread(leftOut),
+      ]
     }
 
     const judged = conventionsOf(this.#model)
@@ -1354,7 +1386,7 @@ class Health {
       })
     }
 
-    return listed
+    return [...listed, ...unread(leftOut)]
   }
 
   /** A diagram missing an include is listed for that include alone, as its page does not draw it. */
@@ -1390,7 +1422,7 @@ class Health {
 
       if (!checking) {
         checking = this.#drawing.diagram(source)
-        this.#diagrams.set(key, checking)
+        this.#keepDiagram(key, checking)
       }
 
       const error = await checking
@@ -1408,6 +1440,25 @@ class Health {
     }
 
     return found
+  }
+
+  /** Results no document's check holds are dropped each time the cache doubles, so a prune costs little a call. */
+  #keepDiagram(key: string, checking: Promise<string | undefined>): void {
+    if (this.#diagrams.size > 2 * this.#diagramsLive + DIAGRAMS_SLACK) {
+      const held = new Set(
+        [...this.#documents.values()].flatMap((check) => Object.keys(check.diagrams)),
+      )
+
+      for (const kept of this.#diagrams.keys()) {
+        if (!held.has(kept)) {
+          this.#diagrams.delete(kept)
+        }
+      }
+
+      this.#diagramsLive = this.#diagrams.size
+    }
+
+    this.#diagrams.set(key, checking)
   }
 
   #componentsOf(
@@ -1592,6 +1643,7 @@ class Health {
       try {
         const spec = await chartSpec(chart.text, async (reference) => {
           const embedded = await this.#data.embedReference(file, reference)
+          found.push(...unread(embedded.leftOut))
 
           if (embedded.error) {
             throw Object.assign(new Error(embedded.error), { reference })
@@ -1624,19 +1676,21 @@ class Health {
       : (block.references ?? [])
 
     for (const reference of new Set(entries)) {
-      if (tied.has(reference)) {
+      if (tied.has(reference) && kindOf(reference) === "data") {
         continue
       }
 
       const embedded = await this.#data.embedReference(file, reference)
+      found.push(...unread(embedded.leftOut))
 
-      if (embedded.error) {
+      if (embedded.error && !tied.has(reference)) {
         found.push({ kind: kindOf(reference), ...at, what: `${reference}: ${embedded.error}` })
       }
     }
 
     for (const { sql } of queryFences(own)) {
-      const { error } = await this.#data.embedQuery(sql, path.dirname(file), "", "")
+      const { error, leftOut } = await this.#data.embedQuery(sql, path.dirname(file), "", "")
+      found.push(...unread(leftOut))
 
       if (error) {
         found.push({ kind: "query", ...at, what: `The query fails: ${error}` })
@@ -1663,6 +1717,15 @@ class Health {
   }
 }
 
+function unread(leftOut: LeftOut[] = []): Problem[] {
+  return leftOut.map(({ path: at, reason }) => ({
+    kind: "data",
+    path: at,
+    line: Number(/\b(?:at|in) line (\d+)/.exec(reason)?.[1] ?? 1),
+    what: `Left out of the patterns matching it: ${reason}`,
+  }))
+}
+
 function rank(problem: Problem): string {
   return problem.opens === undefined ? "" : `~${problem.opens}`
 }
@@ -1684,8 +1747,7 @@ function hash(text: string): string {
 }
 
 function stampOf(at: string): string {
-  const stat = fs.statSync(at, { throwIfNoEntry: false })
-  return stat ? `${stat.mtimeMs}-${stat.size}` : "-"
+  return fileVersion(at) ?? "-"
 }
 
 async function readJson<T>(file: string): Promise<T | undefined> {
@@ -1693,5 +1755,14 @@ async function readJson<T>(file: string): Promise<T | undefined> {
     return JSON.parse(await fs.promises.readFile(file, "utf8"))
   } catch {
     return undefined
+  }
+}
+
+function unlisted(lists: Map<string, Set<string>>, key: string, urlPath: string): void {
+  const list = lists.get(key)
+  list?.delete(urlPath)
+
+  if (list?.size === 0) {
+    lists.delete(key)
   }
 }

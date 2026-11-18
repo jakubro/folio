@@ -141,7 +141,7 @@ from 'data/daily.csv'
 ````
 
 - **Files** - a path in quotes is a table: `'data/daily.csv'`, `'data/archive.sqlite#readings'`, or `'queries/wettest.sql'` for another query's result. `read_csv`, `read_json`, `read_ndjson`, `read_parquet` and their variants read the folder's files named in quotes.
-- **Patterns** - `*` and `?` match within one folder, `**` across folders: `'logs/**/*.jsonl'` reads every match, thousands as readily as two, stacked by column name, with each row's file in a `filename` column. A pattern matching nothing is an empty table, and a file matching later is picked up.
+- **Patterns** - `*` and `?` match within one folder, `**` across folders: `'logs/**/*.jsonl'` reads every match, thousands as readily as two, stacked by column name, with each row's file in a `filename` column. A pattern matching nothing is an empty table, and a file matching later is picked up. A matched JSON, JSON Lines or YAML file that cannot be read - half-saved, or holding merge-conflict markers - is left out and the rows come from the others, health names it where a document or a rule reads the pattern, and `?api=query` lists it in `leftOut`; a key one file holds as text and another as a record reads as JSON in every row.
 - **Query files** - a `.sql` file holds one query, opens as a page showing its text and result, and is used by its path wherever a reference goes.
 - **Documents** - the folder's documents are tables too, with nothing to declare. Content an include brings in counts in the file holding it.
 
@@ -216,7 +216,7 @@ Folio remembers which blocks the reader has read, and marks each block added (gr
 
 ## Check the work
 
-While Folio runs, `/?api=health` - `folio_health` among the tools - lists everything wrong in the folder, each problem with its document, line and block, and `/<path>?api=health` - `folio_health` given `path` - only the problems of that document or of the documents under that folder, once what changed there is checked; while it answers `"ready": false`, Folio is still reading the folder or has never checked it, so ask again. The whole folder answers at once with the problems as last checked, and `"checking": true` while Folio is still checking changes: give the path of what you edited for its current problems; `folio_needs` answers the same way. Read every problem in a file you touched. A tool's answer too long for one has its lists cut to fit and says, in `omitted` and `narrow`, how many entries each list left out and how to ask for less. Without a running Folio, or to gate a commit:
+While Folio runs, `/?api=health` - `folio_health` among the tools - lists everything wrong in the folder, each problem with its document, line and block, and `/<path>?api=health` - `folio_health` given `path` - only the problems of that document or of the documents under that folder, once what changed there is checked; while it answers `"ready": false`, Folio is still reading the folder or has never checked it, so ask again. While Folio reads the folder after starting, `folio_health`, `folio_needs` and `folio_changes` answer as last worked out with `"ready": false`, and what has nothing to answer from - `folio_stale`, `folio_kinds`, `folio_digest`, `folio_used_by`, a query over the documents, and the three above on a first start - answers 503, Folio is still reading the folder: ask again shortly. The whole folder answers at once with the problems as last checked, and `"checking": true` while Folio is still checking changes: give the path of what you edited for its current problems; `folio_needs` answers the same way. Read every problem in a file you touched. A tool's answer too long for one has its lists cut to fit and says, in `omitted` and `narrow`, how many entries each list left out and how to ask for less. Without a running Folio, or to gate a commit:
 
 ```sh
 folio check ROOT
@@ -236,10 +236,10 @@ While Folio runs, the same answers come per resource:
 | `<path>?raw` | A document's text with its includes expanded |
 | `<path>?api=document` | A document's blocks with their ids, its kind and fields, and the data it reads |
 | `<path>?api=embed&reference=<ref>` | What a reference written in the document reads |
-| `<folder>/?api=query&sql=<select>` | A query's columns, first 5,000 rows and the files it read |
+| `<folder>/?api=query&sql=<select>` | A query's columns, first 5,000 rows, the files it read and, as `leftOut`, the files a pattern left out |
 | `<path>?conventions` | The declarations applying to a document, its kind and its fields |
 | `<path>?api=provenance&block=<id>` | Where a block came from: its lines, last change, data files and queries, and the state of each figure |
-| `<path>?api=related&block=<id>`, `?api=related&question=<text>` | The blocks of other documents closest in meaning to a block or a question, where a `FOLIO.md`'s `related` asks for it |
+| `<path>?api=related&block=<id>`, `?api=related&question=<text>` | The blocks of other documents closest in meaning to a block or a question, where a `FOLIO.md`'s `related` asks for it; a block the page does not hold is refused |
 | `<path>?api=used-by` | The documents including a file, or embedding or querying its data |
 
 ## Tools for agents
@@ -256,7 +256,7 @@ While Folio runs, the same answers come per resource:
 | `folio_health` | Everything wrong in the folder, or with `path` in a document or under a folder |
 | `folio_used_by` | The documents including a file, or reading its data |
 | `folio_provenance` | Where one block came from |
-| `folio_related` | What other documents say the same as a block, or answer a question, by meaning |
+| `folio_related` | What other documents say the same as a block, or answer a question, by meaning; a block the page does not hold is refused |
 | `folio_history` | A document's versions; a version's text, each text a block has had, or each result an embed has shown |
 | `folio_digest` | Every document created, changed or removed in a period, and every value that moved; `from` and `to` are ISO 8601 dates or times, a date alone starting at midnight UTC |
 | `folio_needs` | What needs the reader: errors, problems in documents they read, attention rows and changes; with `path`, what lies there |

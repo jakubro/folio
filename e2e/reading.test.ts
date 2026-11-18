@@ -1,11 +1,23 @@
-/** Headless Chromium run of Folio's documented behaviour: what Folio remembers as read. */
+/** Headless Chromium journeys, one per visible behaviour: what Folio remembers as read. */
 
 import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
-import { browser, context, landed, serveFolder, snapshotTree, waitFor, writeIn } from "./harness.ts"
+import {
+  browser,
+  CLI,
+  context,
+  ENV,
+  freePort,
+  landed,
+  serveFolder,
+  snapshotTree,
+  waitFor,
+  writeIn,
+} from "./harness.ts"
 
 test("Reading counts, Glance does not count, Version, Shared, Survives restarts, Folder untouched, Inspectable: Folio remembers what was read", async () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-reading-")))
@@ -195,6 +207,59 @@ test("Tall block, Sleep: a change far down a tall block stays new until seen, an
   } finally {
     await page.close()
     served.stop()
+    fs.rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+test("Read during the first walk: a page read while Folio still reads the folder is not listed as changed once the walk ends", async () => {
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-e2e-walk-")))
+  const network =
+    "# Network\n\nDocuments in the folder:\n\n```sql query count\nselect count(*) as n from folio.documents\n```\n"
+  writeIn(folder, {
+    "network.md": network,
+    ...Object.fromEntries(
+      Array.from({ length: 6000 }, (_, at) => [
+        `filler/${at}.md`,
+        `# Filler ${at}\n\nText ${at}.\n`,
+      ]),
+    ),
+  })
+  const own = await freePort()
+  let said = ""
+  const child = spawn(process.execPath, [CLI, folder, "--port", String(own)], { env: ENV })
+  child.stdout?.on("data", (chunk) => {
+    said += chunk
+  })
+  const exited = new Promise((resolve) => child.once("exit", resolve))
+  const page = await browser.newPage()
+
+  try {
+    for (let tries = 0; !said.includes("serving"); tries++) {
+      assert.ok(tries < 400, said)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+
+    await page.goto(`http://localhost:${own}/network.md`)
+    await page.waitForSelector(".embed-waiting")
+    await page.waitForTimeout(2500)
+    assert.equal(said.includes("documents in"), false, "the walk ended before the page was read")
+    await page.close()
+
+    for (let tries = 0; !said.includes("documents in"); tries++) {
+      assert.ok(tries < 2400, "the walk never ended")
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    const changed = await (await fetch(`http://localhost:${own}/?changed`)).json()
+    assert.deepEqual(
+      changed.documents.map(({ path: at }: { path: string }) => at),
+      [],
+    )
+  } finally {
+    await page.close().catch(() => {})
+    child.kill()
+    await exited
     fs.rmSync(folder, { recursive: true, force: true })
   }
 })

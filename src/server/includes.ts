@@ -1,15 +1,17 @@
 /** Include expansion: every {include: <path>} is replaced by that file's text before the page renders. */
 
 import path from "node:path"
-import { INCLUDE, marked } from "../client/unresolved.ts"
+import { includesIn, marked } from "../client/unresolved.ts"
 import type { Block } from "./blocks.ts"
-import { confine, isInside } from "./files.ts"
+import { confine, isInside, isIrregular } from "./files.ts"
 import { steadyRead } from "./writers.ts"
 
 export interface Expansion {
   text: string
   /** Every file the text depends on, the page first, including missing targets a save could create. */
   files: string[]
+  /** Each included file as its include names it, where a link on the way leads elsewhere. */
+  through: string[]
   /** Each file's text as read, once per place it was included, the page first. */
   instances: Instance[]
   /** For each expanded line, 1-based, the instance whose text it starts with. */
@@ -26,7 +28,7 @@ interface IncludeProblem {
   line: number
   column: number
   target: string
-  why: "missing" | "loop"
+  why: "missing" | "loop" | "irregular"
 }
 
 export interface Instance {
@@ -57,6 +59,7 @@ interface Output {
   chunks: string[]
   line: number
   files: Set<string>
+  through: Set<string>
   instances: Instance[]
   owners: number[]
   partial: boolean
@@ -86,6 +89,7 @@ export function expandText(
     chunks: [],
     line: 1,
     files: new Set(),
+    through: new Set(),
     instances: [],
     owners: [],
     partial: false,
@@ -97,10 +101,11 @@ export function expandText(
     expandPart(root, instance(file, text, 1, text), text, [], out, blocksOf)
   }
 
-  const { chunks, files, instances, owners, partial, problems, emptyIncludes } = out
+  const { chunks, files, through, instances, owners, partial, problems, emptyIncludes } = out
   return {
     text: chunks.join(""),
     files: [...files],
+    through: [...through],
     instances,
     owners,
     partial,
@@ -124,7 +129,7 @@ function expandPart(
   out.files.add(instance.file)
   out.instances.push(instance)
 
-  for (const match of part.matchAll(INCLUDE)) {
+  for (const match of includesIn(part)) {
     emit(part.slice(last, match.index), instance, out)
     last = match.index + match[0].length
 
@@ -167,8 +172,12 @@ function include(
   const whole = resolve(root, from.file, target)
   const [address, fragment] =
     whole.file || hash < 0 ? [target, ""] : [target.slice(0, hash), target.slice(hash + 1)]
-  const { file, missing } = whole.file ? whole : resolve(root, from.file, address)
+  const { file, missing, named } = whole.file ? whole : resolve(root, from.file, address)
   const text = file ? read(file) : undefined
+
+  if (file && named !== file) {
+    out.through.add(named)
+  }
 
   if (file && text === "") {
     out.emptyIncludes.add(file)
@@ -184,6 +193,13 @@ function include(
 
   if (missing) {
     out.files.add(missing)
+  }
+
+  const there = file ?? missing
+
+  if (text === undefined && there && isIrregular(there)) {
+    problem("irregular")
+    return
   }
 
   if (!fragment) {
@@ -215,7 +231,10 @@ function include(
     return
   }
 
-  const lines = file && text !== undefined && section(found ?? [], text, fragment)
+  const lines =
+    file &&
+    text !== undefined &&
+    section(found ?? [], text.replace(/\n$/, "").split("\n").length, fragment)
   const all = text?.split("\n") ?? []
   // A part ends in a line break even at the end of its file, so what follows the include stays apart.
   const part = lines ? `${all.slice(lines[0] - 1, lines[1]).join("\n")}\n` : ""
@@ -250,18 +269,26 @@ function partKey(file: string, first: number, part: string): string {
   return `${file}\0${first}\0${part.length}`
 }
 
-function resolve(root: string, from: string, target: string): { file?: string; missing?: string } {
+function resolve(
+  root: string,
+  from: string,
+  target: string,
+): { file?: string; missing?: string; named: string } {
   const relative = target.startsWith("/")
     ? target
     : path.relative(root, path.join(path.dirname(from), target))
   const file = confine(root, relative)
-  const missing = path.join(root, relative)
+  const named = path.join(root, relative)
 
-  return file ? { file } : isInside(root, missing) ? { missing } : {}
+  return file ? { file, named } : isInside(root, named) ? { missing: named, named } : { named }
 }
 
 /** A section runs from its heading to the next heading of the same or a higher level. */
-function section(found: Block[], text: string, fragment: string): [number, number] | undefined {
+export function section(
+  found: Block[],
+  length: number,
+  fragment: string,
+): [number, number] | undefined {
   if (fragment.startsWith("^")) {
     return found.find(({ id }) => id === fragment.slice(1))?.lines
   }
@@ -277,7 +304,7 @@ function section(found: Block[], text: string, fragment: string): [number, numbe
   const next = found
     .slice(index + 1)
     .find((block) => block.slug !== undefined && levelOf(block) <= level)
-  const end = next ? next.lines[0] - 1 : text.replace(/\n$/, "").split("\n").length
+  const end = next ? next.lines[0] - 1 : length
 
   return [found[index].lines[0], end]
 }
@@ -309,4 +336,56 @@ function emit(segment: string, instance: Instance, out: Output): void {
     instance.starts.push(out.line)
     at = newline + 1
   }
+}
+
+/**
+ * The target each include of a text names, trimmed, as `/(?<!\\)\{include:\s*([^}\n]*?)\s*\}/g` reads them:
+ * the starts before one `}` share it, so the target's last character and line break are found once per brace.
+ */
+export function includedIn(text: string): string[] {
+  const found: string[] = []
+  let close = -1
+  let solidEnd = -1
+  let lastBreak = -1
+
+  for (
+    let brace = text.indexOf("{include:");
+    brace >= 0;
+    brace = text.indexOf("{include:", brace + 1)
+  ) {
+    if (brace > 0 && text[brace - 1] === "\\") {
+      continue
+    }
+
+    if (close < brace + 9) {
+      close = text.indexOf("}", brace + 9)
+
+      if (close < 0) {
+        break
+      }
+
+      solidEnd = close
+      lastBreak = -1
+
+      while (solidEnd > brace + 9 && /\s/.test(text[solidEnd - 1])) {
+        solidEnd--
+      }
+
+      for (let at = solidEnd - 1; at >= brace + 9 && lastBreak < 0; at--) {
+        lastBreak = text[at] === "\n" ? at : -1
+      }
+    }
+
+    let lead = brace + 9
+    while (lead < solidEnd && /\s/.test(text[lead])) {
+      lead++
+    }
+
+    if (lastBreak < lead || lead >= solidEnd) {
+      found.push(text.slice(lead, Math.max(lead, solidEnd)))
+      brace = close
+    }
+  }
+
+  return found
 }

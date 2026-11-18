@@ -4,7 +4,7 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { conventionsOf } from "./conventions.ts"
-import type { Data } from "./data.ts"
+import { type Data, Reading } from "./data.ts"
 import { digest } from "./digest.ts"
 import { type Part, partOf, within } from "./failures.ts"
 import { belowRoot, confine, isDocument, isPruned, renderable } from "./files.ts"
@@ -16,9 +16,10 @@ import { presenceOf } from "./presence.ts"
 import { provenance } from "./provenance.ts"
 import { Unreadable } from "./queries.ts"
 import { relatedOf } from "./related.ts"
-import { latestHealth, latestNeeds } from "./shown.ts"
+import { keptChanges, latestHealth, latestNeeds } from "./shown.ts"
 import { staleOf } from "./stale.ts"
-import { changesState, pageState, readState } from "./versions.ts"
+import { changesState, pageState, readState, settledPage } from "./versions.ts"
+import { steadyRead } from "./writers.ts"
 
 export class Refusal extends Error {
   readonly status: number
@@ -45,6 +46,8 @@ const ISO_TIME =
   /^(\d{4})-(\d{2})-(\d{2})(?:[Tt](\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?)([Zz]|[+-]\d{2}(?::?\d{2})?)?)?$/
 const EXCERPT = 300
 const SHARED = new Set(["reads", "changes", "needs", "presence", "stale"])
+const READING = "Folio is still reading the folder: ask again shortly."
+const UNREAD = "Folio has not read this document yet."
 
 export const PATHS = "a path is relative to it, or absolute under it"
 
@@ -65,11 +68,15 @@ export const RESOURCES: Record<
       folderAt(root, urlPath)
       const prefix = urlPath && !urlPath.endsWith("/") ? `${urlPath}/` : urlPath
       const conventions = conventionsOf(model)
+      const known = model.knownPaths()
+
+      if (!known) {
+        throw new Refusal(503, READING)
+      }
 
       return {
         ready: model.ready,
-        documents: model
-          .paths()
+        documents: known
           .filter((found) => found.startsWith(prefix))
           .sort()
           .map((found) => ({ path: found, kind: conventions.kindOf(found) ?? null })),
@@ -86,7 +93,7 @@ export const RESOURCES: Record<
       const own = model.inspect(urlPath)
 
       if (!own) {
-        throw new Refusal(503, "Folio has not read this document yet.")
+        throw new Refusal(503, UNREAD)
       }
 
       return {
@@ -117,7 +124,7 @@ export const RESOURCES: Record<
       )
 
       if (!found) {
-        throw new Refusal(404, "No such block on this page.")
+        throw unread(model, source) ?? new Refusal(404, "No such block on this page.")
       }
 
       return found
@@ -128,11 +135,11 @@ export const RESOURCES: Record<
     answers:
       "The blocks elsewhere in the folder closest in meaning to blocks of a page, taken together, or to a question, closest first - where a FOLIO.md's related asks for it",
     part: "related",
-    read: ({ root, model, urlPath, query }) => {
+    read: async ({ root, model, urlPath, query }) => {
       const question = query.get("question")
 
       if (question?.trim()) {
-        return relatedOf(model).ask(question)
+        return declared(model, await relatedOf(model).ask(question))
       }
 
       const blocks = query.getAll("block").map((block) => {
@@ -150,7 +157,33 @@ export const RESOURCES: Record<
         documentFile(root, source)
       }
 
-      return relatedOf(model).near(urlPath, blocks)
+      const { page } = await settledPage(root, documentFile(root, urlPath), model)
+      // A file saved but not parsed yet places no block, while the open page still shows those last read.
+      const unparsed = page.files
+        .filter((file) => {
+          const text = steadyRead(file)?.text
+          return text !== undefined && !model.blocksReady(file, text)
+        })
+        .map((file) => path.relative(root, file).split(path.sep).join("/"))
+      const held = blocks.filter(
+        ({ source, id }) =>
+          page.blocks.some((block) => block.source === source && block.id === id) ||
+          (unparsed.includes(source) &&
+            (model.held(source) ?? model.apart(source)?.blocks)?.some((block) => block.id === id)),
+      )
+
+      if (held.length === 0) {
+        throw blocks.some(({ source }) => unparsed.includes(source))
+          ? new Refusal(503, "Folio is still reading this page.")
+          : new Refusal(
+              404,
+              `${urlPath} holds no block ${blocks
+                .map(({ source, id }) => (source === urlPath ? id : `${id} from ${source}`))
+                .join(" or ")}.`,
+            )
+      }
+
+      return declared(model, relatedOf(model).near(urlPath, held))
     },
   },
   query: {
@@ -160,7 +193,7 @@ export const RESOURCES: Record<
     part: "data engine",
     read: async ({ root, data, urlPath, query }) => {
       folderAt(root, urlPath)
-      const { grid, files } = await data
+      const { grid, files, leftOut } = await data
         .query(required(query, "sql"), path.join(root, urlPath), { absolute: true })
         .catch((error: Error) => {
           const part = partOf(error)
@@ -170,6 +203,10 @@ export const RESOURCES: Record<
             throw error
           }
 
+          if (error instanceof Reading) {
+            throw new Refusal(503, READING)
+          }
+
           throw new Refusal(
             400,
             error instanceof Unreadable
@@ -177,7 +214,7 @@ export const RESOURCES: Record<
               : error.message,
           )
         })
-      return { ...grid, files }
+      return { ...grid, files, leftOut }
     },
   },
   embed: {
@@ -185,14 +222,15 @@ export const RESOURCES: Record<
     answers:
       "What a reference written in the document names - a file's rows, a value, a query's result",
     part: "data engine",
-    read: ({ root, data, urlPath, query }) => {
+    read: async ({ root, data, urlPath, query }) => {
       const reference = required(query, "reference")
       const below = belowRoot(root, reference)
-
-      return data.embedReference(
+      const { leftOut: _, ...embedded } = await data.embedReference(
         documentFile(root, urlPath),
         below === undefined ? reference : `/${below}`,
       )
+
+      return embedded
     },
   },
   kinds: {
@@ -201,6 +239,10 @@ export const RESOURCES: Record<
       "The kinds, rules and health entries applying at a path, layered as the declarations layer them",
     part: "declarations",
     read: ({ root, model, urlPath }) => {
+      if (!model.ready) {
+        throw new Refusal(503, READING)
+      }
+
       const at =
         urlPath && !urlPath.endsWith("/") && isFolder(root, urlPath) ? `${urlPath}/` : urlPath
       const { kinds, rules, health } = conventionsOf(model).layered(at)
@@ -242,11 +284,16 @@ export const RESOURCES: Record<
         placeable(root, urlPath)
       }
 
-      const state = query.has("wait")
-        ? await health.state()
-        : urlPath
-          ? await health.checkedAt(urlPath)
-          : await latestHealth(model, data)
+      const state =
+        !model.ready || !(query.has("wait") || urlPath)
+          ? await latestHealth(model, data)
+          : query.has("wait")
+            ? await health.state()
+            : await health.checkedAt(urlPath)
+
+      if (!state) {
+        throw new Refusal(503, READING)
+      }
 
       return narrowed(root, urlPath, "problems", { checking: !state.ready, ...state })
     },
@@ -284,11 +331,13 @@ export const RESOURCES: Record<
         placeable(root, urlPath)
       }
 
-      const { ready, needs, version, checking } = await latestNeeds(
-        model,
-        data,
-        urlPath || undefined,
-      )
+      const latest = await latestNeeds(model, data, urlPath || undefined)
+
+      if (!latest) {
+        throw new Refusal(503, READING)
+      }
+
+      const { ready, needs, version, checking } = latest
       return narrowed(root, urlPath, "needs", { ready, needs, version, checking })
     },
   },
@@ -298,6 +347,10 @@ export const RESOURCES: Record<
       "Documents that have probably outlived their use - by default unchanged for a year, never read and linked from nowhere, or what a folder's stale query names - each with when it last changed and why; for a path, only those there",
     part: "stale",
     read: async ({ root, model, data, urlPath }) => {
+      if (!model.ready) {
+        throw new Refusal(503, READING)
+      }
+
       const { ready, documents, version } = await staleOf(model, data)
       return narrowed(root, urlPath, "documents", { ready, documents, version })
     },
@@ -307,8 +360,22 @@ export const RESOURCES: Record<
     answers:
       "Every document read before whose blocks changed since, newest change first; for a path, only those there",
     part: "read record",
-    read: async ({ root, model, data, urlPath }) =>
-      narrowed(root, urlPath, "documents", await changesState(root, model, data)),
+    read: async ({ root, model, data, urlPath }) => {
+      const kept = model.ready ? undefined : await keptChanges(model)
+
+      if (!model.ready && !kept) {
+        throw new Refusal(503, READING)
+      }
+
+      return narrowed(
+        root,
+        urlPath,
+        "documents",
+        kept
+          ? { ready: false, ...kept }
+          : { ready: true, ...(await changesState(root, model, data)) },
+      )
+    },
   },
   reads: {
     address: "/?api=reads, /<path>?api=reads",
@@ -325,6 +392,12 @@ export const RESOURCES: Record<
       }
 
       const file = documentFile(root, urlPath)
+      const notRead = unread(model, urlPath)
+
+      if (notRead) {
+        throw notRead
+      }
+
       const state = await readState(model, urlPath, pageState(root, file, model).blocks, data)
       return { ...state, marks: timed(state.marks), removed: timed(state.removed) }
     },
@@ -353,6 +426,12 @@ export const RESOURCES: Record<
       }
 
       if (block !== null) {
+        const notRead = unread(model, urlPath)
+
+        if (notRead) {
+          throw notRead
+        }
+
         const texts = await history.block(urlPath, block, model.held(urlPath) ?? [])
 
         if (texts.every(({ text }) => text === undefined)) {
@@ -380,7 +459,7 @@ export const RESOURCES: Record<
     part: "used-by",
     read: async ({ root, model, data, urlPath }) => {
       if (!model.ready) {
-        return { ready: false, documents: [] }
+        throw new Refusal(503, READING)
       }
 
       const documents = await impactOf(model, data).dependents(urlPath)
@@ -402,6 +481,10 @@ export const RESOURCES: Record<
       "Every document created, changed or removed in a period, and every value that moved; the last day by default",
     part: "digest",
     read: async ({ root, model, query }) => {
+      if (!model.ready) {
+        throw new Refusal(503, READING)
+      }
+
       const to = timeOf("to", query.get("to")) ?? Date.now()
       const from = timeOf("from", query.get("from")) ?? to - DAY_MS
       const found = await digest(root, model, from, to)
@@ -462,6 +545,10 @@ export async function api(
 async function readPageApart(root: string, model: Model, urlPath: string): Promise<void> {
   const target = urlPath.split("/").some(isPruned) ? renderable(root, urlPath) : undefined
   const read = new Set<string>()
+
+  if (!target) {
+    await model.readApart(urlPath)
+  }
 
   for (let next = [urlPath]; next.length > 0 && target && isDocument(target.kind); ) {
     for (const one of next) {
@@ -602,4 +689,19 @@ function required(query: URLSearchParams, name: string): string {
   }
 
   return value
+}
+
+function unread(model: Model, urlPath: string): Refusal | undefined {
+  return model.ready || model.held(urlPath) !== undefined || model.apart(urlPath)
+    ? undefined
+    : new Refusal(503, UNREAD)
+}
+
+function declared<T extends { asked: boolean }>(model: Model, answer: T): T {
+  // A declaration asking for related blocks may lie in a document the first walk has not reached.
+  if (!answer.asked && !model.ready) {
+    throw new Refusal(503, READING)
+  }
+
+  return answer
 }

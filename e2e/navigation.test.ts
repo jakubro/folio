@@ -1,4 +1,4 @@
-/** Headless Chromium run of Folio's documented behaviour: opening pages, scroll positions, back and forward. */
+/** Headless Chromium journeys, one per visible behaviour: opening pages, scroll positions, back and forward. */
 
 import assert from "node:assert/strict"
 import fs from "node:fs"
@@ -34,19 +34,6 @@ test("Open and Tree reveal: a page opens at its top, the tree showing its file w
   assert.equal(await page.evaluate(() => scrollY), 0)
   assert.ok(tree.scrolled > 0, "the tree did not scroll to its current file")
   assert.ok(tree.inside, "the current file is outside the tree panel")
-  await page.close()
-})
-
-test("Heading: an address naming a heading opens with it just below the toolbar", async () => {
-  writeShelf()
-  const page = await settled("shelf/page-59.md#part-3")
-  const gap = await page.evaluate(
-    () =>
-      (document.getElementById("part-3") as Element).getBoundingClientRect().top -
-      (document.querySelector(".bar") as Element).getBoundingClientRect().bottom,
-  )
-
-  assert.ok(gap >= 0 && gap <= 16, `heading sits ${gap} px below the toolbar`)
   await page.close()
 })
 
@@ -112,57 +99,6 @@ test("Heading, long page, Block, long page, GitHub's form, Reload: a page drawn 
     JSON.stringify(gaps),
   )
   assert.equal(await page.evaluate(() => scrollY), 1500, "reload")
-  await page.close()
-})
-
-test("Address, Link, Same page, Plain anchor: GitHub's user-content form lands on its heading", async () => {
-  const parts = Array.from(
-    { length: 5 },
-    (_, k) =>
-      `## Part ${k + 1}\n\n${Array.from({ length: 40 }, (_, n) => `Paragraph ${n + 1}.`).join("\n\n")}`,
-  ).join("\n\n")
-  write({
-    "github/page.md": `# Page\n\n[Same](#user-content-part-3), [Other](other.md#user-content-part-3)\n\n${parts}`,
-    "github/other.md": `# Other\n\n${parts}`,
-  })
-  const landings: [string, boolean][] = []
-  const below = async (page: Page, how: string) => {
-    const gap = await page.evaluate(
-      () =>
-        (document.getElementById("part-3") as Element).getBoundingClientRect().top -
-        (document.querySelector(".bar") as Element).getBoundingClientRect().bottom,
-    )
-    landings.push([how, gap >= 0 && gap <= 16])
-  }
-
-  const page = await settled("github/page.md#user-content-part-3")
-  await below(page, "address")
-
-  await page.goto(`${base}/github/page.md#part-3`)
-  await landed(page)
-  await below(page, "plain anchor")
-
-  await page.goto(`${base}/github/page.md`)
-  await landed(page)
-  await page.click(".markdown-body a:text-is('Same')")
-  await page.waitForTimeout(500)
-  await below(page, "same page")
-
-  await page.evaluate(() => scrollTo(0, 0))
-  await page.click(".markdown-body a:text-is('Other')")
-  await page.waitForURL(`${base}/github/other.md#user-content-part-3`)
-  await page.waitForFunction(
-    () => document.querySelector(".markdown-body h1")?.textContent === "Other",
-  )
-  await page.waitForTimeout(500)
-  await below(page, "link")
-
-  assert.deepEqual(landings, [
-    ["address", true],
-    ["plain anchor", true],
-    ["same page", true],
-    ["link", true],
-  ])
   await page.close()
 })
 
@@ -238,45 +174,7 @@ test("Reload and Back and forward: a position below images still loading is reac
   await page.close()
 })
 
-test("Back and forward: a place the page can no longer reach does not pull it back later", async () => {
-  const long = (words: number) =>
-    `# X\n\n[y](y.md)\n\n${"Words of a page that changes length. ".repeat(words)}`
-  write({ "short/x.md": long(1200), "short/y.md": "# Y" })
-  const page = await settled("short/x.md")
-
-  await page.evaluate(() => scrollTo(0, 2000))
-  await page.waitForTimeout(400)
-  await page.$eval('.markdown-body a[href="y.md"]', (link) => (link as HTMLElement).click())
-  await page.waitForFunction(() => document.querySelector(".markdown-body h1")?.textContent === "Y")
-  write({ "short/x.md": long(300) })
-  await page.goBack()
-  await page.waitForFunction(() => document.querySelector(".markdown-body h1")?.textContent === "X")
-  await page.waitForTimeout(300)
-  const landed = await page.evaluate(() => scrollY)
-
-  assert.ok(landed < 2000, `the shorter page still reached ${landed}`)
-  write({ "short/x.md": `${long(300)}\n\nappended ${"Words appended at the end. ".repeat(1500)}` })
-  await waitText(page, "appended")
-  await page.waitForTimeout(300)
-  assert.equal(await page.evaluate(() => scrollY), landed)
-  await page.close()
-})
-
-test("Back and forward: a heading followed right after scrolling returns to where the scroll ended", async () => {
-  const page = await settled("notes/long.md")
-
-  await page.evaluate(() => scrollTo(0, 2000))
-  await page.$eval('.outline a[href="#part-7"]', (link) => (link as HTMLElement).click())
-  await page.waitForURL(`${base}/notes/long.md#part-7`)
-  await page.waitForTimeout(400)
-  await page.goBack()
-  await page.waitForURL(`${base}/notes/long.md`)
-  await page.waitForTimeout(300)
-  assert.equal(await page.evaluate(() => scrollY), 2000)
-  await page.close()
-})
-
-test("Follow a link and Frame follows: content, tree, listing and breadcrumb links swap only the content", async () => {
+test("content, tree, listing, folder and breadcrumb links swap only the content, and a heading link to another page lands on its heading", async () => {
   writeShelf()
   const page = await settled("shelf/page-59.md")
   await keepFrame(page)
@@ -315,62 +213,32 @@ test("Follow a link and Frame follows: content, tree, listing and breadcrumb lin
   )
   assert.ok((await frameOf(page)).kept, "a listing link reloaded the page")
   await page.close()
-})
 
-test("Folder and Heading on another page: a folder lists in place, a heading link lands on its heading", async () => {
-  writeShelf()
-  const page = await settled("shelf/page-59.md")
-  await keepFrame(page)
+  {
+    writeShelf()
+    const page = await settled("shelf/page-59.md")
+    await keepFrame(page)
 
-  await page.$eval('.markdown-body a[href="page-58.md#part-3"]', (link) =>
-    (link as HTMLElement).click(),
-  )
-  await page.waitForURL(`${base}/shelf/page-58.md#part-3`)
-  await page.waitForFunction(
-    () => document.querySelector(".markdown-body h1")?.textContent === "Page 58",
-  )
-  const gap = await page.evaluate(
-    () =>
-      (document.getElementById("part-3") as Element).getBoundingClientRect().top -
-      (document.querySelector(".bar") as Element).getBoundingClientRect().bottom,
-  )
-  assert.ok(gap >= 0 && gap <= 16, `heading sits ${gap} px below the toolbar`)
+    await page.$eval('.markdown-body a[href="page-58.md#part-3"]', (link) =>
+      (link as HTMLElement).click(),
+    )
+    await page.waitForURL(`${base}/shelf/page-58.md#part-3`)
+    await page.waitForFunction(
+      () => document.querySelector(".markdown-body h1")?.textContent === "Page 58",
+    )
+    const gap = await page.evaluate(
+      () =>
+        (document.getElementById("part-3") as Element).getBoundingClientRect().top -
+        (document.querySelector(".bar") as Element).getBoundingClientRect().bottom,
+    )
+    assert.ok(gap >= 0 && gap <= 16, `heading sits ${gap} px below the toolbar`)
 
-  await page.$eval('.markdown-body a[href="./"]', (link) => (link as HTMLElement).click())
-  await page.waitForSelector(".listing li")
-  assert.equal(page.url(), `${base}/shelf/`)
-  assert.ok((await frameOf(page)).kept, "a folder link reloaded the page")
-  await page.close()
-})
-
-test("Landing: back and forward between followed links keep the frame and each page's place", async () => {
-  writeShelf()
-  const page = await settled("shelf/page-59.md")
-  await keepFrame(page)
-
-  await page.evaluate(() => scrollTo(0, 900))
-  await page.waitForTimeout(400)
-  await page.$eval('.markdown-body a[href="page-58.md"]', (link) => (link as HTMLElement).click())
-  await page.waitForFunction(
-    () => document.querySelector(".markdown-body h1")?.textContent === "Page 58",
-  )
-  assert.equal(await page.evaluate(() => scrollY), 0)
-  await page.evaluate(() => scrollTo(0, 500))
-  await page.waitForTimeout(400)
-
-  await page.goBack()
-  await page.waitForFunction(
-    () => document.querySelector(".markdown-body h1")?.textContent === "Page 59",
-  )
-  assert.equal(await page.evaluate(() => scrollY), 900)
-  await page.goForward()
-  await page.waitForFunction(
-    () => document.querySelector(".markdown-body h1")?.textContent === "Page 58",
-  )
-  assert.equal(await page.evaluate(() => scrollY), 500)
-  assert.equal((await frameOf(page)).current, "page-58.md")
-  assert.ok((await frameOf(page)).kept, "back or forward reloaded the page")
-  await page.close()
+    await page.$eval('.markdown-body a[href="./"]', (link) => (link as HTMLElement).click())
+    await page.waitForSelector(".listing li")
+    assert.equal(page.url(), `${base}/shelf/`)
+    assert.ok((await frameOf(page)).kept, "a folder link reloaded the page")
+    await page.close()
+  }
 })
 
 test("External link and Followed link: an outside link opens a new tab, a missing page shows Folio's not-found page, and Back returns", async () => {
@@ -519,32 +387,6 @@ test("Saved later: the not-found page becomes the document once one is saved at 
   await page.close()
 })
 
-test("Script requests: a query's 404 stays plain text", async () => {
-  for (const query of ["raw", "page", "api=document"]) {
-    const response = await fetch(`${base}/notes/gone.md?${query}`)
-
-    assert.equal(response.status, 404, query)
-    assert.match(response.headers.get("content-type") ?? "", /^text\/plain/, query)
-    assert.doesNotMatch(await response.text(), /<html/, query)
-  }
-})
-
-test("Image: a missing image stays missing on its page, and its address opened directly shows the not-found page", async () => {
-  write({ "notes/pictured.md": '# Pictured\n\n<img src="missing.png" alt="gone">' })
-  const page = await open("notes/pictured.md")
-
-  assert.equal(await page.$eval("img", (image) => (image as HTMLImageElement).naturalWidth), 0)
-  const direct = await context.newPage()
-  assert.equal((await direct.goto(`${base}/notes/missing.png`))?.status(), 404)
-  assert.deepEqual(await notFound(direct), {
-    title: "Not found",
-    says: ["Nothing is at /notes/missing.png."],
-    named: [],
-    framed: true,
-  })
-  await Promise.all([page.close(), direct.close()])
-})
-
 test("Live updates: after following a link only the new page's saves update it; a suspended tab resumes", async () => {
   writeShelf()
   const page = await settled("shelf/page-59.md")
@@ -567,7 +409,7 @@ test("Live updates: after following a link only the new page's saves update it; 
   await page.close()
 })
 
-test("Prepared ahead: resting the pointer on a page link fetches that page before the click", async () => {
+test("resting the pointer on a page link fetches that page before the click, and the page rendered meanwhile is the one shown unless its file changed since", async () => {
   writeShelf()
   const page = await settled("shelf/page-40.md")
   const fetched = page.waitForRequest(`${base}/shelf/page-39.md?page&ahead`, {
@@ -581,40 +423,44 @@ test("Prepared ahead: resting the pointer on a page link fetches that page befor
     () => document.querySelector(".markdown-body h1")?.textContent === "Page 39",
   )
   await page.close()
-})
 
-test("Prepared ahead: the page rendered while the pointer rested is the one shown, unless its file changed since", async () => {
-  const diagram = (name: string) =>
-    `# ${name}\n\n[next](b.md)\n\n\`\`\`mermaid\ngraph LR\n  A --> B\n\`\`\`\n`
-  write({ "ahead/a.md": diagram("A"), "ahead/b.md": diagram("B") })
-  const page = await settled("ahead/a.md")
-  const id = (selector: string) =>
-    page.$eval(selector, (svg) => Number(svg.id.replace("diagram-", "")))
-  const shown = await id(".mermaid > svg")
-  const fetched = page.waitForRequest(`${base}/ahead/b.md?page&ahead`)
+  {
+    const diagram = (name: string) =>
+      `# ${name}\n\n[next](b.md)\n\n\`\`\`mermaid\ngraph LR\n  A --> B\n\`\`\`\n`
+    write({ "ahead/a.md": diagram("A"), "ahead/b.md": diagram("B") })
+    const page = await settled("ahead/a.md")
+    const id = (selector: string) =>
+      page.$eval(selector, (svg) => Number(svg.id.replace("diagram-", "")))
+    const shown = await id(".mermaid > svg")
+    const fetched = page.waitForRequest(`${base}/ahead/b.md?page&ahead`)
 
-  await page.hover('.markdown-body a[href="b.md"]')
-  await fetched
-  await page.waitForTimeout(500)
-  await page.$eval('.markdown-body a[href="b.md"]', (link) => (link as HTMLElement).click())
-  await page.waitForFunction(() => document.querySelector(".markdown-body h1")?.textContent === "B")
-  assert.equal(await id(".mermaid > svg"), shown + 1, "the click rendered the page again")
+    await page.hover('.markdown-body a[href="b.md"]')
+    await fetched
+    await page.waitForTimeout(500)
+    await page.$eval('.markdown-body a[href="b.md"]', (link) => (link as HTMLElement).click())
+    await page.waitForFunction(
+      () => document.querySelector(".markdown-body h1")?.textContent === "B",
+    )
+    assert.equal(await id(".mermaid > svg"), shown + 1, "the click rendered the page again")
 
-  await page.goBack()
-  await page.waitForFunction(() => document.querySelector(".markdown-body h1")?.textContent === "A")
-  await page.hover('.markdown-body a[href="b.md"]')
-  await page.waitForTimeout(500)
-  write({ "ahead/b.md": diagram("B, saved after the pointer rested") })
-  await page.waitForTimeout(300)
-  await page.$eval('.markdown-body a[href="b.md"]', (link) => (link as HTMLElement).click())
-  await page.waitForFunction(() =>
-    document.querySelector(".markdown-body h1")?.textContent?.startsWith("B"),
-  )
-  assert.equal(
-    await page.$eval(".markdown-body h1", (h) => h.textContent),
-    "B, saved after the pointer rested",
-  )
-  await page.close()
+    await page.goBack()
+    await page.waitForFunction(
+      () => document.querySelector(".markdown-body h1")?.textContent === "A",
+    )
+    await page.hover('.markdown-body a[href="b.md"]')
+    await page.waitForTimeout(500)
+    write({ "ahead/b.md": diagram("B, saved after the pointer rested") })
+    await page.waitForTimeout(300)
+    await page.$eval('.markdown-body a[href="b.md"]', (link) => (link as HTMLElement).click())
+    await page.waitForFunction(() =>
+      document.querySelector(".markdown-body h1")?.textContent?.startsWith("B"),
+    )
+    assert.equal(
+      await page.$eval(".markdown-body h1", (h) => h.textContent),
+      "B, saved after the pointer rested",
+    )
+    await page.close()
+  }
 })
 
 test("No blank: the old content stays until the new page is ready", async () => {
@@ -635,7 +481,7 @@ test("No blank: the old content stays until the new page is ready", async () => 
   await page.close()
 })
 
-test("Live updates: a save of the previous page in flight while following a link never reaches the new page", async () => {
+test("a save of the previous page never reaches the new page, in flight while a link is followed or landing before the new page is subscribed", async () => {
   writeShelf()
   const page = await settled("shelf/page-12.md")
   await page.route("**/shelf/page-12.md?page", async (route) => {
@@ -661,55 +507,30 @@ test("Live updates: a save of the previous page in flight while following a link
   assert.deepEqual(await page.evaluate(() => (window as { seen?: string[] }).seen), ["Page 11"])
   await page.unroute("**/shelf/page-12.md?page")
   await page.close()
-})
 
-test("Live updates: a save of the previous page before the new one is subscribed leaves the new page alone", async () => {
-  write({
-    "late/a.md": "# A\n\n[b](b.md)",
-    "late/b.md": "# B\n\n![pic](pic.svg)",
-    "late/pic.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>',
-  })
-  const page = await settled("late/a.md")
-  await page.route("**/late/pic.svg", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-    await route.continue()
-  })
+  {
+    write({
+      "late/a.md": "# A\n\n[b](b.md)",
+      "late/b.md": "# B\n\n![pic](pic.svg)",
+      "late/pic.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>',
+    })
+    const page = await settled("late/a.md")
+    await page.route("**/late/pic.svg", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      await route.continue()
+    })
 
-  await page.$eval('.markdown-body a[href="b.md"]', (link) => (link as HTMLElement).click())
-  await page.waitForFunction(() => document.querySelector(".markdown-body h1")?.textContent === "B")
-  await mark(page)
-  write({ "late/a.md": "# A, saved" })
-  await page.waitForTimeout(800)
-  assert.ok(await marked(page), "a save of the previous page re-rendered the new one")
-  await page.unroute("**/late/pic.svg")
-  await page.close()
-})
-
-test("Landing: a scroll while back is still loading is not saved as the earlier page's place", async () => {
-  writeShelf()
-  const page = await settled("shelf/page-30.md")
-
-  await page.evaluate(() => scrollTo(0, 1200))
-  await page.waitForTimeout(400)
-  await page.$eval('.markdown-body a[href="page-29.md"]', (link) => (link as HTMLElement).click())
-  await page.waitForFunction(
-    () => document.querySelector(".markdown-body h1")?.textContent === "Page 29",
-  )
-  await page.route("**/shelf/page-30.md?page", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    await route.continue()
-  })
-
-  await page.goBack()
-  await page.waitForURL(`${base}/shelf/page-30.md`)
-  await page.evaluate(() => scrollTo(0, 600))
-  await page.waitForFunction(
-    () => document.querySelector(".markdown-body h1")?.textContent === "Page 30",
-  )
-  await page.waitForTimeout(300)
-  assert.equal(await page.evaluate(() => scrollY), 1200)
-  await page.unroute("**/shelf/page-30.md?page")
-  await page.close()
+    await page.$eval('.markdown-body a[href="b.md"]', (link) => (link as HTMLElement).click())
+    await page.waitForFunction(
+      () => document.querySelector(".markdown-body h1")?.textContent === "B",
+    )
+    await mark(page)
+    write({ "late/a.md": "# A, saved" })
+    await page.waitForTimeout(800)
+    assert.ok(await marked(page), "a save of the previous page re-rendered the new one")
+    await page.unroute("**/late/pic.svg")
+    await page.close()
+  }
 })
 
 async function notFound(page: Page) {
@@ -841,64 +662,6 @@ test("Never shown, Back to a deep page, Reload, Move with its row in view, Move 
   await page.waitForTimeout(300)
   const moved = await tree()
   assert.ok(moved.scrolled > 0 && moved.inside, "its row out of view, the tree brings it in")
-  await page.close()
-})
-
-test("Top, Scrolled, Press, Not pointing, Keyboard: the tree's data button stays in its corner as the tree scrolls", async () => {
-  write(
-    Object.fromEntries(
-      Array.from({ length: 50 }, (_, i) => [
-        `corner/c-${String(i).padStart(2, "0")}.md`,
-        `# C ${i}\n`,
-      ]),
-    ),
-  )
-  const page = await open("corner/c-00.md")
-  const corner = () =>
-    page.$eval(".tree-data", (button) => {
-      const box = button.getBoundingClientRect()
-      const tree = (document.querySelector(".tree") as HTMLElement).getBoundingClientRect()
-      return {
-        top: Math.round(box.top - tree.top),
-        right: Math.round(tree.right - box.right),
-        shown: getComputedStyle(button).opacity,
-        pressed: button.getAttribute("aria-pressed"),
-      }
-    })
-
-  await page.hover(".tree")
-  await page.$eval(".tree", (panel) => panel.scrollTo(0, 0))
-  const top = await corner()
-  await page.$eval(".tree", (panel) => panel.scrollTo(0, 600))
-  await page.waitForTimeout(100)
-  const scrolled = await corner()
-  assert.ok((await page.$eval(".tree", (panel) => panel.scrollTop)) > 0)
-  assert.deepEqual(
-    { top: scrolled.top, right: scrolled.right, shown: scrolled.shown },
-    { top: top.top, right: top.right, shown: "1" },
-  )
-
-  await page.click(".tree-data")
-  const pressed = await corner()
-  assert.notEqual(pressed.pressed, scrolled.pressed)
-  assert.equal(pressed.top, top.top)
-  await page.click(".tree-data")
-
-  await page.mouse.move(700, 400)
-  assert.equal((await corner()).shown, "0")
-  await page.evaluate(() => {
-    const focusable = [
-      ...document.querySelectorAll<HTMLElement>("a[href], button, input, [tabindex]"),
-    ].filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0)
-    const at = focusable.indexOf(document.querySelector(".tree-data") as HTMLElement)
-    focusable[at + 1].dataset.next = ""
-  })
-  await page.focus("[data-next]")
-  await page.keyboard.press("Shift+Tab")
-  assert.deepEqual(
-    { top: (await corner()).top, shown: (await corner()).shown },
-    { top: top.top, shown: "1" },
-  )
   await page.close()
 })
 

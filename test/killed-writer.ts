@@ -1,6 +1,6 @@
 /**
- * A Folio that writes its saved views, killed the moment it is about to rename a written file into place,
- * or, told `in-place`, halfway through writing a document over in place.
+ * A Folio that writes its saved views, killed the moment it is about to rename its copy over a document, or,
+ * told `swapped`, just after, or told `edited`, just after another program wrote into the text swapped out.
  */
 
 import fs from "node:fs"
@@ -12,28 +12,32 @@ import { savedOf } from "../src/server/saved.ts"
 
 const [root, store, at] = process.argv.slice(2)
 const rename = fs.renameSync
-const writeFile = fs.writeFileSync
+const link = fs.linkSync
+let aside = ""
 
-fs.renameSync = (from, to) => {
-  if (at !== "in-place" && String(from).endsWith(".folio")) {
-    process.kill(process.pid, "SIGKILL")
-  }
+process.umask(0o022)
 
-  rename(from, to)
+fs.linkSync = (from, to) => {
+  aside = String(to)
+  link(from, to)
 }
 
-fs.writeFileSync = ((target: fs.PathOrFileDescriptor, bytes: Buffer, ...rest: unknown[]) => {
-  if (
-    at === "in-place" &&
-    typeof target === "number" &&
-    fs.readlinkSync(`/proc/self/fd/${target}`).endsWith(".md")
-  ) {
-    fs.writeSync(target, bytes, 0, Math.floor(bytes.length / 2), 0)
-    process.kill(process.pid, "SIGKILL")
+fs.renameSync = (from, to) => {
+  if (!String(from).endsWith(".folio") || String(from) === aside) {
+    rename(from, to)
+    return
   }
 
-  return (writeFile as (...all: unknown[]) => void)(target, bytes, ...rest)
-}) as typeof fs.writeFileSync
+  if (at !== undefined) {
+    rename(from, to)
+  }
+
+  if (at === "edited") {
+    fs.appendFileSync(aside, "Appended by another program.\n")
+  }
+
+  process.kill(process.pid, "SIGKILL")
+}
 
 const indexer = new Indexer(new URL("../src/server/index-worker.ts", import.meta.url))
 const model = new Model(root, store, indexer, () => {})

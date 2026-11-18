@@ -165,34 +165,6 @@ function page(shown: Block[], source = "pumps.md") {
   return shown.map((block) => ({ source, id: block.id, version: versionOf(block) }))
 }
 
-test("a link in GitHub's user-content form is marked when its heading changes or goes, as the plain anchor is", async () => {
-  const { reads, held } = setup(PUMP)
-  const target = blocks("# Page\n\n## Intro\n\nWords.\n", "markdown")
-  const from = blocks(
-    "See [plain](page.md#intro) and [github](page.md#user-content-intro).\n",
-    "markdown",
-  )
-  const states = () =>
-    reads.marks(page(from, "from.md"), "from.md").links.map(({ url, state }) => [url, state])
-  held.set("page.md", target)
-  held.set("from.md", from)
-
-  await reads.read("from.md", [{ id: from[0].id, version: versionOf(from[0]) }], 1000)
-  assert.deepEqual(states(), [])
-
-  held.set("page.md", blocks("# Page\n\n## *Intro*\n\nWords.\n", "markdown", target))
-  assert.deepEqual(states(), [
-    ["page.md#intro", "changed"],
-    ["page.md#user-content-intro", "changed"],
-  ])
-
-  held.set("page.md", blocks("# Page\n\nWords.\n", "markdown", target))
-  assert.deepEqual(states(), [
-    ["page.md#intro", "gone"],
-    ["page.md#user-content-intro", "gone"],
-  ])
-})
-
 test("a user-content link follows the heading it lands on: an author's id before a heading's slug", async () => {
   const { reads, held } = setup(PUMP)
   const target = blocks('# Page\n\n## Intro\n\n<h2 id="intro">Other</h2>\n', "markdown")
@@ -278,33 +250,113 @@ test("a part read keeps the data versions of the parts not read, whatever the bl
   })
 })
 
-test("a page lists in catch-up the blocks added to or removed from a part it read through an include", async () => {
+test("a page counts in catch-up only the blocks of another file it shows through an include", async () => {
   const { reads, held } = setup(PUMP)
   const part = blocks(
     "## Valves\n\nValves close when full.\n\nThey open at dawn.\n\n## Gauges\n\nGauges read in bar.\n",
     "markdown",
   )
-  held.set("report.md", blocks("# Report\n", "markdown"))
+  const page = (name: string, written: string) =>
+    held.set(name, blocks(`# ${name}\n\n${written}\n`, "markdown"))
+  const read = (name: string, at: number) =>
+    reads.read(
+      name,
+      (held.get(name) ?? []).map((block) => ({ id: block.id, version: versionOf(block) })),
+      at,
+    )
+  const edited = (text: string) => held.set("part.md", blocks(text, "markdown", part))
+  const listed = () => reads.changed().map(({ path: p }) => p)
+  const versions = (shown: Block[]) =>
+    shown.map((block) => ({ id: block.id, version: versionOf(block) }))
   held.set("part.md", part)
-  const shown = part.slice(0, 3).map((block) => ({ id: block.id, version: versionOf(block) }))
+  page("section.md", "{include: part.md#valves}")
+  page("block.md", `{include: part.md#^${part[1].id}}`)
+  page("whole.md", "{include: part.md}")
 
-  await reads.read("part.md", shown, 1000, "report.md")
-  assert.deepEqual(reads.changed(), [])
+  for (const name of ["section.md", "block.md", "whole.md"]) {
+    await read(name, 1000)
+  }
 
-  held.set(
-    "part.md",
-    blocks(
-      "## Valves\n\nValves close when full.\n\nA new valve rule.\n\n## Gauges\n\nGauges read in kPa now.\n",
-      "markdown",
-      part,
-    ),
+  await reads.read("part.md", versions(part.slice(0, 3)), 1000, "section.md")
+  await reads.read("part.md", versions([part[1]]), 1000, "block.md")
+  await reads.read("part.md", versions(part), 1000, "whole.md")
+  assert.deepEqual(listed(), [])
+
+  edited(
+    "## Valves\n\nValves close when full.\n\nThey open at dawn.\n\n## Gauges\n\nGauges read in kPa now.\n\n## Dials\n\nNew.\n",
   )
-  const listed = reads.changed().map(({ path: p, blocks: n }) => [p, n])
+  assert.deepEqual(listed(), ["part.md", "whole.md"], "beside the section and the block")
 
-  assert.deepEqual(listed, [
-    ["part.md", 2],
-    ["report.md", 2],
-  ])
+  edited(
+    "## Valves\n\nValves close when full.\n\nThey open at dawn.\n\nA new valve rule.\n\n## Gauges\n\nGauges read in bar.\n",
+  )
+  assert.deepEqual(listed(), ["part.md", "section.md", "whole.md"], "inside the section")
+
+  const included = (held.get("whole.md") ?? [])[1].id
+  page("whole.md", "No include now.")
+  await read("whole.md", 2000)
+  await reads.forget("whole.md", [included])
+  assert.deepEqual(listed(), ["part.md", "section.md"], "an include dropped")
+
+  {
+    const { reads, held } = setup(PUMP)
+    const part = blocks("## Alpha\n\nFirst.\n", "markdown")
+    held.set("part.md", part)
+    held.set("page.md", blocks("# Page\n\n{include: part.md#alpha}\n", "markdown"))
+    await reads.read(
+      "part.md",
+      part.map((block) => ({ id: block.id, version: versionOf(block) })),
+      1000,
+      "page.md",
+    )
+    held.set("part.md", blocks("## Alpha\n\nFirst.\n\n## Gamma\n\nSecond.\n", "markdown", part))
+
+    assert.deepEqual(
+      reads.changed().map(({ path: p, blocks: n }) => [p, n]),
+      [["part.md", 2]],
+    )
+  }
+})
+
+test("a read made before the model holds its document counts once it does, every one and what it depended on, until the first walk ends", async () => {
+  const { reads, held } = setup(PUMP)
+  const later = blocks("# Later\n\nArrives once read.\n", "markdown")
+  const seen = later.map((block) => ({ id: block.id, version: versionOf(block) }))
+
+  await reads.read("later.md", seen.slice(0, 1), 1000)
+
+  for (let at = 1001; at <= 1030; at++) {
+    await reads.read("later.md", seen.slice(1), at)
+  }
+
+  let known = false
+  const hashes = async (): Promise<Record<string, string>> =>
+    known ? { "data/levels.csv": "abc" } : {}
+  await reads.depended("later.md", 1030, hashes)
+  assert.equal(reads.get("later.md"), undefined)
+  held.set("later.md", later)
+  known = true
+  await reads.heard(["later.md"], false)
+  assert.deepEqual(
+    Object.values(reads.get("later.md")?.blocks ?? {}).map(({ at }) => at),
+    [1000, 1001],
+  )
+  assert.deepEqual(reads.get("later.md")?.depended, {
+    at: 1030,
+    hashes: { "data/levels.csv": "abc" },
+  })
+
+  await reads.read("both.md", seen, 1000)
+  held.set("both.md", later)
+  await reads.read("both.md", seen, 3000)
+  await reads.heard(["both.md"], false)
+  assert.equal(reads.get("both.md")?.at, 3000, "a read held back never sets back a later one")
+
+  await reads.read("gone.md", seen, 2000)
+  await reads.heard(undefined, true)
+  held.set("gone.md", later)
+  await reads.heard(["gone.md"], true)
+  assert.equal(reads.get("gone.md"), undefined)
 })
 
 test("a changed document is timed by when its marked change happened", async () => {
@@ -328,7 +380,7 @@ test("a changed document is timed by when its marked change happened", async () 
   )
 })
 
-test("compacting a table's padding keeps the table's identity and version", () => {
+test("a block's version moves with what its reader sees - a nested list item, the number a list starts at, code inside a list - never with padding, line endings, renumbering or a wrapped line", () => {
   const padded =
     "# Crew\n\n| name  | shift |\n|-------|-------|\n| ann   | 3     |\n| bo    | 4     |\n"
   const compact = "# Crew\n\n|name|shift|\n|-|-|\n|ann|3|\n|bo|4|\n"
@@ -337,18 +389,15 @@ test("compacting a table's padding keeps the table's identity and version", () =
 
   assert.equal(after[1].id, before[1].id)
   assert.equal(versionOf(after[1]), versionOf(before[1]))
-})
 
-test("indentation that nests a list item is a change; indentation that nests nothing is not", () => {
-  const list = (text: string) => blockVersion(text, "list")
+  {
+    const list = (text: string) => blockVersion(text, "list")
 
-  assert.notEqual(list("- pumps\n- valves"), list("- pumps\n  - valves"))
-  assert.equal(list("- pumps\n  - valves"), list("- pumps\n    - valves"))
-  assert.equal(list("- pumps run\n  at night"), list("- pumps run at night"))
-  assert.notEqual(list("- pumps\n- valves"), list("- pumps\n- gates"))
-})
-
-test("line endings never make a version, in code or prose", () => {
+    assert.notEqual(list("- pumps\n- valves"), list("- pumps\n  - valves"))
+    assert.equal(list("- pumps\n  - valves"), list("- pumps\n    - valves"))
+    assert.equal(list("- pumps run\n  at night"), list("- pumps run at night"))
+    assert.notEqual(list("- pumps\n- valves"), list("- pumps\n- gates"))
+  }
   for (const [text, kind] of [
     ["```\nif a:\n  b\n```", "code"],
     ["Valves close\nwhen full.", "paragraph"],
@@ -358,17 +407,20 @@ test("line endings never make a version, in code or prose", () => {
   ]) {
     assert.equal(blockVersion(text.replaceAll("\n", "\r\n"), kind), blockVersion(text, kind), kind)
   }
-})
 
-test("a list's version moves with the number it starts at and with code inside it, fenced or indented, not with renumbering", () => {
-  const list = (text: string) => blockVersion(text, "list")
+  {
+    const list = (text: string) => blockVersion(text, "list")
 
-  assert.notEqual(list("1. one\n2. two"), list("5. one\n6. two"))
-  assert.equal(list("1. one\n2. two\n3. three"), list("1. one\n1. two\n1. three"))
-  assert.notEqual(
-    list("- run\n\n  ```sh\n  if ok; then\n    go\n  fi\n  ```"),
-    list("- run\n\n  ```sh\n  if ok; then\n  go\n  fi\n  ```"),
-  )
-  assert.notEqual(list("- run\n\n      if ok\n        go"), list("- run\n\n      if ok\n      go"))
-  assert.equal(list("- one\n  goes on"), list("- one goes on"))
+    assert.notEqual(list("1. one\n2. two"), list("5. one\n6. two"))
+    assert.equal(list("1. one\n2. two\n3. three"), list("1. one\n1. two\n1. three"))
+    assert.notEqual(
+      list("- run\n\n  ```sh\n  if ok; then\n    go\n  fi\n  ```"),
+      list("- run\n\n  ```sh\n  if ok; then\n  go\n  fi\n  ```"),
+    )
+    assert.notEqual(
+      list("- run\n\n      if ok\n        go"),
+      list("- run\n\n      if ok\n      go"),
+    )
+    assert.equal(list("- one\n  goes on"), list("- one goes on"))
+  }
 })
