@@ -3,17 +3,17 @@
  * from each - and a document's fields as read from its text and its place, nothing written into it.
  */
 
-import path from "node:path"
-import { parseDocument, visit, type YAMLError } from "yaml"
-import { numberOf } from "../client/tableviews.ts"
-import { type Block, plainOf } from "./blocks.ts"
-import { type Glob, globOf, linkTarget } from "./files.ts"
+import path from 'node:path'
+import { parseDocument, visit, type YAMLError } from 'yaml'
+import { numberOf } from '../client/tableviews.ts'
+import { type Block, plainOf, titleHeading } from './blocks.ts'
+import { type Glob, globOf, linkTarget } from './files.ts'
 
-type Scalar = "text" | "number" | "date" | "link"
+type Scalar = 'text' | 'number' | 'date' | 'link'
 
 export interface FieldDefinition {
-  from: "frontmatter" | "label" | "section" | "folder" | "name"
-  type: Scalar | "list"
+  from: 'frontmatter' | 'label' | 'section' | 'folder' | 'name' | 'title'
+  type: Scalar | 'list'
   /** What a list holds. */
   of: Scalar
   /** The frontmatter key, the label or the section heading it is read from; the field's name by default. */
@@ -74,8 +74,8 @@ export interface Frontmatter {
   fault?: { line: number; what: string }
 }
 
-const SOURCES = ["frontmatter", "label", "section", "folder", "name"]
-const TYPES = ["text", "number", "date", "link", "list"]
+const SOURCES = ['frontmatter', 'label', 'section', 'folder', 'name', 'title']
+const TYPES = ['text', 'number', 'date', 'link', 'list']
 const DATE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
 const LINK = /^\[[^\]]*\]\(\s*<?([^)>\s]+)>?(?:\s+"[^"]*")?\s*\)$/
 const SPACE = /\s/
@@ -88,7 +88,7 @@ const EXTERNAL = /^[a-z][a-z\d+.-]*:|^\/\//i
 
 /** Read a declared kind, or say what is wrong with it. */
 export function kindDefinition(name: string, value: unknown): KindDefinition | string {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return `The kind ${name} is a map with where and fields.`
   }
 
@@ -104,20 +104,20 @@ export function kindDefinition(name: string, value: unknown): KindDefinition | s
     return `The kind ${name} names where its documents live: a path pattern, or a list of them.`
   }
 
-  if (fields === null || typeof fields !== "object" || Array.isArray(fields)) {
+  if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) {
     return `The fields of ${name} are a map of names.`
   }
 
   const definitions: Record<string, FieldDefinition> = {}
 
   for (const [field, definition] of Object.entries(fields)) {
-    if (field === "path") {
+    if (field === 'path') {
       return `${name}.path: path is the document's own column, so no field takes the name.`
     }
 
     const read = fieldDefinition(field, definition)
 
-    if (typeof read === "string") {
+    if (typeof read === 'string') {
       return `${name}.${field}: ${read}`
     }
 
@@ -129,9 +129,9 @@ export function kindDefinition(name: string, value: unknown): KindDefinition | s
 
 /** Path patterns as declared - one, or a list of them - or undefined when they are neither. */
 export function patternsOf(where: unknown): Glob[] | undefined {
-  const places = typeof where === "string" ? [where] : where
+  const places = typeof where === 'string' ? [where] : where
 
-  return Array.isArray(places) && places.length > 0 && places.every((at) => typeof at === "string")
+  return Array.isArray(places) && places.length > 0 && places.every(at => typeof at === 'string')
     ? places.map(globOf)
     : undefined
 }
@@ -143,7 +143,7 @@ export function within(where: Glob[], folder: string, urlPath: string): boolean 
       ? urlPath.slice(folder.length + 1)
       : undefined
     : urlPath
-  return inside !== undefined && where.some((pattern) => pattern.test(inside))
+  return inside !== undefined && where.some(pattern => pattern.test(inside))
 }
 
 /** Read a document's fields from its blocks and its place; ids a link names are left to resolve. */
@@ -163,16 +163,16 @@ export function readFields(
     }
 
     const { raw, line } = found
-    const text = typeof raw === "string" ? raw : JSON.stringify(raw)
+    const text = typeof raw === 'string' ? raw : JSON.stringify(raw)
     const misfit = (what: string) => read.problems.push({ line, what: `${name}: ${what}` })
     const plain = text.trim().toLowerCase()
 
-    if (definition.empty.some((blank) => blank.trim().toLowerCase() === plain)) {
-      read.fields[name] = { value: definition.type === "list" ? [] : null, text, line }
+    if (definition.empty.some(blank => blank.trim().toLowerCase() === plain)) {
+      read.fields[name] = { value: definition.type === 'list' ? [] : null, text, line }
       continue
     }
 
-    if (definition.type === "list" && definition.of === "link" && !Array.isArray(raw)) {
+    if (definition.type === 'list' && definition.of === 'link' && !Array.isArray(raw)) {
       read.fields[name] = {
         value: linksIn(urlPath, String(raw), name, line, definition, read),
         text,
@@ -181,7 +181,7 @@ export function readFields(
       continue
     }
 
-    if (definition.type === "list") {
+    if (definition.type === 'list') {
       const items = Array.isArray(raw) ? raw : itemsOf(String(raw))
       const values: unknown[] = []
 
@@ -230,14 +230,14 @@ export function readFields(
 
 /** Every reader of frontmatter reads it here, so a fault is listed exactly where fields are lost. */
 export function frontmatterOf(blocks: Block[]): Frontmatter | undefined {
-  const block = blocks.find((found) => found.kind === "frontmatter")
+  const block = blocks.find(found => found.kind === 'frontmatter')
 
   if (!block) {
     return undefined
   }
 
   const read = { block: block.id, line: block.lines[0] }
-  const body = block.text.replace(/^---[ \t]*\r?\n/, "").replace(/\r?\n---\s*$/, "")
+  const body = block.text.replace(/^---[ \t]*\r?\n/, '').replace(/\r?\n---\s*$/, '')
   const parsed = parseDocument(body)
   const notYaml = (line: number, reason: string) => ({
     ...read,
@@ -260,14 +260,14 @@ export function frontmatterOf(blocks: Block[]): Frontmatter | undefined {
     return read
   }
 
-  return typeof value === "object" && !Array.isArray(value)
+  return typeof value === 'object' && !Array.isArray(value)
     ? { ...read, value: value as Record<string, unknown> }
-    : { ...read, fault: { line: block.lines[0], what: "The frontmatter is not a map of keys" } }
+    : { ...read, fault: { line: block.lines[0], what: 'The frontmatter is not a map of keys' } }
 }
 
 /** A parser's message without the position it names, which is the parsed text's, not the file's. */
 export function yamlReason(error: YAMLError): string {
-  return error.message.split("\n")[0].replace(/ at line \d+, column \d+:?$/, "")
+  return error.message.split('\n')[0].replace(/ at line \d+, column \d+:?$/, '')
 }
 
 /** The line of an alias whose anchor is never set: it parses without an error and fails only once read. */
@@ -283,24 +283,24 @@ export function aliasLine(parsed: ReturnType<typeof parseDocument>, body: string
     },
   })
 
-  return body.slice(0, offset).split("\n").length
+  return body.slice(0, offset).split('\n').length
 }
 
 function fieldDefinition(field: string, value: unknown): FieldDefinition | string {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return "a field is a map naming where it is read from: from, and its type"
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return 'a field is a map naming where it is read from: from, and its type'
   }
 
   const {
     from,
-    type = "text",
-    of = "text",
+    type = 'text',
+    of = 'text',
     key,
     label,
     section,
     pattern,
     to,
-    by = "id",
+    by = 'id',
     empty = [],
     ...rest
   } = value as Record<string, unknown>
@@ -310,26 +310,26 @@ function fieldDefinition(field: string, value: unknown): FieldDefinition | strin
     return `no field option is named ${unknown}`
   }
 
-  if (typeof from !== "string" || !SOURCES.includes(from)) {
-    return `from is one of ${SOURCES.join(", ")}`
+  if (typeof from !== 'string' || !SOURCES.includes(from)) {
+    return `from is one of ${SOURCES.join(', ')}`
   }
 
-  if (typeof type !== "string" || !TYPES.includes(type)) {
-    return `type is one of ${TYPES.join(", ")}`
+  if (typeof type !== 'string' || !TYPES.includes(type)) {
+    return `type is one of ${TYPES.join(', ')}`
   }
 
-  if (typeof of !== "string" || !TYPES.includes(of) || of === "list") {
-    return "of is one of text, number, date and link"
+  if (typeof of !== 'string' || !TYPES.includes(of) || of === 'list') {
+    return 'of is one of text, number, date and link'
   }
 
-  if (to !== undefined && typeof to !== "string") {
-    return "to names a kind"
+  if (to !== undefined && typeof to !== 'string') {
+    return 'to names a kind'
   }
 
-  const blanks = typeof empty === "string" ? [empty] : empty
+  const blanks = typeof empty === 'string' ? [empty] : empty
 
-  if (!Array.isArray(blanks) || !blanks.every((blank) => typeof blank === "string")) {
-    return "empty is a text, or a list of texts, written for no value"
+  if (!(Array.isArray(blanks) && blanks.every(blank => typeof blank === 'string'))) {
+    return 'empty is a text, or a list of texts, written for no value'
   }
 
   if (pattern !== undefined) {
@@ -341,8 +341,8 @@ function fieldDefinition(field: string, value: unknown): FieldDefinition | strin
   }
 
   return {
-    from: from as FieldDefinition["from"],
-    type: type as FieldDefinition["type"],
+    from: from as FieldDefinition['from'],
+    type: type as FieldDefinition['type'],
     of: of as Scalar,
     key: String(key ?? label ?? section ?? field),
     ...(pattern !== undefined && { pattern: String(pattern) }),
@@ -352,7 +352,6 @@ function fieldDefinition(field: string, value: unknown): FieldDefinition | strin
   }
 }
 
-/** `**` crosses folders, `*` and `?` do not; unlike gitignore, `*.md` matches only the declaring folder. */
 function written(
   urlPath: string,
   blocks: Block[],
@@ -360,23 +359,27 @@ function written(
   definition: FieldDefinition,
 ): { raw: unknown; line: number } | undefined {
   switch (definition.from) {
-    case "frontmatter":
+    case 'frontmatter':
       return frontmatter?.value && Object.hasOwn(frontmatter.value, definition.key)
         ? { raw: frontmatter.value[definition.key], line: frontmatter.line }
         : undefined
-    case "label":
+    case 'label':
       return labelled(blocks, definition.key)
-    case "section":
+    case 'section':
       return sectionOf(blocks, definition.key)
-    case "folder": {
+    case 'folder': {
       const folder = path.posix.basename(path.posix.dirname(urlPath))
-      return folder === "." ? undefined : { raw: folder, line: 1 }
+      return folder === '.' ? undefined : { raw: folder, line: 1 }
+    }
+    case 'title': {
+      const heading = titleHeading(blocks)
+      return heading && { raw: heading.text, line: heading.line }
     }
     default: {
       const name = path.posix.basename(urlPath)
 
       if (definition.pattern === undefined) {
-        return { raw: name.replace(/\.[^.]*$/, ""), line: 1 }
+        return { raw: name.replace(/\.[^.]*$/, ''), line: 1 }
       }
 
       const match = new RegExp(definition.pattern).exec(name)
@@ -387,18 +390,18 @@ function written(
 
 /** `**Label:** value`, `**Label**: value` or `Label: value` opening any line of a paragraph or list item. */
 function labelled(blocks: Block[], label: string): { raw: string; line: number } | undefined {
-  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const pattern = new RegExp(
     `^\\s*(?:(?:[-*+]|\\d+[.)])\\s+)?(?:\\*\\*|__)?${escaped}(?:\\*\\*|__)?\\s*:\\s*(?:\\*\\*|__)?\\s*`,
-    "i",
+    'i',
   )
 
   for (const block of blocks) {
-    if (block.kind !== "paragraph" && block.kind !== "list") {
+    if (block.kind !== 'paragraph' && block.kind !== 'list') {
       continue
     }
 
-    for (const [index, line] of block.text.split("\n").entries()) {
+    for (const [index, line] of block.text.split('\n').entries()) {
       const match = pattern.exec(line)
       const raw = match && line.slice(match[0].length).trimEnd()
 
@@ -414,8 +417,8 @@ function labelled(blocks: Block[], label: string): { raw: string; line: number }
 /** A section runs from its heading to the next heading of the same or a higher level. */
 function sectionOf(blocks: Block[], heading: string): { raw: string; line: number } | undefined {
   const at = blocks.findIndex(
-    (block) =>
-      block.kind === "heading" && block.title?.trim().toLowerCase() === heading.toLowerCase(),
+    block =>
+      block.kind === 'heading' && block.title?.trim().toLowerCase() === heading.toLowerCase(),
   )
 
   if (at < 0) {
@@ -424,11 +427,11 @@ function sectionOf(blocks: Block[], heading: string): { raw: string; line: numbe
 
   const level = levelOf(blocks[at])
   const end = blocks.findIndex(
-    (block, index) => index > at && block.kind === "heading" && levelOf(block) <= level,
+    (block, index) => index > at && block.kind === 'heading' && levelOf(block) <= level,
   )
-  const body = blocks.slice(at + 1, end < 0 ? undefined : end).map((block) => block.text)
+  const body = blocks.slice(at + 1, end < 0 ? undefined : end).map(block => block.text)
 
-  return { raw: body.join("\n\n").trim(), line: blocks[at].lines[0] }
+  return { raw: body.join('\n\n').trim(), line: blocks[at].lines[0] }
 }
 
 function levelOf(heading: Block): number {
@@ -454,7 +457,7 @@ function linksIn(
   const { to, by } = definition
 
   if (
-    definition.empty.some((declared) => {
+    definition.empty.some(declared => {
       const blank = declared.trim().toLowerCase()
       return opening.startsWith(blank) && !/^[\p{L}\p{N}_]/u.test(opening.slice(blank.length))
     })
@@ -472,10 +475,10 @@ function linksIn(
     const group = items ? index : 0
 
     for (const link of links) {
-      const { value, id } = typed(urlPath, link, "link", definition)
-      const external = typeof value === "string" && EXTERNAL.test(value)
+      const { value, id } = typed(urlPath, link, 'link', definition)
+      const external = typeof value === 'string' && EXTERNAL.test(value)
 
-      if (to && (id !== undefined || typeof value === "string")) {
+      if (to && (id !== undefined || typeof value === 'string')) {
         read.references.push({
           field: name,
           item: values.length,
@@ -487,7 +490,7 @@ function linksIn(
           ...(external
             ? { external: value }
             : {
-                candidates: wordsOf(/^\[([^\]]*)\]/.exec(link)?.[1] ?? ""),
+                candidates: wordsOf(/^\[([^\]]*)\]/.exec(link)?.[1] ?? ''),
                 ...(id === undefined && { path: value as string }),
               }),
         })
@@ -498,11 +501,11 @@ function linksIn(
 
     const rest = spliced(piece, spans, false)
       .trim()
-      .replace(/(?<![.,;:])[.,;:]+$/, "")
+      .replace(/(?<![.,;:])[.,;:]+$/, '')
 
     if (!to) {
       if (links.length === 0) {
-        const value = typed(urlPath, piece, "link", definition)
+        const value = typed(urlPath, piece, 'link', definition)
 
         if (value.wrong) {
           read.problems.push({ line, what: `${name}: ${value.wrong}` })
@@ -530,9 +533,9 @@ function linksIn(
 }
 
 function listedIn(text: string): string[] | undefined {
-  const lines = text.split("\n")
+  const lines = text.split('\n')
 
-  if (!lines.some((written) => itemOf(written) !== undefined)) {
+  if (!lines.some(written => itemOf(written) !== undefined)) {
     return undefined
   }
 
@@ -556,34 +559,34 @@ function listedIn(text: string): string[] | undefined {
 }
 
 function wordsOf(text: string): string[] {
-  return (text.match(WORD) ?? []).map((word) => word.replace(/(?<![._-])[._-]+$/, ""))
+  return (text.match(WORD) ?? []).map(word => word.replace(/(?<![._-])[._-]+$/, ''))
 }
 
 /** A list written as list items, one a line, or else as one line of values set apart by commas. */
 function itemsOf(text: string): string[] {
-  const lines = text.split("\n").filter((line) => line.trim())
-  const items = lines.flatMap((line) => itemOf(line) ?? [])
+  const lines = text.split('\n').filter(line => line.trim())
+  const items = lines.flatMap(line => itemOf(line) ?? [])
 
   return (items.length === lines.length && items.length > 0 ? items : outsideLinks(text))
-    .map((item) => item.trim())
+    .map(item => item.trim())
     .filter(Boolean)
 }
 
 /** Split at each comma outside a link: its next bracket is no `]` and its next parenthesis no `)`. */
 function outsideLinks(text: string): string[] {
   const pieces: string[] = []
-  let bracket = ""
-  let parenthesis = ""
+  let bracket = ''
+  let parenthesis = ''
   let end = text.length
 
   for (let at = text.length - 1; at >= 0; at--) {
     const char = text[at]
 
-    if (char === "[" || char === "]") {
+    if (char === '[' || char === ']') {
       bracket = char
-    } else if (char === "(" || char === ")") {
+    } else if (char === '(' || char === ')') {
       parenthesis = char
-    } else if (char === "," && bracket !== "]" && parenthesis !== ")") {
+    } else if (char === ',' && bracket !== ']' && parenthesis !== ')') {
       pieces.push(text.slice(at + 1, end))
       end = at
     }
@@ -613,9 +616,9 @@ interface Span {
  */
 function spansOf(text: string, tags: boolean): Span[] {
   const spans: Span[] = []
-  const lastClose = tags ? text.lastIndexOf(">") : -1
-  let bracket = text.indexOf("[")
-  let angle = tags ? text.indexOf("<") : -1
+  const lastClose = tags ? text.lastIndexOf('>') : -1
+  let bracket = text.indexOf('[')
+  let angle = tags ? text.indexOf('<') : -1
   let failedUntil = 0
 
   while (bracket >= 0 || angle >= 0) {
@@ -624,21 +627,21 @@ function spansOf(text: string, tags: boolean): Span[] {
     let end = -1
 
     if (link) {
-      const close = text.indexOf("]", bracket + 1)
+      const close = text.indexOf(']', bracket + 1)
 
       if (close < 0) {
         bracket = -1
         continue
       }
 
-      if (text[close + 1] === "(" && close + 2 >= failedUntil) {
+      if (text[close + 1] === '(' && close + 2 >= failedUntil) {
         const read = destination(text, close + 2)
         end = read.end
         failedUntil = read.addressEnd
       }
 
       if (end < 0) {
-        bracket = text.indexOf("[", close + 1)
+        bracket = text.indexOf('[', close + 1)
         continue
       }
     } else {
@@ -650,14 +653,14 @@ function spansOf(text: string, tags: boolean): Span[] {
       end = tagEnd(text, angle)
 
       if (end < 0) {
-        angle = text.indexOf("<", angle + 1)
+        angle = text.indexOf('<', angle + 1)
         continue
       }
     }
 
     spans.push({ start, end, link })
-    bracket = bracket >= 0 && bracket < end ? text.indexOf("[", end) : bracket
-    angle = angle >= 0 && angle < end ? text.indexOf("<", end) : angle
+    bracket = bracket >= 0 && bracket < end ? text.indexOf('[', end) : bracket
+    angle = angle >= 0 && angle < end ? text.indexOf('<', end) : angle
   }
 
   return spans
@@ -674,7 +677,7 @@ function destination(text: string, at: number): { end: number; addressEnd: numbe
     start++
   }
 
-  const bare = text[start] === "<" && start + 1 < text.length && !ends(text[start + 1])
+  const bare = text[start] === '<' && start + 1 < text.length && !ends(text[start + 1])
   let addressEnd = bare ? start + 1 : start
 
   while (addressEnd < text.length && !ends(text[addressEnd])) {
@@ -685,7 +688,7 @@ function destination(text: string, at: number): { end: number; addressEnd: numbe
     return { end: -1, addressEnd }
   }
 
-  const after = text[addressEnd] === ">" ? addressEnd + 1 : addressEnd
+  const after = text[addressEnd] === '>' ? addressEnd + 1 : addressEnd
   let title = after
 
   while (title < text.length && SPACE.test(text[title])) {
@@ -711,18 +714,18 @@ function closingAfter(text: string, at: number): number {
     close++
   }
 
-  return text[close] === ")" ? close + 1 : -1
+  return text[close] === ')' ? close + 1 : -1
 }
 
 function ends(char: string): boolean {
-  return char === ")" || char === ">" || SPACE.test(char)
+  return char === ')' || char === '>' || SPACE.test(char)
 }
 
 /** Where `<\/?[a-z][a-z\d-]*(?:\s[^>]*)?\/?>`, case-insensitive, matching from `at` ends, or -1. */
 function tagEnd(text: string, at: number): number {
-  let name = text[at + 1] === "/" ? at + 2 : at + 1
+  let name = text[at + 1] === '/' ? at + 2 : at + 1
 
-  if (!NAME_START.test(text[name] ?? "")) {
+  if (!NAME_START.test(text[name] ?? '')) {
     return -1
   }
 
@@ -730,21 +733,21 @@ function tagEnd(text: string, at: number): number {
     name++
   } while (name < text.length && NAME.test(text[name]))
 
-  if (SPACE.test(text[name] ?? "")) {
-    const close = text.indexOf(">", name)
+  if (SPACE.test(text[name] ?? '')) {
+    const close = text.indexOf('>', name)
     return close < 0 ? -1 : close + 1
   }
 
-  const close = text[name] === "/" ? name + 1 : name
-  return text[close] === ">" ? close + 1 : -1
+  const close = text[name] === '/' ? name + 1 : name
+  return text[close] === '>' ? close + 1 : -1
 }
 
 function spliced(text: string, spans: Span[], keepLinks: boolean): string {
-  let written = ""
+  let written = ''
   let at = 0
 
   for (const { start, end, link } of spans) {
-    written += text.slice(at, start) + (link && keepLinks ? text.slice(start, end) : " ")
+    written += text.slice(at, start) + (link && keepLinks ? text.slice(start, end) : ' ')
     at = end
   }
 
@@ -757,22 +760,22 @@ function typed(
   type: Scalar,
   definition: FieldDefinition,
 ): { value: unknown; wrong?: string; id?: string } {
-  const text = typeof raw === "string" ? raw.trim() : raw
+  const text = typeof raw === 'string' ? raw.trim() : raw
 
   switch (type) {
-    case "number": {
-      const number = typeof text === "number" ? text : numberOf(String(text))
+    case 'number': {
+      const number = typeof text === 'number' ? text : numberOf(String(text))
       return number === undefined
         ? { value: null, wrong: `${String(text)} is not a number` }
         : { value: number }
     }
-    case "date": {
+    case 'date': {
       const date = text instanceof Date ? text.toISOString() : String(text)
       return DATE.test(date) && realDay(date)
         ? { value: date }
         : { value: null, wrong: `${date} is not a date` }
     }
-    case "link": {
+    case 'link': {
       const written = String(text)
       const address =
         LINK.exec(written)?.[1] ?? (!definition.to && EXTERNAL.test(written) ? written : undefined)
@@ -793,9 +796,9 @@ function typed(
     default:
       return {
         value:
-          typeof text !== "string"
+          typeof text !== 'string'
             ? JSON.stringify(text)
-            : definition.from === "label" || definition.from === "section"
+            : definition.from === 'label' || definition.from === 'section'
               ? plainOf(text)
               : text,
       }
@@ -804,7 +807,7 @@ function typed(
 
 /** Date.parse rolls a day past its month's end into the next month instead of refusing it. */
 function realDay(date: string): boolean {
-  const [year, month, day] = date.slice(0, 10).split("-").map(Number)
+  const [year, month, day] = date.slice(0, 10).split('-').map(Number)
   const parsed = new Date(Date.UTC(year, month - 1, day))
   return (
     parsed.getUTCMonth() === month - 1 &&

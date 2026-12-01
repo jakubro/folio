@@ -1,6 +1,8 @@
-import assert from "node:assert/strict"
-import { test } from "node:test"
-import { failure, guarded, within } from "../src/server/failures.ts"
+/** Unexpected failures: the fixed answer naming the failing part. */
+
+import assert from 'node:assert/strict'
+import { test } from 'vitest'
+import { failure, guarded, within } from '../src/server/failures.ts'
 
 const WHERE =
   "failed while answering this request. The reason is in Folio's log, in the terminal running it.\n"
@@ -25,22 +27,22 @@ test("a failure is named by the innermost part it escaped, thrown or rejected; a
       return error
     }
   }
-  const gauge = guarded("data engine", new Gauge())
+  const gauge = guarded('data engine', new Gauge())
 
   assert.equal(gauge.read(), 7)
   assert.equal(
-    failure(caught(() => within("health", () => within("history", () => gauge.break())))),
+    failure(caught(() => within('health', () => within('history', () => gauge.break())))),
     `Folio's data engine ${WHERE}`,
   )
   const rejected = failure(
-    await within("needs", () =>
-      within("read record", () => Promise.reject(new Error("record locked"))),
+    await within('needs', () =>
+      within('read record', () => Promise.reject(new Error('record locked'))),
     ).catch((error: unknown) => error),
   )
   const thrown = failure(
     caught(() =>
-      within("declarations", () => {
-        throw "a plain string"
+      within('declarations', () => {
+        throw 'a plain string'
       }),
     ),
   )

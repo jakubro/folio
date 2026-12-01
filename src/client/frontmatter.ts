@@ -1,8 +1,8 @@
 /** A page's YAML frontmatter as a key/value table at its end, or as the YAML itself when unreadable. */
 
-import type { Element, ElementContent, Properties } from "hast"
-import { isMap, isScalar, isSeq, type Node, parseDocument, Scalar, visit, type YAMLMap } from "yaml"
-import { SCHEMA } from "./schema.ts"
+import type { Element, ElementContent, Properties } from 'hast'
+import { isMap, isScalar, isSeq, type Node, parseDocument, Scalar, visit, type YAMLMap } from 'yaml'
+import { SCHEMA } from './schema.ts'
 
 export interface FrontmatterLink {
   url: string
@@ -44,7 +44,7 @@ export function frontmatter(yaml: string): Element | undefined {
   }
 
   // The failsafe schema keeps every scalar as the text it was written as: 1.10 stays 1.10, ~ stays ~.
-  const document = parseDocument(yaml, { schema: "failsafe" })
+  const document = parseDocument(yaml, { schema: 'failsafe' })
   const map = document.contents
 
   if (document.errors.length > 0 || !isMap(map)) {
@@ -56,7 +56,7 @@ export function frontmatter(yaml: string): Element | undefined {
 
 /** In file order; none when the frontmatter is not a readable map. */
 export function linksOf(yaml: string): FrontmatterLink[] {
-  const document = parseDocument(yaml, { schema: "failsafe" })
+  const document = parseDocument(yaml, { schema: 'failsafe' })
   const map = document.contents
 
   if (document.errors.length > 0 || !isMap(map)) {
@@ -88,13 +88,13 @@ export function linksOf(yaml: string): FrontmatterLink[] {
 
 function rowsOf(yaml: string, map: YAMLMap): Element {
   const rows = map.items.map(({ key, value }) =>
-    element("tr", [
-      element("th", [{ type: "text", value: scalarText(yaml, key) }]),
-      element("td", shown(yaml, value)),
+    element('tr', [
+      element('th', [{ type: 'text', value: scalarText(yaml, key) }]),
+      element('td', shown(yaml, value)),
     ]),
   )
 
-  return element("table", [element("tbody", rows)], { className: ["frontmatter"] })
+  return element('table', [element('tbody', rows)], { className: ['frontmatter'] })
 }
 
 function shown(yaml: string, value: unknown): ElementContent[] {
@@ -107,8 +107,8 @@ function shown(yaml: string, value: unknown): ElementContent[] {
       ? [entriesOf(yaml, value.items as YAMLMap[])]
       : [
           element(
-            "ul",
-            value.items.map((item) => element("li", shown(yaml, item))),
+            'ul',
+            value.items.map(item => element('li', shown(yaml, item))),
           ),
         ]
   }
@@ -118,28 +118,28 @@ function shown(yaml: string, value: unknown): ElementContent[] {
 
 function entriesOf(yaml: string, entries: YAMLMap[]): Element {
   const keys = [
-    ...new Set(entries.flatMap((entry) => entry.items.map(({ key }) => scalarText(yaml, key)))),
+    ...new Set(entries.flatMap(entry => entry.items.map(({ key }) => scalarText(yaml, key)))),
   ]
-  const rows = entries.map((entry) => {
+  const rows = entries.map(entry => {
     const values = new Map(entry.items.map(({ key, value }) => [scalarText(yaml, key), value]))
     return element(
-      "tr",
-      keys.map((key) => element("td", values.has(key) ? shown(yaml, values.get(key)) : [])),
+      'tr',
+      keys.map(key => element('td', values.has(key) ? shown(yaml, values.get(key)) : [])),
     )
   })
 
   return element(
-    "table",
+    'table',
     [
-      element("thead", [
+      element('thead', [
         element(
-          "tr",
-          keys.map((key) => element("th", [{ type: "text", value: key }])),
+          'tr',
+          keys.map(key => element('th', [{ type: 'text', value: key }])),
         ),
       ]),
-      element("tbody", rows),
+      element('tbody', rows),
     ],
-    { className: ["frontmatter"] },
+    { className: ['frontmatter'] },
   )
 }
 
@@ -149,17 +149,17 @@ function placed(yaml: string, node: Node): Placed[] {
 
   visit(node, {
     Collection(at) {
-      return at === "key" ? visit.SKIP : undefined
+      return at === 'key' ? visit.SKIP : undefined
     },
     Scalar(at, scalar) {
-      if (at === "key") {
+      if (at === 'key') {
         return
       }
 
-      const text = String(scalar.value ?? "")
+      const text = String(scalar.value ?? '')
       const [start, end] = scalar.range ?? [0, 0]
       // A block scalar's header line may hold a comment.
-      const header = BLOCK.has(scalar.type) ? yaml.indexOf("\n", start) : -1
+      const header = BLOCK.has(scalar.type) ? yaml.indexOf('\n', start) : -1
       const from = header < 0 || header > end ? start : header + 1
       const read = linksIn(text)
       const written = linksIn(yaml.slice(from, end))
@@ -236,17 +236,17 @@ function withLinks(text: string): ElementContent[] {
     }
 
     if (found.start > at) {
-      pieces.push({ type: "text", value: text.slice(at, found.start) })
+      pieces.push({ type: 'text', value: text.slice(at, found.start) })
     }
 
     pieces.push(
-      element("a", [{ type: "text", value: found.text || found.url }], { href: found.url }),
+      element('a', [{ type: 'text', value: found.text || found.url }], { href: found.url }),
     )
     at = found.end
   }
 
   if (at < text.length || pieces.length === 0) {
-    pieces.push({ type: "text", value: text.slice(at) })
+    pieces.push({ type: 'text', value: text.slice(at) })
   }
 
   return pieces
@@ -255,7 +255,7 @@ function withLinks(text: string): ElementContent[] {
 function linksIn(text: string): Found[] {
   const code = codeSpans(text)
 
-  return [...text.matchAll(LINK)].flatMap((match) => {
+  return [...text.matchAll(LINK)].flatMap(match => {
     const url = match[2] ?? match[3]
     const inCode = code.some(([from, to]) => from <= match.index && match.index < to)
 
@@ -283,7 +283,7 @@ function codeSpans(text: string): [number, number][] {
 }
 
 function plain(text: string): string {
-  let shown = ""
+  let shown = ''
   let at = 0
 
   for (const found of linksIn(text)) {
@@ -296,9 +296,9 @@ function plain(text: string): string {
 
 /** Whether sanitizing would keep the address; a link it would refuse stays its markdown. */
 function allowed(url: string): boolean {
-  const colon = url.indexOf(":")
-  const earlier = [url.indexOf("?"), url.indexOf("#"), url.indexOf("/")].some(
-    (at) => at > -1 && at < colon,
+  const colon = url.indexOf(':')
+  const earlier = [url.indexOf('?'), url.indexOf('#'), url.indexOf('/')].some(
+    at => at > -1 && at < colon,
   )
 
   return colon < 0 || earlier || (SCHEMA.protocols?.href ?? []).includes(url.slice(0, colon))
@@ -306,37 +306,37 @@ function allowed(url: string): boolean {
 
 function scalarText(yaml: string, node: unknown): string {
   if (node === null) {
-    return ""
+    return ''
   }
 
-  return isScalar(node) ? String(node.value ?? "") : asWritten(yaml, node as Node)
+  return isScalar(node) ? String(node.value ?? '') : asWritten(yaml, node as Node)
 }
 
 function asWritten(yaml: string, node: Node): string {
   const [start, end] = node.range ?? [0, 0]
-  const lineStart = yaml.lastIndexOf("\n", start - 1) + 1
+  const lineStart = yaml.lastIndexOf('\n', start - 1) + 1
   const onOwnLine = !yaml.slice(lineStart, start).trim()
   const lines = yaml
     .slice(onOwnLine ? lineStart : start, end)
     .trimEnd()
-    .split("\n")
+    .split('\n')
   const indent = Math.min(
-    ...lines.filter((line) => line.trim()).map((line) => line.length - line.trimStart().length),
+    ...lines.filter(line => line.trim()).map(line => line.length - line.trimStart().length),
   )
 
-  return lines.map((line) => line.slice(indent)).join("\n")
+  return lines.map(line => line.slice(indent)).join('\n')
 }
 
 function code(text: string): Element {
-  return element("pre", [
-    element("code", [{ type: "text", value: text }], { className: ["language-yaml"] }),
+  return element('pre', [
+    element('code', [{ type: 'text', value: text }], { className: ['language-yaml'] }),
   ])
 }
 
 function element(
   tagName: string,
-  children: Element["children"],
+  children: Element['children'],
   properties: Properties = {},
 ): Element {
-  return { type: "element", tagName, properties, children }
+  return { type: 'element', tagName, properties, children }
 }

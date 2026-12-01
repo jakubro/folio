@@ -1,10 +1,10 @@
 /** ASCII STL fences drawn as 3D models to turn by dragging and zoom with buttons, or the wheel full-window. */
 
-import * as THREE from "three"
-import { OrbitControls } from "three/addons/controls/OrbitControls.js"
-import { STLLoader } from "three/addons/loaders/STLLoader.js"
-import { button, ICONS } from "./icons.ts"
-import type { Live } from "./zoom.ts"
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { STLLoader } from 'three/addons/loaders/STLLoader.js'
+import { button, ICONS } from './icons.ts'
+import type { Live } from './zoom.ts'
 
 const ZOOM_STEP = 0.8
 const FIELD_OF_VIEW = 40
@@ -20,42 +20,42 @@ export function modelOf(source: string, owner: Document): { figure: HTMLElement;
   try {
     geometry = new STLLoader().parse(source.slice(source.search(/\bsolid\b/)))
   } catch {
-    throw new Error("the model has no facets")
+    throw new Error('the model has no facets')
   }
 
-  if (!geometry.getAttribute("position")?.count) {
-    throw new Error("the model has no facets")
+  if (!geometry.getAttribute('position')?.count) {
+    throw new Error('the model has no facets')
   }
 
-  const figure = owner.createElement("div")
-  const canvas = figure.appendChild(owner.createElement("div"))
-  const controls = figure.appendChild(owner.createElement("div"))
-  const zoomIn = button(ICONS.zoomIn, "Zoom in")
-  const zoomOut = button(ICONS.zoomOut, "Zoom out")
-  const reset = button(ICONS.reset, "Reset view")
+  const figure = owner.createElement('div')
+  const canvas = figure.appendChild(owner.createElement('div'))
+  const controls = figure.appendChild(owner.createElement('div'))
+  const zoomIn = button(ICONS.zoomIn, 'Zoom in')
+  const zoomOut = button(ICONS.zoomOut, 'Zoom out')
+  const reset = button(ICONS.reset, 'Reset view')
   let view: ReturnType<typeof draw> | undefined
   let full = false
-  const shown = new IntersectionObserver((entries) => {
-    if (entries.some((entry) => entry.isIntersecting)) {
+  const shown = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) {
       shown.disconnect()
       const drawn = draw(canvas, geometry, full)
       view = drawn
-      zoomIn.addEventListener("click", () => drawn.zoom(ZOOM_STEP))
-      zoomOut.addEventListener("click", () => drawn.zoom(1 / ZOOM_STEP))
-      reset.addEventListener("click", () => drawn.reset())
+      zoomIn.addEventListener('click', () => drawn.zoom(ZOOM_STEP))
+      zoomOut.addEventListener('click', () => drawn.zoom(1 / ZOOM_STEP))
+      reset.addEventListener('click', () => drawn.reset())
     }
   })
 
-  figure.className = "stl-model"
-  canvas.className = "stl-canvas"
-  controls.className = "stl-controls"
+  figure.className = 'stl-model'
+  canvas.className = 'stl-canvas'
+  controls.className = 'stl-controls'
   controls.append(zoomIn, zoomOut, reset)
   shown.observe(canvas)
   return {
     figure,
     live: {
       parts: [canvas, controls],
-      moved: (intoViewer) => {
+      moved: intoViewer => {
         full = intoViewer
         view?.wheel(intoViewer)
       },
@@ -90,7 +90,7 @@ function draw(
 
   geometry.computeVertexNormals()
   geometry.computeBoundingSphere()
-  scene.background = new THREE.Color(styles.getPropertyValue("--subtle").trim() || "#f6f8fa")
+  scene.background = new THREE.Color(styles.getPropertyValue('--subtle').trim() || '#f6f8fa')
   scene.add(new THREE.Mesh(geometry, material))
   scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.2))
   light.position.set(1, 1, 2)
@@ -108,7 +108,7 @@ function draw(
   controls.enableZoom = wheel
   controls.update()
   controls.saveState()
-  controls.addEventListener("change", render)
+  controls.addEventListener('change', render)
   host.append(renderer.domElement)
   resizing.observe(host)
   resize()
@@ -127,12 +127,12 @@ function draw(
   })
 
   return {
-    zoom: (factor) => {
+    zoom: factor => {
       camera.position.sub(controls.target).multiplyScalar(factor).add(controls.target)
       controls.update()
     },
     reset: () => controls.reset(),
-    wheel: (on) => {
+    wheel: on => {
       controls.enableZoom = on
     },
   }

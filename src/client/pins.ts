@@ -2,7 +2,7 @@
 
 type ViewTimelineConstructor = new (options: {
   subject: Element
-  axis: "block"
+  axis: 'block'
   inset: string
 }) => AnimationTimeline
 
@@ -24,7 +24,7 @@ export function pinHeaders(root: ParentNode): void {
   }
 
   if (!observer) {
-    observer = new ResizeObserver((entries) => {
+    observer = new ResizeObserver(entries => {
       const page = entries.some(({ target }) => target === document.documentElement)
 
       for (const table of page
@@ -44,7 +44,7 @@ export function pinHeaders(root: ParentNode): void {
     }
   }
 
-  for (const table of root.querySelectorAll("table")) {
+  for (const table of root.querySelectorAll('table')) {
     if (pinnable(table) && !observed.has(table)) {
       observed.add(table)
       observer.observe(table)
@@ -73,7 +73,7 @@ function measure(table: HTMLTableElement): void {
   const pin = pinOf(table)
   const bodies = [...table.tBodies]
 
-  if (!head || !pin) {
+  if (!(head && pin)) {
     return
   }
 
@@ -96,24 +96,24 @@ function measure(table: HTMLTableElement): void {
   const [from, to] = [(start + shift) / height, (start + shift + span) / height]
   const gap = gapOf(table)
   const moved = [
-    { offset: from, transform: "none" },
+    { offset: from, transform: 'none' },
     { offset: to, transform: `translateY(${span}px)` },
   ]
 
   setKeyframes(pin.header, moved)
   // Lifted over the rows only while pinned: a positioned header draws its text differently at rest.
   setKeyframes(pin.shade, [
-    { offset: from, "--pinned": "0", "--pin-content": '""', position: "static", zIndex: "auto" },
+    { offset: from, '--pinned': '0', '--pin-content': '""', position: 'static', zIndex: 'auto' },
     {
       offset: Math.min(1, from + Math.max(1, gap) / height),
-      "--pinned": "1",
-      "--pin-content": '""',
-      position: "relative",
-      zIndex: "1",
+      '--pinned': '1',
+      '--pin-content': '""',
+      position: 'relative',
+      zIndex: '1',
     },
   ])
 
-  for (const { animation } of [...followers.values()].filter((one) => one.table === table)) {
+  for (const { animation } of [...followers.values()].filter(one => one.table === table)) {
     setKeyframes(animation, moved)
   }
 }
@@ -123,11 +123,11 @@ function pinOf(table: HTMLTableElement): Pin | undefined {
   let pin = PINS.get(table)
 
   if (!pin && head && ViewTimeline && pinnable(table)) {
-    const bar = document.querySelector<HTMLElement>(".bar")
+    const bar = document.querySelector<HTMLElement>('.bar')
     // The range starts a pixel past the line, where a header resting off the pixel grid pins.
     const timeline = new ViewTimeline({
       subject: table,
-      axis: "block",
+      axis: 'block',
       inset: `${(bar?.offsetHeight ?? 0) + gapOf(table) + 1}px auto`,
     })
     pin = { timeline, header: animate(head, timeline), shade: animate(head, timeline) }
@@ -144,20 +144,20 @@ function pinOf(table: HTMLTableElement): Pin | undefined {
 
 /** A table inside another scrolls with the outer table's sideways box, which never scrolls down. */
 function pinnable(table: HTMLTableElement): boolean {
-  return Boolean(table.tHead?.rows.length) && !table.parentElement?.closest("table")
+  return Boolean(table.tHead?.rows.length) && !table.parentElement?.closest('table')
 }
 
 function gapOf(table: HTMLTableElement): number {
-  return Number.parseFloat(getComputedStyle(table).getPropertyValue("--pin-gap")) || 0
+  return Number.parseFloat(getComputedStyle(table).getPropertyValue('--pin-gap')) || 0
 }
 
 function animate(element: HTMLElement, timeline: AnimationTimeline): Animation {
   return element.animate([], {
     timeline,
-    fill: "both",
-    easing: "linear",
-    rangeStart: "exit-crossing 0%",
-    rangeEnd: "exit-crossing 100%",
+    fill: 'both',
+    easing: 'linear',
+    rangeStart: 'exit-crossing 0%',
+    rangeEnd: 'exit-crossing 100%',
   } as KeyframeAnimationOptions)
 }
 

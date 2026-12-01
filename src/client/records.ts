@@ -1,6 +1,6 @@
 /** Records drawn to be read: tables wherever they sit, nested values inline, a row opened into its record. */
 
-import type { Grid } from "../server/data.ts"
+import type { Grid } from '../server/data.ts'
 
 export type Row = Record<string, unknown>
 
@@ -88,17 +88,17 @@ export function kept(found: Collection, test: (row: Row) => boolean): Collection
 export function mixed({ entries, names }: Collection): boolean {
   const present = entries.reduce(
     (sum, [, row]) =>
-      sum + names.filter((name) => row[name] !== null && row[name] !== undefined).length,
+      sum + names.filter(name => row[name] !== null && row[name] !== undefined).length,
     0,
   )
   return present < MIXED * entries.length * names.length
 }
 
 export function collectionTable(found: Collection): HTMLTableElement {
-  const table = recordsTable(found.keyed ? ["", ...found.names] : found.names)
+  const table = recordsTable(found.keyed ? ['', ...found.names] : found.names)
 
   for (const [index, cell] of [...(table.tHead?.rows[0].cells ?? [])].entries()) {
-    cell.title = found.types?.[found.keyed ? index - 1 : index] ?? ""
+    cell.title = found.types?.[found.keyed ? index - 1 : index] ?? ''
   }
 
   for (const [key, row] of found.entries) {
@@ -120,10 +120,10 @@ export function collectionTable(found: Collection): HTMLTableElement {
 
 /** Without `common`, as for a page holding part of its file, no field is said once for every record. */
 export function recordList(found: Collection, headed = true, common = true): HTMLElement {
-  const table = recordsTable(found.keyed ? ["", "record"] : ["record"])
+  const table = recordsTable(found.keyed ? ['', 'record'] : ['record'])
   const same = common && found.entries.length > 1 ? alike(found) : {}
 
-  table.classList.add("data-list")
+  table.classList.add('data-list')
 
   if (!headed) {
     table.tHead?.remove()
@@ -131,13 +131,13 @@ export function recordList(found: Collection, headed = true, common = true): HTM
 
   for (const [key, row] of found.entries) {
     const line = table.tBodies[0].insertRow()
-    const cell = document.createElement("div")
+    const cell = document.createElement('div')
 
     if (found.keyed) {
       keyCell(line, key)
     }
 
-    cell.className = "data-cell data-wide"
+    cell.className = 'data-cell data-wide'
     cell.append(
       compact(
         Object.fromEntries(Object.entries(row).filter(([name]) => !Object.hasOwn(same, name))),
@@ -152,30 +152,30 @@ export function recordList(found: Collection, headed = true, common = true): HTM
     return table
   }
 
-  const list = document.createElement("div")
-  const shared = document.createElement("p")
+  const list = document.createElement('div')
+  const shared = document.createElement('p')
 
-  shared.className = "data-info data-shared"
-  shared.append("Every record: ", compact(same, 0))
+  shared.className = 'data-info data-shared'
+  shared.append('Every record: ', compact(same, 0))
   list.append(shared, table)
   return list
 }
 
 function cellView(value: unknown): HTMLElement {
-  const cell = document.createElement("div")
+  const cell = document.createElement('div')
 
-  cell.className = "data-cell"
+  cell.className = 'data-cell'
 
   if (value === null || value === undefined) {
     return cell
   }
 
-  if (typeof value !== "object") {
+  if (typeof value !== 'object') {
     const shown = String(value)
     cell.textContent = shown
 
     if (shown.length <= TOKEN_CHARS && !/\s/.test(shown)) {
-      cell.classList.add("data-token")
+      cell.classList.add('data-token')
     } else {
       cell.style.minWidth = `${Math.min(shown.length, PROSE_CHARS)}ch`
     }
@@ -189,7 +189,7 @@ function cellView(value: unknown): HTMLElement {
 }
 
 function parsed(value: unknown, type: string): unknown {
-  if (typeof value !== "string" || !NESTED_TYPE.test(type)) {
+  if (typeof value !== 'string' || !NESTED_TYPE.test(type)) {
     return value
   }
 
@@ -201,19 +201,18 @@ function parsed(value: unknown, type: string): unknown {
 }
 
 function isRow(value: unknown): value is Row {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 function mostlyPlain(row: Row): boolean {
   const values = Object.values(row)
   return (
-    2 * values.filter((value) => value === null || typeof value !== "object").length >=
-    values.length
+    2 * values.filter(value => value === null || typeof value !== 'object').length >= values.length
   )
 }
 
 function namesOf(rows: Row[]): string[] {
-  return [...new Set(rows.flatMap((row) => Object.keys(row)))]
+  return [...new Set(rows.flatMap(row => Object.keys(row)))]
 }
 
 function alike({ entries, names }: Collection): Row {
@@ -236,15 +235,15 @@ function alike({ entries, names }: Collection): Row {
 }
 
 function recordsTable(header: string[]): HTMLTableElement {
-  const table = document.createElement("table")
+  const table = document.createElement('table')
   const head = table.createTHead().insertRow()
 
-  table.className = "data-records data-opens"
+  table.className = 'data-records data-opens'
   table.createTBody()
-  table.addEventListener("click", (event) => toggle(table, event))
+  table.addEventListener('click', event => toggle(table, event))
 
   for (const name of header) {
-    head.appendChild(document.createElement("th")).textContent = name
+    head.appendChild(document.createElement('th')).textContent = name
   }
 
   return table
@@ -252,19 +251,19 @@ function recordsTable(header: string[]): HTMLTableElement {
 
 function keyCell(line: HTMLTableRowElement, key: string): void {
   const cell = line.insertCell()
-  cell.className = "data-key"
+  cell.className = 'data-key'
   cell.textContent = key
 }
 
 /** Records open in the view, each known by what it holds, plus those remembered its rows lack. */
 export function opened(view: HTMLElement, remembered: Iterable<string> = []): string[] {
   const lines = linesOf(view)
-  const held = new Set(lines.map((line) => JSON.stringify(RECORDS.get(line))))
+  const held = new Set(lines.map(line => JSON.stringify(RECORDS.get(line))))
 
   return [
-    ...[...remembered].filter((record) => !held.has(record)),
-    ...lines.flatMap((line) =>
-      line.classList.contains("open") ? [JSON.stringify(RECORDS.get(line))] : [],
+    ...[...remembered].filter(record => !held.has(record)),
+    ...lines.flatMap(line =>
+      line.classList.contains('open') ? [JSON.stringify(RECORDS.get(line))] : [],
     ),
   ]
 }
@@ -272,12 +271,12 @@ export function opened(view: HTMLElement, remembered: Iterable<string> = []): st
 export function reopen(view: HTMLElement, records: Iterable<string>): void {
   const wanted = new Set(records)
   const lines = linesOf(view)
-  const table = lines[0]?.closest("table")
+  const table = lines[0]?.closest('table')
 
   for (const line of lines) {
     if (
       table &&
-      !line.classList.contains("open") &&
+      !line.classList.contains('open') &&
       wanted.has(JSON.stringify(RECORDS.get(line)))
     ) {
       flip(table, line)
@@ -287,19 +286,19 @@ export function reopen(view: HTMLElement, records: Iterable<string>): void {
 
 function linesOf(view: HTMLElement): HTMLTableRowElement[] {
   const table =
-    view instanceof HTMLTableElement ? view : view.querySelector<HTMLTableElement>(":scope > table")
-  return [...(table?.tBodies[0]?.rows ?? [])].filter((line) => !line.hasAttribute("data-follows"))
+    view instanceof HTMLTableElement ? view : view.querySelector<HTMLTableElement>(':scope > table')
+  return [...(table?.tBodies[0]?.rows ?? [])].filter(line => !line.hasAttribute('data-follows'))
 }
 
 function toggle(table: HTMLTableElement, event: MouseEvent): void {
   const target = event.target as Element
-  const line = target.closest("tr")
+  const line = target.closest('tr')
 
   if (
     line &&
     RECORDS.has(line) &&
-    line.closest("table") === table &&
-    !target.closest("a, button, input, summary") &&
+    line.closest('table') === table &&
+    !target.closest('a, button, input, summary') &&
     document.getSelection()?.isCollapsed
   ) {
     flip(table, line)
@@ -311,26 +310,26 @@ function flip(table: HTMLTableElement, line: HTMLTableRowElement): void {
   const row = RECORDS.get(line) as Row
   const next = line.nextElementSibling
 
-  if (next?.hasAttribute("data-follows")) {
+  if (next?.hasAttribute('data-follows')) {
     FITTED.get(next)?.disconnect()
     next.remove()
-    line.classList.remove("open")
+    line.classList.remove('open')
     return
   }
 
-  const record = document.createElement("tr")
+  const record = document.createElement('tr')
   const cell = record.insertCell()
-  const body = document.createElement("div")
+  const body = document.createElement('div')
 
-  record.className = "data-record"
-  record.setAttribute("data-follows", "")
+  record.className = 'data-record'
+  record.setAttribute('data-follows', '')
   cell.colSpan = line.cells.length
-  body.className = "data-record-body"
+  body.className = 'data-record-body'
   fit(table, record, body)
   body.append(fields(row))
   cell.append(body)
   line.after(record)
-  line.classList.add("open")
+  line.classList.add('open')
 }
 
 function fit(table: HTMLTableElement, record: HTMLTableRowElement, body: HTMLElement): void {
@@ -345,10 +344,10 @@ function fit(table: HTMLTableElement, record: HTMLTableRowElement, body: HTMLEle
 }
 
 function fields(row: Row): HTMLElement {
-  const list = document.createElement("dl")
+  const list = document.createElement('dl')
   const empty: string[] = []
 
-  list.className = "record-fields"
+  list.className = 'record-fields'
 
   for (const [name, value] of Object.entries(row)) {
     if (value === null || value === undefined) {
@@ -356,23 +355,23 @@ function fields(row: Row): HTMLElement {
       continue
     }
 
-    list.appendChild(document.createElement("dt")).textContent = name
-    list.appendChild(document.createElement("dd")).append(whole(value))
+    list.appendChild(document.createElement('dt')).textContent = name
+    list.appendChild(document.createElement('dd')).append(whole(value))
   }
 
   if (empty.length > 0) {
-    const named = list.appendChild(document.createElement("dd"))
-    named.className = "data-empty"
-    named.textContent = `Empty: ${empty.join(", ")}`
+    const named = list.appendChild(document.createElement('dd'))
+    named.className = 'data-empty'
+    named.textContent = `Empty: ${empty.join(', ')}`
   }
 
   return list
 }
 
 function whole(value: unknown): Node {
-  if (value === null || typeof value !== "object") {
-    const shown = document.createElement("span")
-    shown.className = typeof value === "string" ? "data-text" : `data-${typeof value}`
+  if (value === null || typeof value !== 'object') {
+    const shown = document.createElement('span')
+    shown.className = typeof value === 'string' ? 'data-text' : `data-${typeof value}`
     shown.textContent = String(value)
     return shown
   }
@@ -391,37 +390,37 @@ function whole(value: unknown): Node {
     return fields(value as Row)
   }
 
-  if (value.every((item) => item === null || typeof item !== "object")) {
-    return document.createTextNode(value.map(String).join(", "))
+  if (value.every(item => item === null || typeof item !== 'object')) {
+    return document.createTextNode(value.map(String).join(', '))
   }
 
-  const list = document.createElement("ol")
-  list.className = "data-items"
+  const list = document.createElement('ol')
+  list.className = 'data-items'
   list.start = 0
 
   for (const item of value) {
-    list.appendChild(document.createElement("li")).append(whole(item))
+    list.appendChild(document.createElement('li')).append(whole(item))
   }
 
   return list
 }
 
 function compact(value: unknown, depth: number): Node {
-  if (value === null || typeof value !== "object") {
-    const shown = document.createElement("span")
+  if (value === null || typeof value !== 'object') {
+    const shown = document.createElement('span')
     shown.className =
-      typeof value === "string" ? "" : `data-${value === null ? "null" : typeof value}`
+      typeof value === 'string' ? '' : `data-${value === null ? 'null' : typeof value}`
     shown.textContent = String(value)
     return shown
   }
 
   const list = Array.isArray(value)
   const items: [string | undefined, unknown][] = list
-    ? value.map((item) => [undefined, item])
+    ? value.map(item => [undefined, item])
     : Object.entries(value).filter(([, item]) => item !== null && item !== undefined)
   const mark = (text: string) => {
-    const shown = document.createElement("span")
-    shown.className = "data-k"
+    const shown = document.createElement('span')
+    shown.className = 'data-k'
     shown.textContent = text
     return shown
   }
@@ -433,35 +432,35 @@ function compact(value: unknown, depth: number): Node {
   const fragment = document.createDocumentFragment()
 
   if (list && depth === 0 && items.length !== 1) {
-    const count = document.createElement("span")
-    count.className = "data-count"
+    const count = document.createElement('span')
+    count.className = 'data-count'
     count.textContent = String(items.length)
     fragment.append(count)
   }
 
   if (depth > 0) {
-    fragment.append(mark(list ? "[" : "{"))
+    fragment.append(mark(list ? '[' : '{'))
   }
 
   for (const [index, [key, item]] of items.entries()) {
-    const pair = document.createElement("span")
-    pair.className = key === undefined ? "data-item" : "data-pair"
+    const pair = document.createElement('span')
+    pair.className = key === undefined ? 'data-item' : 'data-pair'
 
     if (key !== undefined) {
-      pair.append(mark(key), " ")
+      pair.append(mark(key), ' ')
     }
 
-    pair.append(compact(item, item !== null && typeof item === "object" ? depth + 1 : depth))
+    pair.append(compact(item, item !== null && typeof item === 'object' ? depth + 1 : depth))
 
     if (list && index < items.length - 1) {
-      pair.append(mark(","))
+      pair.append(mark(','))
     }
 
-    fragment.append(pair, " ")
+    fragment.append(pair, ' ')
   }
 
   if (depth > 0) {
-    fragment.append(mark(list ? "]" : "}"))
+    fragment.append(mark(list ? ']' : '}'))
   }
 
   return fragment

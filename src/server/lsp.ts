@@ -1,7 +1,7 @@
 /** `folio lsp`: a language server on standard input and output, for any editor that speaks the protocol. */
 
-import path from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   createConnection,
   DiagnosticSeverity,
@@ -11,9 +11,9 @@ import {
   TextDocuments,
   type TextEdit,
   type WorkspaceEdit,
-} from "vscode-languageserver/node"
-import { TextDocument } from "vscode-languageserver-textdocument"
-import type { Data } from "./data.ts"
+} from 'vscode-languageserver/node'
+import { TextDocument } from 'vscode-languageserver-textdocument'
+import type { Data } from './data.ts'
 import {
   definition,
   type Edit,
@@ -26,11 +26,11 @@ import {
   references,
   renameHeading,
   type Spot,
-} from "./editor.ts"
-import { readRegularText } from "./files.ts"
-import type { Indexer } from "./indexer.ts"
-import type { Model } from "./model.ts"
-import { clientName, painter, reading, type Terminal } from "./terminal.ts"
+} from './editor.ts'
+import { readRegularText } from './files.ts'
+import type { Indexer } from './indexer.ts'
+import type { Model } from './model.ts'
+import { clientName, painter, reading, type Terminal } from './terminal.ts'
 
 const SETTLE_MS = 200
 
@@ -42,29 +42,29 @@ export async function lsp(
   output: Terminal,
 ): Promise<void> {
   const paint = painter(process.stderr)
-  let client = "the editor"
+  let client = 'the editor'
 
-  console.error(`${paint("bold", "folio lsp")} serving ${root}`)
-  console.error("  on standard input and output")
+  console.error(`${paint('bold', 'folio lsp')} serving ${root}`)
+  console.error('  on standard input and output')
   // The protocol library ends the process itself, on the exit message or once standard input closes.
-  process.once("exit", () => {
+  process.once('exit', () => {
     output.progress(undefined)
-    output.log(`${client} left`, "info")
+    output.log(`${client} left`, 'info')
   })
 
   const connection = createConnection(ProposedFeatures.all, process.stdin, process.stdout)
   const documents = new TextDocuments(TextDocument)
   const timers = new Map<string, NodeJS.Timeout>()
   const urlPathOf = (uri: string) => {
-    if (!uri.startsWith("file:")) {
+    if (!uri.startsWith('file:')) {
       return undefined
     }
 
     const file = fileURLToPath(uri)
     const relative = path.relative(root, file)
-    return relative.startsWith("..") || path.isAbsolute(relative)
+    return relative.startsWith('..') || path.isAbsolute(relative)
       ? undefined
-      : relative.split(path.sep).join("/")
+      : relative.split(path.sep).join('/')
   }
   const uriOf = (urlPath: string) => pathToFileURL(path.join(root, urlPath)).href
   const editor: Editor = {
@@ -72,7 +72,7 @@ export async function lsp(
     model,
     data,
     indexer,
-    textOf: (urlPath) => {
+    textOf: urlPath => {
       const open = documents.get(uriOf(urlPath))
 
       if (open) {
@@ -110,7 +110,7 @@ export async function lsp(
       setTimeout(async () => {
         const urlPath = urlPathOf(uri)
 
-        if (!urlPath || !model.ready || !documents.get(uri)) {
+        if (!(urlPath && model.ready && documents.get(uri))) {
           return
         }
 
@@ -122,20 +122,20 @@ export async function lsp(
           uri,
           diagnostics: found.map(({ severity, what, ...spot }) => ({
             range: at({ path: urlPath, ...spot }).range,
-            severity: severity === "error" ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
-            source: "folio",
+            severity: severity === 'error' ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+            source: 'folio',
             message: what,
           })),
         })
       }, SETTLE_MS),
     )
   }
-  const pathAt = (uri: string) => urlPathOf(uri) ?? ""
+  const pathAt = (uri: string) => urlPathOf(uri) ?? ''
 
   connection.onInitialize(({ clientInfo }) => {
     const named = clientName(clientInfo)
     client = named ?? client
-    output.log(`${named ?? "an editor"} connected`, "info")
+    output.log(`${named ?? 'an editor'} connected`, 'info')
     return {
       capabilities: {
         textDocumentSync: TextDocumentSyncKind.Incremental,
@@ -149,16 +149,16 @@ export async function lsp(
               filters: [
                 {
                   pattern: {
-                    glob: "**/*.{md,markdown,mermaid,mmd,png,jpg,jpeg,gif,svg,webp,avif,bmp,ico,csv,tsv,jsonl,ndjson,parquet,json,yaml,yml,sqlite,sqlite3,db,duckdb,sql}",
+                    glob: '**/*.{md,markdown,mermaid,mmd,png,jpg,jpeg,gif,svg,webp,avif,bmp,ico,csv,tsv,jsonl,ndjson,parquet,json,yaml,yml,sqlite,sqlite3,db,duckdb,sql}',
                   },
                 },
-                { pattern: { glob: "**", matches: "folder" } },
+                { pattern: { glob: '**', matches: 'folder' } },
               ],
             },
           },
         },
       },
-      serverInfo: { name: "folio" },
+      serverInfo: { name: 'folio' },
     }
   })
   documents.onDidChangeContent(({ document }) => check(document.uri))
@@ -183,7 +183,7 @@ export async function lsp(
   )
   connection.onHover(async ({ textDocument, position }) => {
     const said = await hover(editor, pathAt(textDocument.uri), position.line)
-    return said ? { contents: { kind: "markdown", value: said } } : null
+    return said ? { contents: { kind: 'markdown', value: said } } : null
   })
   connection.onPrepareRename(({ textDocument, position }) => {
     const spot = headingAt(editor, pathAt(textDocument.uri), position.line)
@@ -210,11 +210,11 @@ export async function lsp(
   await model.start()
   output.progress(undefined)
   const seconds = ((Date.now() - started) / 1000).toFixed(1)
-  output.log(`ready: read ${model.paths().length} documents in ${seconds} s`, "info")
+  output.log(`ready: read ${model.paths().length} documents in ${seconds} s`, 'info')
 
   for (const document of documents.all()) {
     check(document.uri)
   }
 
-  await new Promise<void>((resolve) => connection.onExit(() => resolve()))
+  await new Promise<void>(resolve => connection.onExit(() => resolve()))
 }

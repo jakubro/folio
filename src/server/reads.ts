@@ -1,14 +1,14 @@
 /** What the reader has read: per document, the version of each block seen, kept beside the model. */
 
-import { createHash } from "node:crypto"
-import fs from "node:fs"
-import path from "node:path"
-import { type Block, blockVersion, versionOf } from "./blocks.ts"
-import { linkTarget } from "./files.ts"
-import type { Log } from "./http.ts"
-import { includedIn, section } from "./includes.ts"
-import { type Parts, partlyRead } from "./parts.ts"
-import { storeFailed, storeWrote } from "./store.ts"
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { type Block, blockVersion, versionOf } from './blocks.ts'
+import { linkTarget } from './files.ts'
+import type { Log } from './http.ts'
+import { includedIn, section } from './includes.ts'
+import { type Parts, partlyRead } from './parts.ts'
+import { storeFailed, storeWrote } from './store.ts'
 
 interface ReadEntry {
   version: string
@@ -36,7 +36,7 @@ export interface ReadRecord {
 export interface Mark {
   source: string
   id: string
-  mark: "new" | "changed"
+  mark: 'new' | 'changed'
   /** For a changed block, its text as read and as it stands. */
   before?: string
   after?: string
@@ -51,11 +51,18 @@ export interface LinkMark {
   source: string
   id: string
   url: string
-  state: "changed" | "gone"
+  state: 'changed' | 'gone'
 }
 
-/** The version of each embed's data now, and when its files last changed, keyed as a read keeps it. */
-export type EmbedVersions = Map<string, { version: string; at: number }>
+/**
+ * Each embed's data version now, when its files last changed, those files and the folders walked.
+ * Each file is stamped with the version the embed's version was worked out from.
+ * Keyed as a read keeps it.
+ */
+export type EmbedVersions = Map<
+  string,
+  { version: string; at: number; files: string[]; dirs: string[]; stamps: string[] }
+>
 
 export interface Removed {
   source: string
@@ -89,7 +96,7 @@ type Hashes = Record<string, string> | (() => Promise<Record<string, string>>)
 const WRITE_MS = 500
 const PENDING_BLOCKS = 10_000
 const INCLUDES_DEEP = 8
-const GONE = "gone"
+const GONE = 'gone'
 
 export class Reads {
   readonly #dir: string
@@ -113,7 +120,7 @@ export class Reads {
     log: Log,
     goneAt: (urlPath: string, id: string) => number | undefined = () => undefined,
   ) {
-    this.#dir = path.join(store, "reads")
+    this.#dir = path.join(store, 'reads')
     this.#held = held
     this.#log = log
     this.#goneAt = goneAt
@@ -124,7 +131,7 @@ export class Reads {
       for (const name of await fs.promises.readdir(this.#dir).catch(() => [])) {
         try {
           const record: ReadRecord = JSON.parse(
-            await fs.promises.readFile(path.join(this.#dir, name), "utf8"),
+            await fs.promises.readFile(path.join(this.#dir, name), 'utf8'),
           )
           this.#records.set(record.path, record)
         } catch {
@@ -161,10 +168,10 @@ export class Reads {
         continue
       }
 
-      const block = this.#held(source)?.find((found) => found.id === id)
+      const block = this.#held(source)?.find(found => found.id === id)
 
       if (!entry) {
-        marks.push({ source, id, mark: "new", ...(block?.seen && { at: block.seen }) })
+        marks.push({ source, id, mark: 'new', ...(block?.seen && { at: block.seen }) })
         continue
       }
 
@@ -175,7 +182,7 @@ export class Reads {
       const moved = Object.entries(entry.embeds ?? {}).filter(
         ([key, seen]) => embeds.has(key) && embeds.get(key)?.version !== seen,
       )
-      const data = moved.map(([key]) => key.slice(key.indexOf("\n") + 1))
+      const data = moved.map(([key]) => key.slice(key.indexOf('\n') + 1))
       const reworded = entry.version !== version
 
       if (reworded || data.length > 0) {
@@ -186,7 +193,7 @@ export class Reads {
         marks.push({
           source,
           id,
-          mark: "changed",
+          mark: 'changed',
           ...(reworded && { before: entry.text, after: block?.text }),
           ...(data.length > 0 && { data }),
           ...(at > 0 && { at }),
@@ -197,25 +204,25 @@ export class Reads {
         const now = this.#target(source, url)
 
         if (now !== seen) {
-          links.push({ source, id, url, state: now === GONE ? "gone" : "changed" })
+          links.push({ source, id, url, state: now === GONE ? 'gone' : 'changed' })
         }
       }
     }
 
-    for (const source of new Set(page.map((block) => block.source))) {
+    for (const source of new Set(page.map(block => block.source))) {
       const record = this.#records.get(source)
-      const present = new Set(this.#held(source)?.map((block) => block.id))
+      const present = new Set(this.#held(source)?.map(block => block.id))
 
       for (const [index, id] of (record?.order ?? []).entries()) {
         const entry = record?.blocks[id]
 
-        if (!record || !entry?.text || entry.at === undefined || present.has(id)) {
+        if (!(record && entry?.text) || entry.at === undefined || present.has(id)) {
           continue
         }
 
-        const after = record.order.slice(0, index).findLast((other) => present.has(other))
-        const before = record.order.slice(index + 1).find((other) => present.has(other))
-        const near = [after, before].some((other) => shown.has(`${source}\0${other}`))
+        const after = record.order.slice(0, index).findLast(other => present.has(other))
+        const before = record.order.slice(index + 1).find(other => present.has(other))
+        const near = [after, before].some(other => shown.has(`${source}\0${other}`))
 
         if (near || source === own) {
           const at = this.#goneAt(source, id)
@@ -242,7 +249,7 @@ export class Reads {
       }
 
       const own = this.marks(this.#shown(record.path, current), record.path, embeds)
-      const times = [...own.marks, ...own.removed].map((mark) => mark.at ?? 0)
+      const times = [...own.marks, ...own.removed].map(mark => mark.at ?? 0)
       let blocks = own.marks.length + own.removed.length
 
       const shownVia = this.#shownVia(record.path)
@@ -251,18 +258,16 @@ export class Reads {
         const held = this.#held(source) ?? []
         const entries = this.#records.get(source)?.blocks ?? {}
         const shown = shownVia.get(source)
-        const part = held.filter((block) => shown?.has(block.id))
+        const part = held.filter(block => shown?.has(block.id))
         const gone = shown
-          ? ids.filter(
-              (id) => entries[id]?.at !== undefined && !held.some((block) => block.id === id),
-            )
+          ? ids.filter(id => entries[id]?.at !== undefined && !held.some(block => block.id === id))
           : []
         const marked = this.marks(this.#shown(source, part), record.path, embeds).marks
 
         blocks += marked.length + gone.length
         times.push(
-          ...marked.map((mark) => mark.at ?? 0),
-          ...gone.map((id) => this.#goneAt(source, id) ?? 0),
+          ...marked.map(mark => mark.at ?? 0),
+          ...gone.map(id => this.#goneAt(source, id) ?? 0),
         )
       }
 
@@ -275,12 +280,12 @@ export class Reads {
   }
 
   /** Every document read under a folder, with when it was last read, newest first. */
-  documents(folder = ""): { path: string; at: string }[] {
+  documents(folder = ''): { path: string; at: string }[] {
     return [...this.#records.values()]
-      .filter((record) => record.path.startsWith(folder))
-      .map((record) => ({
+      .filter(record => record.path.startsWith(folder))
+      .map(record => ({
         path: record.path,
-        at: Math.max(record.at, ...Object.values(record.blocks).map((entry) => entry.at ?? 0)),
+        at: Math.max(record.at, ...Object.values(record.blocks).map(entry => entry.at ?? 0)),
       }))
       .sort((a, b) => b.at - a.at || a.path.localeCompare(b.path))
       .map(({ path: at, at: when }) => ({ path: at, at: new Date(when).toISOString() }))
@@ -289,8 +294,8 @@ export class Reads {
   embedKeys(): string[] {
     return [
       ...new Set(
-        [...this.#records.values()].flatMap((record) =>
-          Object.values(record.blocks).flatMap((entry) => Object.keys(entry.embeds ?? {})),
+        [...this.#records.values()].flatMap(record =>
+          Object.values(record.blocks).flatMap(entry => Object.keys(entry.embeds ?? {})),
         ),
       ),
     ]
@@ -321,11 +326,11 @@ export class Reads {
     }
 
     const record = this.#records.get(urlPath) ?? baseline(urlPath, current, at)
-    const before = this.#records.has(urlPath) ? JSON.stringify(record) : ""
+    const before = this.#records.has(urlPath) ? JSON.stringify(record) : ''
     const read: string[] = []
 
     for (const { id, version, embeds, parts, gone } of seen) {
-      const block = current.find((found) => found.id === id)
+      const block = current.find(found => found.id === id)
 
       if (!block || versionOf(block) !== version) {
         continue
@@ -364,7 +369,7 @@ export class Reads {
     record.order = merged(record, current)
 
     for (const id of Object.keys(record.blocks)) {
-      if (record.blocks[id].at === undefined && !current.some((block) => block.id === id)) {
+      if (record.blocks[id].at === undefined && !current.some(block => block.id === id)) {
         delete record.blocks[id]
       }
     }
@@ -418,12 +423,12 @@ export class Reads {
   async depended(urlPath: string, at: number, hashes: Hashes): Promise<void> {
     await this.load()
 
-    if (this.#pending.get(urlPath)?.some((wait) => wait.at === at)) {
+    if (this.#pending.get(urlPath)?.some(wait => wait.at === at)) {
       this.#dependedLater.set(urlPath, { at, hashes })
       return
     }
 
-    const found = typeof hashes === "function" ? await hashes() : hashes
+    const found = typeof hashes === 'function' ? await hashes() : hashes
     const record = this.#records.get(urlPath)
 
     if (
@@ -454,21 +459,21 @@ export class Reads {
   #target(from: string, url: string): string | undefined {
     const target = linkTarget(from, url)
 
-    if (!target?.fragment || !/\.(md|markdown|mermaid|mmd)$/i.test(target.path)) {
+    if (!(target?.fragment && /\.(md|markdown|mermaid|mmd)$/i.test(target.path))) {
       return undefined
     }
 
     const held = this.#held(target.path) ?? []
     const { fragment } = target
-    const stripped = fragment.replace(/^user-content-(?=.)/, "")
+    const stripped = fragment.replace(/^user-content-(?=.)/, '')
     // As landing does: the element id first - a slug, or an author's id under the prefix - then the slug.
-    const block = fragment.startsWith("^")
-      ? held.find((found) => found.id === fragment.slice(1))
+    const block = fragment.startsWith('^')
+      ? held.find(found => found.id === fragment.slice(1))
       : (held.find(
-          (found) =>
+          found =>
             found.slug === fragment ||
             (stripped !== fragment && found.headings?.some(({ id }) => id === stripped)),
-        ) ?? held.find((found) => found.slug === stripped))
+        ) ?? held.find(found => found.slug === stripped))
 
     return block ? versionOf(block) : GONE
   }
@@ -478,17 +483,17 @@ export class Reads {
     const walk = (from: string, blocks: Block[], depth: number) => {
       for (const block of depth < INCLUDES_DEEP ? blocks : []) {
         for (const written of includedIn(block.text)) {
-          const hash = written.indexOf("#")
+          const hash = written.indexOf('#')
           const [target, fragment] =
             hash < 0 ? [written] : [written.slice(0, hash), written.slice(hash + 1)]
-          const source = target.startsWith("/")
+          const source = target.startsWith('/')
             ? path.posix.normalize(target.slice(1))
             : path.posix.join(path.posix.dirname(from), target)
           const held = this.#held(source)
           const lines = held && fragment ? section(held, Infinity, fragment) : undefined
           const part =
             held?.filter(
-              (found) =>
+              found =>
                 !fragment || (lines && found.lines[0] >= lines[0] && found.lines[1] <= lines[1]),
             ) ?? []
 
@@ -503,7 +508,7 @@ export class Reads {
   }
 
   #shown(source: string, blocks: Block[]): { source: string; id: string; version: string }[] {
-    return blocks.map((block) => ({ source, id: block.id, version: versionOf(block) }))
+    return blocks.map(block => ({ source, id: block.id, version: versionOf(block) }))
   }
 
   /** Carry a document's record to where it moved, and every page's record of reading it there too. */
@@ -530,8 +535,8 @@ export class Reads {
   async forget(urlPath: string, ids: string[]): Promise<void> {
     await this.load()
     const record = this.#records.get(urlPath)
-    const current = new Set(this.#held(urlPath)?.map((block) => block.id))
-    const gone = ids.filter((id) => record?.blocks[id] && !current.has(id))
+    const current = new Set(this.#held(urlPath)?.map(block => block.id))
+    const gone = ids.filter(id => record?.blocks[id] && !current.has(id))
 
     if (!record || gone.length === 0) {
       return
@@ -541,7 +546,7 @@ export class Reads {
       delete record.blocks[id]
     }
 
-    record.order = record.order.filter((id) => !gone.includes(id))
+    record.order = record.order.filter(id => !gone.includes(id))
     this.#changed(urlPath)
   }
 
@@ -577,12 +582,12 @@ export class Reads {
       if (record) {
         await fs.promises.writeFile(`${file}.tmp`, JSON.stringify(record))
         await fs.promises.rename(`${file}.tmp`, file)
-        storeWrote(this.#log, this.#dir, "reads")
+        storeWrote(this.#log, this.#dir, 'reads')
       } else {
         await fs.promises.rm(file, { force: true })
       }
     } catch (error) {
-      storeFailed(this.#log, this.#dir, "reads", error)
+      storeFailed(this.#log, this.#dir, 'reads', error)
     }
   }
 }
@@ -592,18 +597,18 @@ function baseline(urlPath: string, current: Block[], at: number): ReadRecord {
   return {
     path: urlPath,
     at,
-    order: current.map((block) => block.id),
-    blocks: Object.fromEntries(current.map((block) => [block.id, { version: versionOf(block) }])),
+    order: current.map(block => block.id),
+    blocks: Object.fromEntries(current.map(block => [block.id, { version: versionOf(block) }])),
   }
 }
 
 function merged(record: ReadRecord, current: Block[]): string[] {
-  const order = current.map((block) => block.id)
+  const order = current.map(block => block.id)
   const present = new Set(order)
 
   for (const [index, id] of record.order.entries()) {
     if (!present.has(id) && record.blocks[id]?.at !== undefined) {
-      const before = record.order.slice(0, index).findLast((other) => order.includes(other))
+      const before = record.order.slice(0, index).findLast(other => order.includes(other))
       order.splice(before === undefined ? 0 : order.indexOf(before) + 1, 0, id)
     }
   }
@@ -612,5 +617,5 @@ function merged(record: ReadRecord, current: Block[]): string[] {
 }
 
 function hash(text: string): string {
-  return createHash("sha1").update(text).digest("hex").slice(0, 16)
+  return createHash('sha1').update(text).digest('hex').slice(0, 16)
 }

@@ -1,10 +1,10 @@
 /** Include expansion: every {include: <path>} is replaced by that file's text before the page renders. */
 
-import path from "node:path"
-import { includesIn, marked } from "../client/unresolved.ts"
-import type { Block } from "./blocks.ts"
-import { confine, isInside, isIrregular } from "./files.ts"
-import { steadyRead } from "./writers.ts"
+import path from 'node:path'
+import { includesIn, marked } from '../client/unresolved.ts'
+import type { Block } from './blocks.ts'
+import { confine, isInside, isIrregular } from './files.ts'
+import { steadyRead } from './writers.ts'
 
 export interface Expansion {
   text: string
@@ -28,7 +28,7 @@ interface IncludeProblem {
   line: number
   column: number
   target: string
-  why: "missing" | "loop" | "irregular"
+  why: 'missing' | 'loop' | 'irregular'
 }
 
 export interface Instance {
@@ -103,7 +103,7 @@ export function expandText(
 
   const { chunks, files, through, instances, owners, partial, problems, emptyIncludes } = out
   return {
-    text: chunks.join(""),
+    text: chunks.join(''),
     files: [...files],
     through: [...through],
     instances,
@@ -139,7 +139,7 @@ function expandPart(
     }
 
     const line = instance.first + (part.slice(0, match.index).match(/\n/g)?.length ?? 0)
-    const column = match.index - (part.lastIndexOf("\n", match.index - 1) + 1)
+    const column = match.index - (part.lastIndexOf('\n', match.index - 1) + 1)
     include(
       root,
       instance,
@@ -168,10 +168,10 @@ function include(
   out: Output,
   blocksOf: BlocksOf | undefined,
 ): void {
-  const hash = target.lastIndexOf("#")
+  const hash = target.lastIndexOf('#')
   const whole = resolve(root, from.file, target)
   const [address, fragment] =
-    whole.file || hash < 0 ? [target, ""] : [target.slice(0, hash), target.slice(hash + 1)]
+    whole.file || hash < 0 ? [target, ''] : [target.slice(0, hash), target.slice(hash + 1)]
   const { file, missing, named } = whole.file ? whole : resolve(root, from.file, address)
   const text = file ? read(file) : undefined
 
@@ -179,15 +179,15 @@ function include(
     out.through.add(named)
   }
 
-  if (file && text === "") {
+  if (file && text === '') {
     out.emptyIncludes.add(file)
   }
 
   const holder = chain[chain.length - 1]
-  const problem = (why: IncludeProblem["why"]) => {
+  const problem = (why: IncludeProblem['why']) => {
     const { line, column } = holder
     out.problems.push({ file: holder.file, line, column, target, why })
-    const file = path.relative(root, holder.file).split(path.sep).join("/")
+    const file = path.relative(root, holder.file).split(path.sep).join('/')
     emit(marked({ why, line, column, file }, written), from, out)
   }
 
@@ -198,24 +198,24 @@ function include(
   const there = file ?? missing
 
   if (text === undefined && there && isIrregular(there)) {
-    problem("irregular")
+    problem('irregular')
     return
   }
 
   if (!fragment) {
     if (!file || text === undefined) {
-      problem("missing")
+      problem('missing')
       return
     }
 
-    if (chain.some((frame) => frame.key === partKey(file, 1, text))) {
-      problem("loop")
+    if (chain.some(frame => frame.key === partKey(file, 1, text))) {
+      problem('loop')
       return
     }
 
     // A whole file holds every include in it, so one reached from a part of that file holds itself.
-    if (chain.some((frame) => frame.file === file)) {
-      problem("loop")
+    if (chain.some(frame => frame.file === file)) {
+      problem('loop')
     } else {
       expandPart(root, instance(file, text, 1, text), text, chain, out, blocksOf)
     }
@@ -234,21 +234,21 @@ function include(
   const lines =
     file &&
     text !== undefined &&
-    section(found ?? [], text.replace(/\n$/, "").split("\n").length, fragment)
-  const all = text?.split("\n") ?? []
+    section(found ?? [], text.replace(/\n$/, '').split('\n').length, fragment)
+  const all = text?.split('\n') ?? []
   // A part ends in a line break even at the end of its file, so what follows the include stays apart.
-  const part = lines ? `${all.slice(lines[0] - 1, lines[1]).join("\n")}\n` : ""
-  const key = file && lines ? partKey(file, lines[0], part) : ""
+  const part = lines ? `${all.slice(lines[0] - 1, lines[1]).join('\n')}\n` : ''
+  const key = file && lines ? partKey(file, lines[0], part) : ''
   const loops =
     !!lines &&
     chain.some(
-      (frame) =>
+      frame =>
         frame.key === key ||
         (frame.file === file && lines[0] <= frame.line && frame.line <= lines[1]),
     )
 
   if (!file || text === undefined || !lines || loops) {
-    problem(loops ? "loop" : "missing")
+    problem(loops ? 'loop' : 'missing')
 
     if (file && text !== undefined) {
       out.files.add(file)
@@ -261,7 +261,7 @@ function include(
 }
 
 function instance(file: string, text: string, first: number, part: string): Instance {
-  const lines = part.split("\n").length - (part.endsWith("\n") ? 1 : 0)
+  const lines = part.split('\n').length - (part.endsWith('\n') ? 1 : 0)
   return { file, text, first, last: first + Math.max(lines, 1) - 1, starts: [], ends: [] }
 }
 
@@ -274,7 +274,7 @@ function resolve(
   from: string,
   target: string,
 ): { file?: string; missing?: string; named: string } {
-  const relative = target.startsWith("/")
+  const relative = target.startsWith('/')
     ? target
     : path.relative(root, path.join(path.dirname(from), target))
   const file = confine(root, relative)
@@ -289,11 +289,11 @@ export function section(
   length: number,
   fragment: string,
 ): [number, number] | undefined {
-  if (fragment.startsWith("^")) {
+  if (fragment.startsWith('^')) {
     return found.find(({ id }) => id === fragment.slice(1))?.lines
   }
 
-  const anchor = fragment.replace(/^user-content-/, "")
+  const anchor = fragment.replace(/^user-content-/, '')
   const index = found.findIndex(({ slug }) => slug === anchor)
 
   if (index < 0) {
@@ -303,7 +303,7 @@ export function section(
   const level = levelOf(found[index])
   const next = found
     .slice(index + 1)
-    .find((block) => block.slug !== undefined && levelOf(block) <= level)
+    .find(block => block.slug !== undefined && levelOf(block) <= level)
   const end = next ? next.lines[0] - 1 : length
 
   return [found[index].lines[0], end]
@@ -324,7 +324,7 @@ function emit(segment: string, instance: Instance, out: Output): void {
   out.chunks.push(segment)
 
   for (let at = 0; at < segment.length; ) {
-    const newline = segment.indexOf("\n", at)
+    const newline = segment.indexOf('\n', at)
     out.owners[out.line] ??= index
 
     if (newline < 0) {
@@ -349,16 +349,16 @@ export function includedIn(text: string): string[] {
   let lastBreak = -1
 
   for (
-    let brace = text.indexOf("{include:");
+    let brace = text.indexOf('{include:');
     brace >= 0;
-    brace = text.indexOf("{include:", brace + 1)
+    brace = text.indexOf('{include:', brace + 1)
   ) {
-    if (brace > 0 && text[brace - 1] === "\\") {
+    if (brace > 0 && text[brace - 1] === '\\') {
       continue
     }
 
     if (close < brace + 9) {
-      close = text.indexOf("}", brace + 9)
+      close = text.indexOf('}', brace + 9)
 
       if (close < 0) {
         break
@@ -372,7 +372,7 @@ export function includedIn(text: string): string[] {
       }
 
       for (let at = solidEnd - 1; at >= brace + 9 && lastBreak < 0; at--) {
-        lastBreak = text[at] === "\n" ? at : -1
+        lastBreak = text[at] === '\n' ? at : -1
       }
     }
 

@@ -13,4 +13,4 @@ The rules Folio's code and tests keep, for anyone changing it. How Folio is put 
 - **Policy is lint.** A rule about the repository's own files - their names, copies, layout - is a step of `just lint` or nothing, never a test.
 - **The harness is not tested.** The fixture writers, the stand-ins and the example components under `visual/` are infrastructure: a test of the example's own component tests the example, not Folio.
 - **What is load-bearing.** The data engine against DuckDB and SQLite on every reader; reading only under the served folder and writing into it only what a `FOLIO.md` declares; writes into the reader's markdown; races in live updates and health; leaks; one guard against regex blow-up per parser; what a snapshot carries.
-- **Coverage.** Folio measures no coverage and keeps no floor. A floor added later sits 10 points under the measured value, rounded down to a multiple of 5, and no test is written to hold it.
+- **Coverage.** `just test-cov` runs the unit suite under vitest's v8 coverage of the files the tests load and fails below 65 percent of statements, branches, functions and lines. No test is written to hold the floor.

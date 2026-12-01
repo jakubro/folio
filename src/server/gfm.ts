@@ -3,19 +3,19 @@
  * Its footnote calls, emphasis, strikethrough and autolinks skip the walks back that cost seconds.
  */
 
-import type { Link, Nodes, Parent, PhrasingContent, Root, Text } from "mdast"
-import remarkGfm from "remark-gfm"
-import type { Data, Processor } from "unified"
+import type { Link, Nodes, Parent, PhrasingContent, Root, Text } from 'mdast'
+import remarkGfm from 'remark-gfm'
+import type { Data, Processor } from 'unified'
 
-type Syntax = NonNullable<Data["micromarkExtensions"]>[number]
-type Construct = Extract<NonNullable<Syntax["text"]>[number], { tokenize: unknown }>
-type Tokenizer = Construct["tokenize"]
-type Resolver = NonNullable<Construct["resolveAll"]>
+type Syntax = NonNullable<Data['micromarkExtensions']>[number]
+type Construct = Extract<NonNullable<Syntax['text']>[number], { tokenize: unknown }>
+type Tokenizer = Construct['tokenize']
+type Resolver = NonNullable<Construct['resolveAll']>
 type Context = ThisParameterType<Tokenizer>
-type Events = Context["events"]
+type Events = Context['events']
 type Token = Events[number][1]
-type Point = Token["start"]
-type Tree = Exclude<NonNullable<Data["fromMarkdownExtensions"]>[number], unknown[]>
+type Point = Token['start']
+type Tree = Exclude<NonNullable<Data['fromMarkdownExtensions']>[number], unknown[]>
 
 interface Found {
   at: number
@@ -35,16 +35,16 @@ const ASTERISK = 42
 const UNDERSCORE = 95
 const TILDE = 126
 const CARET = 94
-const POTENTIAL_CALL = "gfmPotentialFootnoteCall"
-const OPENINGS = new Set(["labelImage", "gfmFootnoteCall", "labelLink", "label", "image", "link"])
+const POTENTIAL_CALL = 'gfmPotentialFootnoteCall'
+const OPENINGS = new Set(['labelImage', 'gfmFootnoteCall', 'labelLink', 'label', 'image', 'link'])
 const SCANNED = new WeakMap<Events, { length: number; last: Events[number]; found: number }>()
 const CALLS = new WeakMap<Token, { end: Point; text: string; over: boolean }>()
 const LONGEST = new WeakMap<string[], { count: number; length: number }>()
-const TRAIL = new Set("!\"&'),.:;<>?]}")
+const TRAIL = new Set('!"&\'),.:;<>?]}')
 const LOCAL = /[-.\w+]/
 const DOMAIN = /[-\w]/
 const HOST = /[-.\w]/
-const PATH_END = new Set([" ", "\t", "\r", "\n"])
+const PATH_END = new Set([' ', '\t', '\r', '\n'])
 const BEFORE_EMAIL = /[\s\p{P}\p{S}]/u
 const PUNCTUATION = /\p{P}|\p{S}/u
 const SLASH = 47
@@ -69,9 +69,9 @@ export function gfm(this: Processor): void {
     for (const list of [syntax.text?.[TILDE], syntax.insideSpan?.null] as unknown[]) {
       if (Array.isArray(list)) {
         for (const [index, construct] of (list as Construct[]).entries()) {
-          if (construct.name === "strikethrough") {
+          if (construct.name === 'strikethrough') {
             const replaced =
-              strikethroughs.find((done) => done.tokenize === construct.tokenize) ??
+              strikethroughs.find(done => done.tokenize === construct.tokenize) ??
               ({ ...construct, resolveAll: resolveStrikethrough } as Construct)
 
             list[index] = replaced
@@ -84,7 +84,7 @@ export function gfm(this: Processor): void {
 
   // Prepended, these sit just before micromark's own: an email autolink still tries `_` first.
   // Inside spans, strikethrough still resolves before emphasis.
-  const attention: Construct = { name: "attention", tokenize: tokenizeAttention }
+  const attention: Construct = { name: 'attention', tokenize: tokenizeAttention }
   attention.resolveAll = resolveAttention
   data.micromarkExtensions = [
     {
@@ -108,12 +108,12 @@ export function gfm(this: Processor): void {
 const potentialCall: Tokenizer = function (this: Context, effects, ok, nok) {
   const at = opening(this.events)
   const labelStart =
-    at >= 0 && this.events[at][1].type === "labelImage" ? this.events[at][1] : undefined
-  const parser = this.parser as Context["parser"] & { gfmFootnotes?: string[] }
+    at >= 0 && this.events[at][1].type === 'labelImage' ? this.events[at][1] : undefined
+  const parser = this.parser as Context['parser'] & { gfmFootnotes?: string[] }
   const defined = parser.gfmFootnotes ?? []
   parser.gfmFootnotes = defined
 
-  return (code) => {
+  return code => {
     if (!labelStart?._balanced) {
       return nok(code)
     }
@@ -124,9 +124,9 @@ const potentialCall: Tokenizer = function (this: Context, effects, ok, nok) {
       return nok(code)
     }
 
-    effects.enter("gfmFootnoteCallLabelMarker")
+    effects.enter('gfmFootnoteCallLabelMarker')
     effects.consume(code)
-    effects.exit("gfmFootnoteCallLabelMarker")
+    effects.exit('gfmFootnoteCallLabelMarker')
     return ok(code)
   }
 }
@@ -155,7 +155,7 @@ function opening(events: Events): number {
  * Past the longest footnote name it is read no more: collapsing whitespace never shrinks it.
  */
 function calledId(context: Context, labelStart: Token, defined: string[]): string | undefined {
-  const held = CALLS.get(labelStart) ?? { end: labelStart.end, text: "", over: false }
+  const held = CALLS.get(labelStart) ?? { end: labelStart.end, text: '', over: false }
   CALLS.set(labelStart, held)
 
   if (held.over) {
@@ -165,10 +165,10 @@ function calledId(context: Context, labelStart: Token, defined: string[]): strin
   const now = context.now()
   held.text = `${held.text}${context.sliceSerialize({ start: held.end, end: now })}`.replace(
     /[\t\n\r ]+/g,
-    " ",
+    ' ',
   )
   held.end = now
-  const trimmed = held.text.replace(/^ | $/g, "")
+  const trimmed = held.text.replace(/^ | $/g, '')
 
   if (trimmed.length > 1 + longest(defined)) {
     held.over = true
@@ -194,7 +194,7 @@ function longest(defined: string[]): number {
 /** micromark's own attention tokenizer, found beside this one, so sequences are marked alike. */
 const tokenizeAttention: Tokenizer = function (this: Context, effects, ok, nok) {
   const own = (this.parser.constructs.text[ASTERISK] as Construct[]).find(
-    (construct) => construct.name === "attention" && construct.tokenize !== tokenizeAttention,
+    construct => construct.name === 'attention' && construct.tokenize !== tokenizeAttention,
   ) as Construct
 
   return own.tokenize.call(this, effects, ok, nok)
@@ -206,7 +206,7 @@ const tokenizeAttention: Tokenizer = function (this: Context, effects, ok, nok) 
  * Events are written once, a match taking those after its opener off the end: same result.
  */
 const resolveAttention: Resolver = (events, context) => {
-  if (!events.some(([, token]) => token.type === "attentionSequence")) {
+  if (!events.some(([, token]) => token.type === 'attentionSequence')) {
     return events
   }
 
@@ -219,7 +219,7 @@ const resolveAttention: Resolver = (events, context) => {
     const event = events[index]
     const closer = event[1]
 
-    if (event[0] !== "enter" || closer.type !== "attentionSequence") {
+    if (event[0] !== 'enter' || closer.type !== 'attentionSequence') {
       out.push(event)
       continue
     }
@@ -251,7 +251,7 @@ const resolveAttention: Resolver = (events, context) => {
 
       const opener = openers[at]
       const use = size(opener.token) > 1 && size(closer) > 1 ? 2 : 1
-      const kind = use > 1 ? "strong" : "emphasis"
+      const kind = use > 1 ? 'strong' : 'emphasis'
       const start = { ...opener.token.end }
       const end = { ...closer.start }
 
@@ -275,23 +275,23 @@ const resolveAttention: Resolver = (events, context) => {
       openers.length = at
 
       if (size(opener.token) > 0) {
-        out.push(["enter", opener.token, context], ["exit", opener.token, context])
+        out.push(['enter', opener.token, context], ['exit', opener.token, context])
         opener.exit = out.length - 1
         openers.push(opener)
       }
 
       out.push(
-        ["enter", group as Token, context],
-        ["enter", openingSequence as Token, context],
-        ["exit", openingSequence as Token, context],
-        ["enter", text as Token, context],
+        ['enter', group as Token, context],
+        ['enter', openingSequence as Token, context],
+        ['exit', openingSequence as Token, context],
+        ['enter', text as Token, context],
       )
       append(out, resolveAll(insideSpan, between, context))
       out.push(
-        ["exit", text as Token, context],
-        ["enter", closingSequence as Token, context],
-        ["exit", closingSequence as Token, context],
-        ["exit", group as Token, context],
+        ['exit', text as Token, context],
+        ['enter', closingSequence as Token, context],
+        ['exit', closingSequence as Token, context],
+        ['exit', group as Token, context],
       )
       lower(floors, at)
       remade = true
@@ -302,8 +302,8 @@ const resolveAttention: Resolver = (events, context) => {
       out.push(
         ...(remade
           ? ([
-              ["enter", closer, context],
-              ["exit", closer, context],
+              ['enter', closer, context],
+              ['exit', closer, context],
             ] as Events)
           : [event, exit]),
       )
@@ -315,8 +315,8 @@ const resolveAttention: Resolver = (events, context) => {
   }
 
   for (const [, token] of out) {
-    if (token.type === "attentionSequence") {
-      token.type = "data"
+    if (token.type === 'attentionSequence') {
+      token.type = 'data'
     }
   }
 
@@ -325,7 +325,7 @@ const resolveAttention: Resolver = (events, context) => {
 
 /** The strikethrough extension's resolver, made one pass as resolveAttention is. */
 const resolveStrikethrough: Resolver = (events, context) => {
-  if (!events.some(([, token]) => token.type === "strikethroughSequenceTemporary")) {
+  if (!events.some(([, token]) => token.type === 'strikethroughSequenceTemporary')) {
     return events
   }
 
@@ -338,7 +338,7 @@ const resolveStrikethrough: Resolver = (events, context) => {
     const event = events[index]
     const closer = event[1]
 
-    if (event[0] !== "enter" || closer.type !== "strikethroughSequenceTemporary") {
+    if (event[0] !== 'enter' || closer.type !== 'strikethroughSequenceTemporary') {
       out.push(event)
       continue
     }
@@ -373,37 +373,37 @@ const resolveStrikethrough: Resolver = (events, context) => {
 
     const opener = openers[at].token
     const strikethrough = {
-      type: "strikethrough",
+      type: 'strikethrough',
       start: { ...opener.start },
       end: { ...closer.end },
     }
-    const text = { type: "strikethroughText", start: { ...opener.end }, end: { ...closer.start } }
+    const text = { type: 'strikethroughText', start: { ...opener.end }, end: { ...closer.start } }
 
-    closer.type = "strikethroughSequence"
-    opener.type = "strikethroughSequence"
+    closer.type = 'strikethroughSequence'
+    opener.type = 'strikethroughSequence'
 
     const between = out.splice(openers[at].exit + 1)
     out.length = openers[at].exit - 1
     openers.length = at
     out.push(
-      ["enter", strikethrough as Token, context],
-      ["enter", opener, context],
-      ["exit", opener, context],
-      ["enter", text as Token, context],
+      ['enter', strikethrough as Token, context],
+      ['enter', opener, context],
+      ['exit', opener, context],
+      ['enter', text as Token, context],
     )
     append(out, insideSpan ? resolveAll(insideSpan, between, context) : between)
     out.push(
-      ["exit", text as Token, context],
-      ["enter", closer, context],
-      ["exit", closer, context],
-      ["exit", strikethrough as Token, context],
+      ['exit', text as Token, context],
+      ['enter', closer, context],
+      ['exit', closer, context],
+      ['exit', strikethrough as Token, context],
     )
     lower(floors, at)
   }
 
   for (const [, token] of out) {
-    if (token.type === "strikethroughSequenceTemporary") {
-      token.type = "data"
+    if (token.type === 'strikethroughSequenceTemporary') {
+      token.type = 'data'
     }
   }
 
@@ -422,7 +422,7 @@ function resolveAll(constructs: Construct[], events: Events, context: Context): 
     if (
       resolve &&
       !called.includes(resolve) &&
-      (name !== "attention" || resolve === resolveAttention)
+      (name !== 'attention' || resolve === resolveAttention)
     ) {
       resolved = resolve(resolved, context)
       called.push(resolve)
@@ -476,14 +476,14 @@ function replaceIn(parent: Parent, find: (value: string) => Found[]): void {
   for (let index = 0; index < parent.children.length; index++) {
     const child = parent.children[index] as Nodes
 
-    if (child.type === "text") {
+    if (child.type === 'text') {
       const nodes = replaced(child, find(child.value))
 
       if (nodes) {
-        parent.children.splice(index, 1, ...(nodes as Parent["children"]))
+        parent.children.splice(index, 1, ...(nodes as Parent['children']))
         index += nodes.length - 1
       }
-    } else if (child.type !== "link" && child.type !== "linkReference" && "children" in child) {
+    } else if (child.type !== 'link' && child.type !== 'linkReference' && 'children' in child) {
       replaceIn(child, find)
     }
   }
@@ -498,7 +498,7 @@ function replaced(node: Text, found: Found[]): PhrasingContent[] | undefined {
   const add = (child: PhrasingContent) => {
     const previous = nodes.at(-1)
 
-    if (previous?.type === "text" && child.type === "text") {
+    if (previous?.type === 'text' && child.type === 'text') {
       previous.value += child.value
     } else {
       nodes.push(child)
@@ -508,7 +508,7 @@ function replaced(node: Text, found: Found[]): PhrasingContent[] | undefined {
 
   for (const { at, length, nodes: made } of found) {
     if (start !== at) {
-      add({ type: "text", value: node.value.slice(start, at) })
+      add({ type: 'text', value: node.value.slice(start, at) })
     }
 
     for (const child of made) {
@@ -519,7 +519,7 @@ function replaced(node: Text, found: Found[]): PhrasingContent[] | undefined {
   }
 
   if (start < node.value.length) {
-    add({ type: "text", value: node.value.slice(start) })
+    add({ type: 'text', value: node.value.slice(start) })
   }
 
   return nodes
@@ -558,7 +558,7 @@ function protocolFrom(value: string, from: number): number {
   for (let at = from; at < value.length; at++) {
     const head = value.slice(at, at + 8).toLowerCase()
 
-    if (head.startsWith("http://") || head.startsWith("https://") || head.startsWith("www.")) {
+    if (head.startsWith('http://') || head.startsWith('https://') || head.startsWith('www.')) {
       return at
     }
   }
@@ -584,7 +584,7 @@ function url(
     return undefined
   }
 
-  const protocol = www ? "" : value.slice(start, hostStart)
+  const protocol = www ? '' : value.slice(start, hostStart)
   const [kept, trail] = splitUrl(value.slice(domainStart, end))
 
   if (!kept) {
@@ -592,13 +592,13 @@ function url(
   }
 
   const link: Link = {
-    type: "link",
+    type: 'link',
     title: null,
-    url: (www ? "http://" : "") + protocol + kept,
-    children: [{ type: "text", value: protocol + kept }],
+    url: (www ? 'http://' : '') + protocol + kept,
+    children: [{ type: 'text', value: protocol + kept }],
   }
 
-  return trail ? [link, { type: "text", value: trail }] : [link]
+  return trail ? [link, { type: 'text', value: trail }] : [link]
 }
 
 function splitUrl(link: string): [string, string | undefined] {
@@ -618,11 +618,11 @@ function splitUrl(link: string): [string, string | undefined] {
   let moved = 0
 
   for (const character of kept) {
-    open += character === "(" ? 1 : character === ")" ? -1 : 0
+    open += character === '(' ? 1 : character === ')' ? -1 : 0
   }
 
   for (let index = 0; index < trail.length && open > 0; index++) {
-    if (trail[index] === ")") {
+    if (trail[index] === ')') {
       moved = index + 1
       open--
     }
@@ -648,7 +648,7 @@ function emailsIn(value: string): Found[] {
       localEnd++
     }
 
-    const domainEnd = value[localEnd] === "@" ? domainFrom(value, localEnd + 1) : -1
+    const domainEnd = value[localEnd] === '@' ? domainFrom(value, localEnd + 1) : -1
     const first =
       domainEnd < 0 || /[-\d_]/.test(value[domainEnd - 1]) ? -1 : linkable(value, start, localEnd)
 
@@ -659,10 +659,10 @@ function emailsIn(value: string): Found[] {
 
     const address = value.slice(first, domainEnd)
     const link: Link = {
-      type: "link",
+      type: 'link',
       title: null,
       url: `mailto:${address}`,
-      children: [{ type: "text", value: address }],
+      children: [{ type: 'text', value: address }],
     }
 
     found.push({ at: first, length: domainEnd - first, nodes: [link] })
@@ -713,7 +713,7 @@ function domainFrom(value: string, from: number): number {
 
   let labels = 0
 
-  while (value[at] === "." && at + 1 < value.length && DOMAIN.test(value[at + 1])) {
+  while (value[at] === '.' && at + 1 < value.length && DOMAIN.test(value[at + 1])) {
     at++
 
     while (at < value.length && DOMAIN.test(value[at])) {
@@ -751,7 +751,7 @@ function runs(value: string): Runs {
   let pathFrom = -1
   let pathTo = -1
   const judged = new Map<string, boolean>()
-  const passes = (part: string) => !part || (!part.includes("_") && /[a-zA-Z\d]/.test(part))
+  const passes = (part: string) => !part || (!part.includes('_') && /[a-zA-Z\d]/.test(part))
 
   return {
     host(from) {
@@ -779,13 +779,13 @@ function runs(value: string): Runs {
       return pathTo
     },
     domainPasses(start, end) {
-      const last = value.lastIndexOf(".", end - 1)
+      const last = value.lastIndexOf('.', end - 1)
 
       if (last < start) {
         return false
       }
 
-      const second = Math.max(value.lastIndexOf(".", last - 1) + 1, start)
+      const second = Math.max(value.lastIndexOf('.', last - 1) + 1, start)
       const key = `${second}:${end}`
       let judgement = judged.get(key)
 

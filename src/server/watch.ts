@@ -1,7 +1,7 @@
 /** Folder watches shared by every subscriber, opened by the first and closed by the last. */
 
-import fs from "node:fs"
-import { statOf } from "./files.ts"
+import fs from 'node:fs'
+import { statOf } from './files.ts'
 
 export type Watch = (dir: string, onChange: (name?: string) => void) => { close(): void }
 
@@ -18,7 +18,7 @@ interface Held {
  */
 const watchFolder: Watch = (dir, onChange) => {
   const watcher = fs.watch(dir, { persistent: false }, (_, name) => onChange(name ?? undefined))
-  watcher.on("error", () => watcher.close())
+  watcher.on('error', () => watcher.close())
   return watcher
 }
 
@@ -65,7 +65,7 @@ export class WatchRegistry {
     held.identity = identityOf(dir)
 
     try {
-      held.watcher = this.#watch(dir, (name) => {
+      held.watcher = this.#watch(dir, name => {
         if (this.#held.get(dir) === held && held.identity !== identityOf(dir)) {
           this.#open(dir, held)
         }

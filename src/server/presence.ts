@@ -3,11 +3,11 @@
  * switch that pauses sharing it, with what they read, with agents.
  */
 
-import fs from "node:fs"
-import path from "node:path"
-import type { Log } from "./http.ts"
-import type { Model } from "./model.ts"
-import { storeFailed, storeWrote } from "./store.ts"
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Log } from './http.ts'
+import type { Model } from './model.ts'
+import { storeFailed, storeWrote } from './store.ts'
 
 export interface Looking {
   page: string
@@ -21,7 +21,7 @@ export function presenceOf(model: Model): Presence {
   let presence = PRESENCES.get(model)
 
   if (!presence) {
-    presence = new Presence(path.join(model.store, "sharing.json"), model.log)
+    presence = new Presence(path.join(model.store, 'sharing.json'), model.log)
     PRESENCES.set(model, presence)
   }
 
@@ -40,7 +40,7 @@ export class Presence {
     this.#log = log
 
     try {
-      this.#paused = JSON.parse(fs.readFileSync(file, "utf8")).paused === true
+      this.#paused = JSON.parse(fs.readFileSync(file, 'utf8')).paused === true
     } catch {
       this.#paused = false
     }
@@ -61,9 +61,9 @@ export class Presence {
     try {
       fs.mkdirSync(store, { recursive: true })
       fs.writeFileSync(this.#file, JSON.stringify({ paused }))
-      storeWrote(this.#log, store, "sharing")
+      storeWrote(this.#log, store, 'sharing')
     } catch (error) {
-      storeFailed(this.#log, store, "sharing", error)
+      storeFailed(this.#log, store, 'sharing', error)
     }
 
     for (const listener of this.#listeners) {

@@ -1,21 +1,21 @@
 /** Blocks related by meaning across the documents a declaration names, by an embedding model on this machine. */
 
-import { createHash } from "node:crypto"
-import fs from "node:fs"
-import os from "node:os"
-import path from "node:path"
-import { pathToFileURL } from "node:url"
-import { type Block, titleOf } from "./blocks.ts"
-import { conventionsOf } from "./conventions.ts"
-import { Embedder, type Preparing } from "./embedder.ts"
-import type { Model } from "./model.ts"
-import { storeFailed, storeWrote } from "./store.ts"
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { type Block, titleOf } from './blocks.ts'
+import { conventionsOf } from './conventions.ts'
+import { Embedder, type Preparing } from './embedder.ts'
+import type { Model } from './model.ts'
+import { storeFailed, storeWrote } from './store.ts'
 
 export type RelatedState =
   | Preparing
-  | { status: "indexing"; done: number; total: number }
-  | { status: "ready" }
-  | { status: "failed"; message: string }
+  | { status: 'indexing'; done: number; total: number }
+  | { status: 'ready' }
+  | { status: 'failed'; message: string }
 
 export interface Neighbour {
   path: string
@@ -44,8 +44,8 @@ interface Corpus {
   inSeveralDocuments: Set<string>
 }
 
-const MODEL_KEY = "embeddinggemma-300m-5090578d"
-const RELATED_KINDS = new Set(["paragraph", "list", "table", "quote", "footnote"])
+const MODEL_KEY = 'embeddinggemma-300m-5090578d'
+const RELATED_KINDS = new Set(['paragraph', 'list', 'table', 'quote', 'footnote'])
 const MIN_WORDS = 6
 const LEAD_IN_WORDS = 12
 const CLOSE_ENOUGH = 0.65
@@ -62,7 +62,7 @@ const RELATEDS = new WeakMap<Model, Related>()
 const WORKER = process.env.FOLIO_EMBED_WORKER
   ? pathToFileURL(process.env.FOLIO_EMBED_WORKER)
   : new URL(
-      import.meta.url.endsWith(".ts") ? "./embed-worker.ts" : "./embed-worker.js",
+      import.meta.url.endsWith('.ts') ? './embed-worker.ts' : './embed-worker.js',
       import.meta.url,
     )
 
@@ -94,15 +94,15 @@ export class Related {
   #timer: NodeJS.Timeout | undefined
   #retry: NodeJS.Timeout | undefined
   #telling: NodeJS.Timeout | undefined
-  #indexed = ""
+  #indexed = ''
   #told = 0
   #failedAt = 0
 
   constructor(model: Model, embedder: Embedder) {
     this.#model = model
     this.#embedder = embedder
-    this.#file = path.join(model.store, "related", `${MODEL_KEY}.vec`)
-    embedder.onProgress = (preparing) => this.#set(preparing)
+    this.#file = path.join(model.store, 'related', `${MODEL_KEY}.vec`)
+    embedder.onProgress = preparing => this.#set(preparing)
   }
 
   start(): void {
@@ -120,7 +120,7 @@ export class Related {
   }
 
   version(urlPath: string): string {
-    return conventionsOf(this.#model).relates(urlPath) ? this.#version() : "off"
+    return conventionsOf(this.#model).relates(urlPath) ? this.#version() : 'off'
   }
 
   /** The blocks elsewhere closest to the given blocks taken together, closest first. */
@@ -129,9 +129,9 @@ export class Related {
       return { asked: false }
     }
 
-    const state = this.#state ?? { status: "indexing", done: 0, total: 0 }
+    const state = this.#state ?? { status: 'indexing', done: 0, total: 0 }
 
-    if (state.status !== "ready") {
+    if (state.status !== 'ready') {
       return { asked: true, state, related: [], version: this.#version() }
     }
 
@@ -162,9 +162,9 @@ export class Related {
       return { asked: false }
     }
 
-    const state = this.#state ?? { status: "indexing", done: 0, total: 0 }
+    const state = this.#state ?? { status: 'indexing', done: 0, total: 0 }
 
-    if (state.status !== "ready") {
+    if (state.status !== 'ready') {
       return { asked: true, state, related: [], version: this.#version() }
     }
 
@@ -189,10 +189,10 @@ export class Related {
     const state = this.#state
 
     return [
-      state?.status ?? "waiting",
-      state && "done" in state ? state.done : "",
+      state?.status ?? 'waiting',
+      state && 'done' in state ? state.done : '',
       this.#generation,
-    ].join(":")
+    ].join(':')
   }
 
   #nearest(
@@ -212,7 +212,7 @@ export class Related {
       if (
         !found ||
         away.has(entry.path) ||
-        (within && !entry.by.some((declaration) => within.has(declaration))) ||
+        (within && !entry.by.some(declaration => within.has(declaration))) ||
         corpus.inSeveralDocuments.has(entry.key) ||
         seen.has(once)
       ) {
@@ -260,11 +260,11 @@ export class Related {
 
         const { entries } = this.#corpusNow()
         const keys = new Map(entries.map(({ key, text }) => [key, text]))
-        const indexed = createHash("sha1")
+        const indexed = createHash('sha1')
           .update(
-            entries.map(({ path: at, block, key }) => `${at}\n${block.id}\n${key}`).join("\n"),
+            entries.map(({ path: at, block, key }) => `${at}\n${block.id}\n${key}`).join('\n'),
           )
-          .digest("hex")
+          .digest('hex')
 
         // Blocks moved, renamed or repeated change what a page lists without any new vector.
         if (indexed !== this.#indexed) {
@@ -278,7 +278,7 @@ export class Related {
           .sort(([, a], [, b]) => a.length - b.length)
 
         if (keys.size === 0) {
-          this.#set({ status: "ready" })
+          this.#set({ status: 'ready' })
           continue
         }
 
@@ -287,12 +287,12 @@ export class Related {
         }
 
         // A save's few changed blocks are embedded behind the lists already shown.
-        const quiet = this.#state?.status === "ready" && missing.length <= BATCH
+        const quiet = this.#state?.status === 'ready' && missing.length <= BATCH
 
         for (let start = 0; start < missing.length && !this.#again; start += BATCH) {
           if (!quiet) {
             this.#set({
-              status: "indexing",
+              status: 'indexing',
               done: keys.size - missing.length + start,
               total: keys.size,
             })
@@ -310,13 +310,13 @@ export class Related {
         }
 
         if (!this.#again) {
-          this.#set({ status: "ready" })
+          this.#set({ status: 'ready' })
           this.#compact(new Set(keys.keys()))
         }
       } while (this.#again)
     } catch (error) {
       this.#failedAt = Date.now()
-      this.#set({ status: "failed", message: (error as Error).message })
+      this.#set({ status: 'failed', message: (error as Error).message })
       clearTimeout(this.#retry)
       this.#retry = setTimeout(() => void this.#index(), RETRY_MS)
       this.#retry.unref()
@@ -362,7 +362,7 @@ export class Related {
     }
 
     for (let at = 0; held && at + size <= held.length; at += size) {
-      const key = held.subarray(at, at + KEY_BYTES).toString("hex")
+      const key = held.subarray(at, at + KEY_BYTES).toString('hex')
       const vector = new Float32Array(DIMENSIONS)
 
       Buffer.from(vector.buffer).set(held.subarray(at + KEY_BYTES, at + size))
@@ -372,7 +372,7 @@ export class Related {
 
   #keep(found: [string, Float32Array][]): void {
     const records = Buffer.concat(
-      found.flatMap(([key, vector]) => [Buffer.from(key, "hex"), Buffer.from(vector.buffer)]),
+      found.flatMap(([key, vector]) => [Buffer.from(key, 'hex'), Buffer.from(vector.buffer)]),
     )
 
     this.#writing = this.#writing
@@ -381,13 +381,13 @@ export class Related {
         await fs.promises.appendFile(this.#file, records)
       })
       .then(
-        () => storeWrote(this.#model.log, this.#model.store, "related"),
-        (error: unknown) => storeFailed(this.#model.log, this.#model.store, "related", error),
+        () => storeWrote(this.#model.log, this.#model.store, 'related'),
+        (error: unknown) => storeFailed(this.#model.log, this.#model.store, 'related', error),
       )
   }
 
   #compact(live: Set<string>): void {
-    const gone = [...this.#vectors.keys()].filter((key) => !live.has(key))
+    const gone = [...this.#vectors.keys()].filter(key => !live.has(key))
 
     if (gone.length <= live.size) {
       return
@@ -399,7 +399,7 @@ export class Related {
 
     const records = Buffer.concat(
       [...this.#vectors].flatMap(([key, vector]) => [
-        Buffer.from(key, "hex"),
+        Buffer.from(key, 'hex'),
         Buffer.from(vector.buffer),
       ]),
     )
@@ -410,8 +410,8 @@ export class Related {
         await fs.promises.rename(`${this.#file}.tmp`, this.#file)
       })
       .then(
-        () => storeWrote(this.#model.log, this.#model.store, "related"),
-        (error: unknown) => storeFailed(this.#model.log, this.#model.store, "related", error),
+        () => storeWrote(this.#model.log, this.#model.store, 'related'),
+        (error: unknown) => storeFailed(this.#model.log, this.#model.store, 'related', error),
       )
   }
 }
@@ -419,7 +419,7 @@ export class Related {
 /** Where Folio keeps what it fetches once for every folder it serves: the runtime and the model. */
 function cacheDir(): string {
   const xdg = process.env.XDG_CACHE_HOME
-  return path.join(xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), ".cache"), "folio")
+  return path.join(xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), '.cache'), 'folio')
 }
 
 function corpusOf(model: Model, kept: Map<string, { stamp: string; entries: Entry[] }>): Corpus {
@@ -436,7 +436,7 @@ function corpusOf(model: Model, kept: Map<string, { stamp: string; entries: Entr
     }
 
     const ids = (model.held(urlPath) ?? []).map(({ id }) => id)
-    const stamp = [model.hashOf(urlPath), ...by, ...ids].join("\0")
+    const stamp = [model.hashOf(urlPath), ...by, ...ids].join('\0')
     const held = kept.get(urlPath)
     const own = held?.stamp === stamp ? held.entries : entriesOf(urlPath, model.held(urlPath), by)
 
@@ -464,29 +464,29 @@ function corpusOf(model: Model, kept: Map<string, { stamp: string; entries: Entr
 }
 
 function entriesOf(urlPath: string, blocks: Block[] | undefined, by: string[]): Entry[] {
-  return (blocks ?? []).flatMap((block) => {
+  return (blocks ?? []).flatMap(block => {
     const text = plain(block.text)
     const words = text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0
 
     if (
       !RELATED_KINDS.has(block.kind) ||
       words < MIN_WORDS ||
-      (text.endsWith(":") && words < LEAD_IN_WORDS)
+      (text.endsWith(':') && words < LEAD_IN_WORDS)
     ) {
       return []
     }
 
-    const key = createHash("sha1").update(text.toLowerCase()).digest("hex")
+    const key = createHash('sha1').update(text.toLowerCase()).digest('hex')
     return [{ path: urlPath, block, key, text, by }]
   })
 }
 
 function plain(markdown: string): string {
   return withoutTags(withLinksAsText(markdown))
-    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/gm, "")
-    .replace(/^[ \t]*>[ \t]?/gm, "")
-    .replace(/[*_`~|#]+|-{3,}/g, " ")
-    .replace(/\s+/g, " ")
+    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/gm, '')
+    .replace(/^[ \t]*>[ \t]?/gm, '')
+    .replace(/[*_`~|#]+|-{3,}/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim()
 }
 
@@ -500,7 +500,7 @@ function mean(vectors: Float32Array[]): Float32Array {
   }
 
   const length = Math.hypot(...sum) || 1
-  return sum.map((value) => value / length)
+  return sum.map(value => value / length)
 }
 
 function dot(a: Float32Array, b: Float32Array): number {
@@ -515,19 +515,19 @@ function dot(a: Float32Array, b: Float32Array): number {
 
 /** Each `[text](address)` or `![text](address)` as its text alone, as `/!?\[([^\]]*)\]\([^)]*\)/g` replaces. */
 function withLinksAsText(markdown: string): string {
-  let out = ""
+  let out = ''
   let at = 0
 
-  for (let open = markdown.indexOf("[", at); open >= 0; open = markdown.indexOf("[", at)) {
-    const close = markdown.indexOf("]", open + 1)
+  for (let open = markdown.indexOf('[', at); open >= 0; open = markdown.indexOf('[', at)) {
+    const close = markdown.indexOf(']', open + 1)
 
     if (close < 0) {
       break
     }
 
-    const end = markdown[close + 1] === "(" ? markdown.indexOf(")", close + 2) : -1
+    const end = markdown[close + 1] === '(' ? markdown.indexOf(')', close + 2) : -1
 
-    if (markdown[close + 1] === "(" && end < 0) {
+    if (markdown[close + 1] === '(' && end < 0) {
       break
     }
 
@@ -537,7 +537,7 @@ function withLinksAsText(markdown: string): string {
       continue
     }
 
-    const start = open - 1 >= at && markdown[open - 1] === "!" ? open - 1 : open
+    const start = open - 1 >= at && markdown[open - 1] === '!' ? open - 1 : open
     out += markdown.slice(at, start) + markdown.slice(open + 1, close)
     at = end + 1
   }
@@ -547,11 +547,11 @@ function withLinksAsText(markdown: string): string {
 
 /** Each tag as one space, as `/<[^>]*>/g` replaces. */
 function withoutTags(markdown: string): string {
-  let out = ""
+  let out = ''
   let at = 0
 
-  for (let open = markdown.indexOf("<", at); open >= 0; open = markdown.indexOf("<", at)) {
-    const close = markdown.indexOf(">", open + 1)
+  for (let open = markdown.indexOf('<', at); open >= 0; open = markdown.indexOf('<', at)) {
+    const close = markdown.indexOf('>', open + 1)
 
     if (close < 0) {
       break

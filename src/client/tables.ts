@@ -3,11 +3,11 @@
  * consecutive lines starting or ending with a pipe form a table, headed when a divider line follows the first.
  */
 
-import type { Nodes, Paragraph, Root, RootContent, Table } from "mdast"
-import { defaultHandlers } from "remark-rehype"
-import type { Processor, Transformer } from "unified"
+import type { Nodes, Paragraph, Root, RootContent, Table } from 'mdast'
+import { defaultHandlers } from 'remark-rehype'
+import type { Processor, Transformer } from 'unified'
 
-type Point = NonNullable<Paragraph["position"]>["start"]
+type Point = NonNullable<Paragraph['position']>['start']
 
 interface Source {
   text: string
@@ -19,25 +19,25 @@ const HEADERLESS = new WeakSet<Table>()
 const EDGE_PIPE = /^\||(?<!\\)(?:\\\\)*\|$/
 const DIVIDER = /^(?=.*\|)\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/
 /** GFM keeps body cells beyond the header's count, so one header cell fits any row. */
-const PLACEHOLDER_HEADER = "| |\n|-|\n"
+const PLACEHOLDER_HEADER = '| |\n|-|\n'
 
 /** Turn runs of pipe lines into headerless tables, and widen every table to its widest row. */
 export function tables(this: Processor): Transformer<Root> {
   return (tree, file) => {
     // The parser counts offsets after a byte order mark, so the text it cuts from is read without one.
-    const source = String(file.value).replace(/^\uFEFF/, "")
-    const definitions = collect(tree, ["definition", "footnoteDefinition"])
-      .map((node) => source.slice(node.position?.start.offset, node.position?.end.offset))
-      .join("\n\n")
+    const source = String(file.value).replace(/^\uFEFF/, '')
+    const definitions = collect(tree, ['definition', 'footnoteDefinition'])
+      .map(node => source.slice(node.position?.start.offset, node.position?.end.offset))
+      .join('\n\n')
     const parse = (text: string) =>
       (this.parse(`${text}\n\n${definitions}`) as Root).children.filter(
-        (node) => node.type !== "definition" && node.type !== "footnoteDefinition",
+        node => node.type !== 'definition' && node.type !== 'footnoteDefinition',
       )
 
     convert(tree, 0, { text: source, parse, at: pointer(source) })
 
-    for (const table of collect(tree, ["table"]) as Table[]) {
-      const width = Math.max(...table.children.map((row) => row.children.length))
+    for (const table of collect(tree, ['table']) as Table[]) {
+      const width = Math.max(...table.children.map(row => row.children.length))
       const align = table.align ?? []
       table.align = [...align, ...Array(Math.max(0, width - align.length)).fill(null)]
     }
@@ -49,9 +49,9 @@ export const table: typeof defaultHandlers.table = (state, node) => {
   const element = defaultHandlers.table(state, node)
 
   if (HEADERLESS.has(node)) {
-    const sections = element.children.filter((child) => child.type === "element")
+    const sections = element.children.filter(child => child.type === 'element')
     element.children = state.wrap(
-      sections.filter((section) => section.tagName !== "thead"),
+      sections.filter(section => section.tagName !== 'thead'),
       true,
     )
   }
@@ -60,13 +60,13 @@ export const table: typeof defaultHandlers.table = (state, node) => {
 }
 
 function convert(parent: Nodes, quoteDepth: number, source: Source): void {
-  if (!("children" in parent)) {
+  if (!('children' in parent)) {
     return
   }
 
-  const depth = quoteDepth + (parent.type === "blockquote" ? 1 : 0)
-  parent.children = (parent.children as RootContent[]).flatMap((child) => {
-    if (child.type === "paragraph") {
+  const depth = quoteDepth + (parent.type === 'blockquote' ? 1 : 0)
+  parent.children = (parent.children as RootContent[]).flatMap(child => {
+    if (child.type === 'paragraph') {
       return split(child, depth, source)
     }
     convert(child, depth, source)
@@ -80,7 +80,7 @@ function split(paragraph: Paragraph, quoteDepth: number, source: Source): RootCo
   const segments: { table: boolean; start: number; lines: string[]; starts: number[] }[] = []
   for (const [index, raw] of source.text
     .slice(offset, paragraph.position?.end.offset)
-    .split("\n")
+    .split('\n')
     .entries()) {
     const line = strip(raw, index === 0 ? 0 : quoteDepth)
     const piped = EDGE_PIPE.test(line.trimEnd()) || DIVIDER.test(line.trimEnd())
@@ -109,21 +109,20 @@ function split(paragraph: Paragraph, quoteDepth: number, source: Source): RootCo
     }
   }
 
-  const cuts = merged.slice(1).map((segment) => segment.start)
+  const cuts = merged.slice(1).map(segment => segment.start)
   const spansCut = paragraph.children.some(
-    (child) =>
-      child.type !== "text" &&
+    child =>
+      child.type !== 'text' &&
       cuts.some(
-        (cut) =>
-          (child.position?.start.offset ?? 0) < cut && cut < (child.position?.end.offset ?? 0),
+        cut => (child.position?.start.offset ?? 0) < cut && cut < (child.position?.end.offset ?? 0),
       ),
   )
 
-  if (!merged.some((segment) => segment.table) || spansCut) {
+  if (!merged.some(segment => segment.table) || spansCut) {
     return [paragraph]
   }
 
-  const dividers = merged.map((segment) =>
+  const dividers = merged.map(segment =>
     segment.table && DIVIDER.test(segment.lines[1].trimEnd()) ? segment.lines[1].trim() : undefined,
   )
   const places: number[] = []
@@ -134,23 +133,23 @@ function split(paragraph: Paragraph, quoteDepth: number, source: Source): RootCo
       places.push(
         ...(index > 0 ? [first] : []),
         ...(segment.table ? [first, first] : []),
-        ...kept.map((at) => segment.starts[at]),
+        ...kept.map(at => segment.starts[at]),
       )
 
       return (
-        (segment.table ? PLACEHOLDER_HEADER : "") + kept.map((at) => segment.lines[at]).join("\n")
+        (segment.table ? PLACEHOLDER_HEADER : '') + kept.map(at => segment.lines[at]).join('\n')
       )
     })
-    .join("\n\n")
+    .join('\n\n')
   const blocks = source.parse(text)
-  const expected = merged.map((segment) => (segment.table ? "table" : "paragraph"))
+  const expected = merged.map(segment => (segment.table ? 'table' : 'paragraph'))
 
   // A continuation line lifted out of its paragraph can parse as another block, e.g. `2. x` as a list.
-  if (blocks.map((block) => block.type).join() !== expected.join()) {
+  if (blocks.map(block => block.type).join() !== expected.join()) {
     return [paragraph]
   }
 
-  const lineStarts = [0, ...[...text.matchAll(/\n/g)].map((found) => found.index + 1)]
+  const lineStarts = [0, ...[...text.matchAll(/\n/g)].map(found => found.index + 1)]
   const inFile = ({ line, offset: at = 0 }: Point) =>
     source.at(places[line - 1] + at - lineStarts[line - 1])
 
@@ -161,10 +160,10 @@ function split(paragraph: Paragraph, quoteDepth: number, source: Source): RootCo
     placeWithin(block, inFile)
     block.position = { start: source.at(merged[index].start), end: source.at(end) }
 
-    if (block.type === "table" && divider) {
+    if (block.type === 'table' && divider) {
       block.children.shift()
       block.align = alignments(divider)
-    } else if (block.type === "table") {
+    } else if (block.type === 'table') {
       HEADERLESS.add(block)
     }
   }
@@ -174,7 +173,7 @@ function split(paragraph: Paragraph, quoteDepth: number, source: Source): RootCo
 
 /** Nodes parsed from the rewritten text take their place in the file, so each knows where it was written. */
 function placeWithin(node: Nodes, inFile: (point: Point) => Point): void {
-  for (const child of "children" in node ? node.children : []) {
+  for (const child of 'children' in node ? node.children : []) {
     if (child.position) {
       child.position = { start: inFile(child.position.start), end: inFile(child.position.end) }
     }
@@ -189,9 +188,9 @@ function placeWithin(node: Nodes, inFile: (point: Point) => Point): void {
 }
 
 function pointer(text: string): (offset: number) => Point {
-  const breaks = [...text.matchAll(/\n/g)].map((found) => found.index)
+  const breaks = [...text.matchAll(/\n/g)].map(found => found.index)
 
-  return (offset) => {
+  return offset => {
     let [low, high] = [0, breaks.length]
 
     while (low < high) {
@@ -203,21 +202,21 @@ function pointer(text: string): (offset: number) => Point {
   }
 }
 
-function alignments(divider: string): Table["align"] {
+function alignments(divider: string): Table['align'] {
   return divider
-    .replace(/^\||\|$/g, "")
-    .split("|")
-    .map((cell) => {
-      const [left, right] = [cell.trim().startsWith(":"), cell.trim().endsWith(":")]
+    .replace(/^\||\|$/g, '')
+    .split('|')
+    .map(cell => {
+      const [left, right] = [cell.trim().startsWith(':'), cell.trim().endsWith(':')]
 
-      return left && right ? "center" : left ? "left" : right ? "right" : null
+      return left && right ? 'center' : left ? 'left' : right ? 'right' : null
     })
 }
 
 function strip(line: string, quoteDepth: number): string {
   let content = line
   for (let level = 0; level < quoteDepth; level++) {
-    content = content.replace(/^\s*>/, "")
+    content = content.replace(/^\s*>/, '')
   }
 
   return content.trimStart()
@@ -226,7 +225,7 @@ function strip(line: string, quoteDepth: number): string {
 function collect(tree: Nodes, types: string[]): Nodes[] {
   const found = types.includes(tree.type) ? [tree] : []
 
-  return "children" in tree
-    ? [...found, ...tree.children.flatMap((child) => collect(child, types))]
+  return 'children' in tree
+    ? [...found, ...tree.children.flatMap(child => collect(child, types))]
     : found
 }

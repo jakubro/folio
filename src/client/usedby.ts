@@ -1,17 +1,17 @@
 /** What a file reaches: the documents that include it or embed or query its data, listed below its page. */
 
-import type { Dependent } from "../server/impact.ts"
-import { href } from "./tree.ts"
+import type { Dependent } from '../server/impact.ts'
+import { href } from './tree.ts'
 
 const RETRY_MS = 2000
-const HOW = { includes: "includes it", embeds: "embeds or queries its data" }
+const HOW = { includes: 'includes it', embeds: 'embeds or queries its data' }
 
 export class UsedBy {
-  readonly #section = document.createElement("section")
+  readonly #section = document.createElement('section')
   #shown: string | undefined
 
   constructor(main: HTMLElement) {
-    this.#section.className = "backlinks used-by"
+    this.#section.className = 'backlinks used-by'
     this.#section.hidden = true
     main.append(this.#section)
   }
@@ -39,15 +39,15 @@ export class UsedBy {
       return
     }
 
-    const list = document.createElement("ul")
+    const list = document.createElement('ul')
 
     list.append(
       ...found.map(({ source, how }) => {
-        const item = document.createElement("li")
+        const item = document.createElement('li')
         item.append(
-          Object.assign(document.createElement("a"), { href: href(source), textContent: source }),
-          Object.assign(document.createElement("span"), {
-            className: "used-by-how",
+          Object.assign(document.createElement('a'), { href: href(source), textContent: source }),
+          Object.assign(document.createElement('span'), {
+            className: 'used-by-how',
             textContent: ` ${HOW[how]}`,
           }),
         )
@@ -55,9 +55,9 @@ export class UsedBy {
       }),
     )
     this.#section.replaceChildren(
-      Object.assign(document.createElement("h2"), {
-        className: "backlinks-title",
-        textContent: "Used by",
+      Object.assign(document.createElement('h2'), {
+        className: 'backlinks-title',
+        textContent: 'Used by',
       }),
       list,
     )

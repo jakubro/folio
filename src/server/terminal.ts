@@ -1,14 +1,14 @@
 /** What a running Folio tells a person watching it, coloured and with a live progress line on a terminal only. */
 
-import { styleText } from "node:util"
-import type { Help } from "./args.ts"
-import type { Level, Log } from "./http.ts"
-import type { Model } from "./model.ts"
+import { styleText } from 'node:util'
+import type { Help } from './args.ts'
+import type { Level, Log } from './http.ts'
+import type { Model } from './model.ts'
 
 type Format = Parameters<typeof styleText>[0]
 
-const COLOURS: Partial<Record<Level, Format>> = { warning: "yellow", error: "red" }
-const SPINNER = [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"]
+const COLOURS: Partial<Record<Level, Format>> = { warning: 'yellow', error: 'red' }
+const SPINNER = [...'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏']
 const TURN_MS = 80
 
 /** A live line's text, or a function giving it, asked again at each turn of the spinner. */
@@ -28,15 +28,15 @@ export function terminal(stream: NodeJS.WriteStream, verbose: boolean): Terminal
   const paint = (format: Format, line: string) => styleText(format, line, { stream })
   const hide = () => {
     if (shown) {
-      stream.write("\r\x1b[2K")
+      stream.write('\r\x1b[2K')
       shown = false
     }
   }
   const show = () => {
     if (text !== undefined) {
-      const line = `${SPINNER[frame]} ${typeof text === "function" ? text() : text}`
+      const line = `${SPINNER[frame]} ${typeof text === 'function' ? text() : text}`
       // Clearing reaches one row only: a line the terminal wraps would leave its first row behind.
-      stream.write(paint("dim", stream.columns > 1 ? line.slice(0, stream.columns - 1) : line))
+      stream.write(paint('dim', stream.columns > 1 ? line.slice(0, stream.columns - 1) : line))
       shown = true
     }
   }
@@ -47,19 +47,19 @@ export function terminal(stream: NodeJS.WriteStream, verbose: boolean): Terminal
   }
 
   return {
-    log: (line, level = "error") => {
-      if (!verbose && (level === "request" || level === "update")) {
+    log: (line, level = 'error') => {
+      if (!verbose && (level === 'request' || level === 'update')) {
         return
       }
 
       const colour = COLOURS[level]
       hide()
       stream.write(
-        `${paint("dim", new Date().toISOString().slice(11, 19))} ${colour ? paint(colour, line) : line}\n`,
+        `${paint('dim', new Date().toISOString().slice(11, 19))} ${colour ? paint(colour, line) : line}\n`,
       )
       show()
     },
-    progress: (next) => {
+    progress: next => {
       hide()
       text = live ? next : undefined
 
@@ -79,11 +79,11 @@ export function terminal(stream: NodeJS.WriteStream, verbose: boolean): Terminal
 export function clientName(client: unknown): string | undefined {
   const { name, version } = (client ?? {}) as { name?: unknown; version?: unknown }
 
-  if (typeof name !== "string" || !name) {
+  if (typeof name !== 'string' || !name) {
     return undefined
   }
 
-  return typeof version === "string" && version ? `${name} ${version}` : name
+  return typeof version === 'string' && version ? `${name} ${version}` : name
 }
 
 export function reading(model: Model): string {
@@ -96,19 +96,19 @@ export function painter(stream: NodeJS.WriteStream): (format: Format, text: stri
 
 export function helpText({ title, sections }: Help, stream: NodeJS.WriteStream): string {
   const paint = painter(stream)
-  const lines = [paint("bold", title)]
+  const lines = [paint('bold', title)]
 
   for (const { title: heading, rows } of sections) {
-    const width = Math.max(0, ...rows.map((row) => (Array.isArray(row) ? row[0].length : 0)))
+    const width = Math.max(0, ...rows.map(row => (Array.isArray(row) ? row[0].length : 0)))
 
-    lines.push("", paint("bold", heading))
+    lines.push('', paint('bold', heading))
 
     for (const row of rows) {
       lines.push(
-        Array.isArray(row) ? `  ${paint("cyan", row[0].padEnd(width))}  ${row[1]}` : `  ${row}`,
+        Array.isArray(row) ? `  ${paint('cyan', row[0].padEnd(width))}  ${row[1]}` : `  ${row}`,
       )
     }
   }
 
-  return `${lines.join("\n")}\n`
+  return `${lines.join('\n')}\n`
 }

@@ -1,9 +1,9 @@
 /** The embedding model on a worker thread, started when there is text to embed and stopped once idle. */
 
-import { Worker } from "node:worker_threads"
+import { Worker } from 'node:worker_threads'
 
 export interface Preparing {
-  status: "installing" | "downloading"
+  status: 'installing' | 'downloading'
   done?: number
   total?: number
 }
@@ -14,10 +14,10 @@ interface Waiting {
 }
 
 type Reply =
-  | { type: "ready" }
-  | ({ type: "progress" } & Preparing)
-  | { type: "embedded"; id: number; vectors: Float32Array }
-  | { type: "failed"; id?: number; message: string }
+  | { type: 'ready' }
+  | ({ type: 'progress' } & Preparing)
+  | { type: 'embedded'; id: number; vectors: Float32Array }
+  | { type: 'failed'; id?: number; message: string }
 
 const IDLE_MS = 60_000
 
@@ -43,7 +43,7 @@ export class Embedder {
 
     const vectors = await new Promise<Float32Array>((resolve, reject) => {
       this.#waiting.set(id, { resolve, reject })
-      worker.thread.postMessage({ type: "embed", id, texts, query })
+      worker.thread.postMessage({ type: 'embed', id, texts, query })
     })
     const size = vectors.length / texts.length
 
@@ -83,12 +83,12 @@ export class Embedder {
 
     ready.catch(() => {})
     thread.unref()
-    thread.on("message", (reply: Reply) => {
-      if (reply.type === "ready") {
+    thread.on('message', (reply: Reply) => {
+      if (reply.type === 'ready') {
         prepared?.resolve()
-      } else if (reply.type === "progress") {
+      } else if (reply.type === 'progress') {
         this.onProgress(reply)
-      } else if (reply.type === "failed" && reply.id === undefined) {
+      } else if (reply.type === 'failed' && reply.id === undefined) {
         died(reply.message)
         void thread.terminate()
       } else if (reply.id !== undefined) {
@@ -96,7 +96,7 @@ export class Embedder {
 
         this.#waiting.delete(reply.id)
 
-        if (reply.type === "embedded") {
+        if (reply.type === 'embedded') {
           waiting?.resolve(reply.vectors)
         } else {
           waiting?.reject(new Error(reply.message))
@@ -105,9 +105,9 @@ export class Embedder {
         this.#rest(thread)
       }
     })
-    thread.on("error", (error: Error) => died(error.message))
-    thread.on("exit", (code) => died(`the embedding model exited with code ${code}`))
-    thread.postMessage({ type: "prepare", cache: this.#cache })
+    thread.on('error', (error: Error) => died(error.message))
+    thread.on('exit', code => died(`the embedding model exited with code ${code}`))
+    thread.postMessage({ type: 'prepare', cache: this.#cache })
     this.#worker = { thread, ready }
     return this.#worker
   }

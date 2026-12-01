@@ -3,20 +3,20 @@
  * in a document a declaration's `save` places holds REF's result as plain markdown, rewritten as it moves.
  */
 
-import { createHash, randomUUID } from "node:crypto"
-import fs from "node:fs"
-import path from "node:path"
-import type { Block } from "./blocks.ts"
-import { conventionsOf, type Digest } from "./conventions.ts"
-import type { Cell, Data, Embedded } from "./data.ts"
-import { digest } from "./digest.ts"
-import { documentsOf, type Standing } from "./documents.ts"
-import { confine, type Glob, readRegular, statOf, templateOf } from "./files.ts"
-import type { Model } from "./model.ts"
-import { alive, startOf } from "./processes.ts"
-import { storeFailed, storeWrote } from "./store.ts"
-import { fileVersion } from "./versions.ts"
-import { writers } from "./writers.ts"
+import { createHash, randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Block } from './blocks.ts'
+import { conventionsOf, DECLARATION, type Digest } from './conventions.ts'
+import type { Cell, Data, Embedded } from './data.ts'
+import { digest } from './digest.ts'
+import { documentsOf, type Standing } from './documents.ts'
+import { confine, type Glob, isInside, readRegular, statOf, templateOf } from './files.ts'
+import type { Model } from './model.ts'
+import { alive, startOf } from './processes.ts'
+import { storeFailed, storeWrote } from './store.ts'
+import { fileVersion } from './versions.ts'
+import { writers } from './writers.ts'
 
 export interface ViewProblem {
   line: number
@@ -33,7 +33,7 @@ interface Region {
 }
 
 interface DigestAsked {
-  period: "day" | "week"
+  period: 'day' | 'week'
   from: number
   /** The end of a period already over; a current period runs to now. */
   to?: number
@@ -55,6 +55,20 @@ interface Inputs {
   tables: Standing
 }
 
+interface Reach {
+  paths: Read[]
+  walked: Record<string, string | undefined>
+  included: string[]
+  tables: { names: string[]; version: string }[]
+}
+
+interface Read {
+  named: string
+  real: string | undefined
+  version: string | undefined
+  links: string[]
+}
+
 interface Lines {
   lines: string[]
   /** The line ending after each line but the last. */
@@ -71,7 +85,7 @@ const END = /^<!--\s*\/folio view\s*-->\s*$/
 /** A line opening a code fence, or an HTML block that runs on past its own line, as a marker does. */
 const OPENS =
   /^ {0,3}(?:`{3,}|~{3,}|<(?:script|pre|style|textarea)(?:[\s>]|$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\[)/i
-const MARK = "<!-- folio view:"
+const MARK = '<!-- folio view:'
 /** Copies an earlier Folio left carry their document's name before the id, and are swept as well. */
 const TEMPORARY = /^\.(?:.+\.)?[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.folio$/
 const SETTLE_MS = 100
@@ -115,8 +129,9 @@ export class Saved {
   readonly #own = new Map<string, number>()
   readonly #readAt = new Map<string, Inputs>()
   readonly #replacements = new Map<string, number>()
-  readonly #yielded = new Set<string>()
   readonly #reread = new Map<string, string>()
+  readonly #marked = new Set<string>()
+  readonly #reading = new Map<string, Reach>()
   readonly #lastWrite = new Map<string, number>()
   readonly #wrote = new Map<string, string>()
   #later: NodeJS.Timeout | undefined
@@ -128,6 +143,7 @@ export class Saved {
   #running: Promise<void> | undefined
   #swept: Promise<void> | undefined
   #again = false
+  #digesting = false
 
   readonly #digestMs: number
   readonly #now: () => number
@@ -145,17 +161,25 @@ export class Saved {
     this.#digestMs = digestMs
     this.#now = now
     this.#held = held
-    this.#file = path.join(model.store, "views.json")
-    this.#journal = path.join(model.store, "writing.json")
+    this.#file = path.join(model.store, 'views.json')
+    this.#journal = path.join(model.store, 'writing.json')
   }
 
   start(): void {
     this.#swept = this.#sweep()
-    this.#model.listen((changed) => {
+    this.#mark(undefined)
+    this.#model.listen(changed => {
       this.#heard(changed)
-      this.#schedule()
+
+      if (this.#mark(changed) || this.#moves(changed)) {
+        this.#schedule()
+      }
     })
-    this.#model.listenFolders(() => this.#schedule())
+    this.#model.listenFolders(dir => {
+      if (this.#reaches(dir)) {
+        this.#schedule()
+      }
+    })
     this.#schedule()
   }
 
@@ -177,7 +201,7 @@ export class Saved {
 
   async settled(): Promise<void> {
     while (this.#timer || this.#running || this.#retry) {
-      await (this.#running ?? new Promise((resolve) => setTimeout(resolve, SETTLE_MS)))
+      await (this.#running ?? new Promise(resolve => setTimeout(resolve, SETTLE_MS)))
     }
   }
 
@@ -203,6 +227,69 @@ export class Saved {
     })
   }
 
+  #mark(changed: readonly string[] | undefined): boolean {
+    let touched = false
+
+    if (!changed) {
+      this.#marked.clear()
+    }
+
+    for (const urlPath of changed ?? this.#model.paths()) {
+      touched ||= this.#marked.has(urlPath)
+
+      if (this.#model.held(urlPath)?.some(({ text }) => text.includes(MARK))) {
+        this.#marked.add(urlPath)
+        touched = true
+      } else {
+        this.#marked.delete(urlPath)
+      }
+    }
+
+    return touched
+  }
+
+  #moves(changed: readonly string[] | undefined): boolean {
+    return (
+      changed === undefined ||
+      this.#digesting ||
+      changed.some(urlPath => path.posix.basename(urlPath) === DECLARATION) ||
+      this.#included(changed) ||
+      [...this.#reading.values()].some(({ tables }) =>
+        tables.some(({ names, version }) => this.#data.documentsVersion(names) !== version),
+      )
+    )
+  }
+
+  #included(changed: readonly string[]): boolean {
+    const files = changed.map(urlPath => path.join(this.#model.root, urlPath))
+    return [...this.#reading.values()].some(({ included }) =>
+      files.some(file => included.includes(file)),
+    )
+  }
+
+  /**
+   * A folder renamed or replaced is heard only in its parent, so a change counts in a walked folder
+   * and at or above a path a view read, or a folder holding a link on its way, once that path moved
+   * or leads elsewhere.
+   */
+  #reaches(dir: string): boolean {
+    const root = this.#model.root
+    const under = (at: string | undefined) =>
+      at !== undefined && (at === dir || at.startsWith(`${dir}${path.sep}`))
+
+    return [...this.#reading.values()].some(
+      ({ paths, walked }) =>
+        Object.entries(walked).some(
+          ([at, version]) => at === dir || (under(at) && fileVersion(at) !== version),
+        ) ||
+        paths.some(
+          ({ named, real, version, links }) =>
+            (under(named) || under(real) || links.some(under)) &&
+            (fileVersion(named) !== version || leadsTo(root, named) !== real),
+        ),
+    )
+  }
+
   #heard(changed: readonly string[] | undefined): void {
     for (const urlPath of changed ?? []) {
       if ((this.#own.get(urlPath) ?? 0) >= Date.now()) {
@@ -225,7 +312,9 @@ export class Saved {
 
     const written = new Set<string>()
 
-    for (const urlPath of new Set([...digests.keys(), ...this.#model.paths()])) {
+    this.#digesting = digests.size > 0
+
+    for (const urlPath of new Set([...digests.keys(), ...this.#marked])) {
       const file = path.join(this.#model.root, urlPath)
       const real = realPathOf(this.#model.root, urlPath)
       // A link's target is written as itself when the model holds it, and only where an entry names it.
@@ -264,6 +353,12 @@ export class Saved {
       }
     }
 
+    for (const urlPath of this.#reading.keys()) {
+      if (!seen.has(urlPath)) {
+        this.#reading.delete(urlPath)
+      }
+    }
+
     for (const urlPath of [...this.#failed.keys(), ...Object.keys(this.#kept)]) {
       if (!seen.has(urlPath)) {
         this.#failed.delete(urlPath)
@@ -278,7 +373,7 @@ export class Saved {
     const refused = new Map<string, ViewProblem[]>()
     const root = this.#model.root
     const templates = declared.flatMap(({ path: at }) => [at, realOf(root, at)]).map(templateOf)
-    const all: Glob = { test: (at) => templates.some((template) => template.test(at)) }
+    const all: Glob = { test: at => templates.some(template => template.test(at)) }
 
     const now = this.#now()
     let boundary = Number.POSITIVE_INFINITY
@@ -287,13 +382,13 @@ export class Saved {
     for (const { path: at, period, declaredIn, line } of declared) {
       const from = periodStart(period, now)
       const named = (start: number) =>
-        at.replaceAll("{day}", dayOf(start)).replaceAll("{week}", weekOf(start))
+        at.replaceAll('{day}', dayOf(start)).replaceAll('{week}', weekOf(start))
       const urlPath = named(from)
       const file = path.join(root, urlPath)
       const before = periodStart(period, from - 1)
       boundary = Math.min(boundary, nextStart(period, from))
 
-      if (!inside(root, path.dirname(file)) || !placeable(root, urlPath)) {
+      if (!(inside(root, path.dirname(file)) && placeable(root, urlPath))) {
         refused.set(declaredIn, [
           ...(refused.get(declaredIn) ?? []),
           {
@@ -321,7 +416,7 @@ export class Saved {
             Buffer.from(`# Digest\n\n${MARK} digest -->\n<!-- /folio view -->\n`),
           )
         } else if (!there.isFile()) {
-          failed = there.isDirectory() ? "EISDIR" : "EEXIST"
+          failed = there.isDirectory() ? 'EISDIR' : 'EEXIST'
         }
       } catch (error) {
         const { code, message } = error as NodeJS.ErrnoException
@@ -384,33 +479,33 @@ export class Saved {
       `[${path.posix.basename(at)}](${encodeURI(path.posix.relative(folder, at))})`
     const root = this.#model.root
     const digests = new Set(
-      [urlPath, ...this.#model.paths().filter((at) => asked.digests.test(at))].map((at) =>
+      [urlPath, ...this.#model.paths().filter(at => asked.digests.test(at))].map(at =>
         realPathOf(root, at),
       ),
     )
     const listed = documents.filter(
-      ({ path: at }) => !asked.digests.test(at) && !digests.has(realPathOf(root, at) ?? at),
+      ({ path: at }) => !(asked.digests.test(at) || digests.has(realPathOf(root, at) ?? at)),
     )
     const lines = [
-      "",
-      `Changes ${asked.period === "day" ? `on ${dayOf(asked.from)}` : `in the week of ${dayOf(asked.from)}`}.`,
-      "",
+      '',
+      `Changes ${asked.period === 'day' ? `on ${dayOf(asked.from)}` : `in the week of ${dayOf(asked.from)}`}.`,
+      '',
     ]
-    let heading = ""
+    let heading = ''
 
     for (const { path: at, status } of listed.sort((a, b) => a.path.localeCompare(b.path))) {
       const dir = path.posix.dirname(at)
 
       if (dir !== heading) {
         heading = dir
-        lines.push(`### ${dir === "." ? "/" : `${dir}/`}`, "")
+        lines.push(`### ${dir === '.' ? '/' : `${dir}/`}`, '')
       }
 
       lines.push(`- ${link(at)} - ${status}`)
     }
 
     if (values.length > 0) {
-      lines.push("", "### Values", "")
+      lines.push('', '### Values', '')
 
       for (const { document, reference, before, after } of values) {
         lines.push(`- \`${reference}\` in ${link(document)}: ${before} -> ${after}`)
@@ -418,10 +513,10 @@ export class Saved {
     }
 
     if (listed.length + values.length === 0) {
-      lines.push("Nothing has changed yet.")
+      lines.push('Nothing has changed yet.')
     }
 
-    const body = [...lines, ""].join("\n")
+    const body = [...lines, ''].join('\n')
     this.#digested.set(urlPath, { from: asked.from, at: now, body })
     return body
   }
@@ -438,9 +533,10 @@ export class Saved {
     const before = JSON.stringify([this.problems(urlPath)])
     const lines = linesOf(text)
     const { regions, open } = regionsOf(lines.lines, blocks)
-    const failed: ViewProblem[] = open.map((line) => ({
+    this.#reading.set(urlPath, await this.#reach(file, regions))
+    const failed: ViewProblem[] = open.map(line => ({
       line: line + 1,
-      what: "This view has no closing <!-- /folio view --> line, so Folio writes nothing into it.",
+      what: 'This view has no closing <!-- /folio view --> line, so Folio writes nothing into it.',
     }))
     const replaced: ViewProblem[] = []
     const written: Record<string, string> = {}
@@ -453,35 +549,20 @@ export class Saved {
 
     for (const [index, region] of regions.entries()) {
       const key = `${index}\0${region.reference}`
-      const now = region.body.join("\n")
+      const now = region.body.join('\n')
 
       // A digest of an earlier period rests as it was last written.
-      if (region.reference === "digest" && !asked && this.#digestPaths.test(urlPath)) {
+      if (region.reference === 'digest' && !asked && this.#digestPaths.test(urlPath)) {
         written[key] = hash(now)
         continue
       }
 
-      const result: Embedded =
-        region.reference !== "digest"
-          ? await this.#data.embedReference(file, region.reference)
-          : asked
-            ? { version: "", value: await this.#digest(urlPath, asked) }
-            : {
-                version: "",
-                error: "a digest is written only into a document declared under digests.",
-              }
-      const unread = (result.leftOut ?? []).map(({ path: at }) => at).join(", ")
-      const body =
-        result.error !== undefined || unread
-          ? undefined
-          : region.reference === "digest"
-            ? String(result.value)
-            : markdown(result)
+      const { result, unread, body } = await this.#viewOf(urlPath, file, region.reference, asked)
 
       if (body === undefined) {
         failed.push({
           line: region.start + 1,
-          what: `The view ${region.reference} cannot be written: ${result.error ?? (unread ? `${unread} cannot be read` : "it holds nothing to write.")}`,
+          what: `The view ${region.reference} cannot be written: ${result.error ?? (unread ? `${unread} cannot be read` : 'it holds nothing to write.')}`,
         })
 
         if (was.writtenBodies[key] !== undefined) {
@@ -491,39 +572,21 @@ export class Saved {
         continue
       }
 
-      const next = raw(contained(body)).split("\n")
-      const moved = next.join("\n") !== now
+      const next = raw(contained(body)).split('\n')
+      const moved = next.join('\n') !== now
 
-      // A view whose result moves with each of its own writes would rewrite its document forever.
-      const echoed = `${urlPath}\0${key}`
-      const inputs =
-        region.reference === "digest" ? undefined : await this.#inputs(file, region.reference)
-      const echo =
-        moved &&
-        was.writtenText !== undefined &&
-        !spent &&
-        inputs?.itself === true &&
-        this.#unmoved(this.#readAt.get(echoed), inputs, urlPath)
-      const echoes = echo ? (this.#echoes.get(echoed) ?? 0) + 1 : 0
-      const replacedNow =
-        was.writtenBodies[key] !== undefined && hash(now) !== was.writtenBodies[key]
-      // Another writer, such as a Folio serving a folder above or below, would trade the region forever;
-      // a replacement long after Folio's write is a hand edit, and starts the run again, unless stopped.
-      const quick = Date.now() - (this.#lastWrite.get(urlPath) ?? 0) < REPLACED_MS
-
-      if (!replacedNow && this.#yielded.delete(echoed)) {
-        this.#replacements.delete(echoed)
-      }
-
-      const stored = this.#replacements.get(echoed) ?? 0
-      const replacements = replacedNow && (quick || stored >= ECHOES) ? stored : 0
-      this.#echoes.set(echoed, echoes)
+      const { echoed, inputs, echoes, replacedNow, replacements } = await this.#repeats(
+        urlPath,
+        file,
+        key,
+        region.reference,
+        now,
+        moved,
+        was,
+        spent,
+      )
 
       if (echoes >= ECHOES || replacements >= ECHOES) {
-        if (replacements >= ECHOES) {
-          this.#yielded.add(echoed)
-        }
-
         failed.push({
           line: region.start + 1,
           what:
@@ -554,7 +617,7 @@ export class Saved {
         })
       }
 
-      written[key] = hash(next.join("\n"))
+      written[key] = hash(next.join('\n'))
 
       if (moved) {
         region.next = next
@@ -574,7 +637,7 @@ export class Saved {
         wrote = `The views cannot be written into this document: ${code ?? message}.`
       }
 
-      if (typeof wrote === "string") {
+      if (typeof wrote === 'string') {
         failed.push({ line: regions[0].start + 1, what: wrote })
         this.#failed.set(urlPath, failed)
 
@@ -620,6 +683,109 @@ export class Saved {
     }
   }
 
+  async #reach(file: string, regions: Region[]): Promise<Reach> {
+    const root = this.#model.root
+    const reach: Reach = { paths: [], walked: {}, included: [], tables: [] }
+    const reached = (named: string) => {
+      const real = leadsTo(root, named)
+      reach.paths.push({
+        named,
+        real,
+        version: fileVersion(named),
+        links: linkFolders(root, named),
+      })
+      return real
+    }
+
+    for (const { reference } of regions) {
+      if (reference !== 'digest') {
+        const {
+          files,
+          dirs = [],
+          written = [],
+          missing,
+          tables,
+        } = await this.#data.reads(file, reference)
+
+        for (const named of [...files, ...written, ...(missing ? [missing] : [])]) {
+          reached(named)
+        }
+
+        for (const dir of dirs) {
+          reach.walked[dir] = fileVersion(dir)
+        }
+
+        if (reference.startsWith('#')) {
+          for (const from of this.#data.fenceIncludes(file, reference)) {
+            if (from !== file) {
+              reach.included.push(from, reached(from) ?? from)
+            }
+          }
+        }
+
+        if (tables) {
+          reach.tables.push({ names: tables, version: this.#data.documentsVersion(tables) })
+        }
+      }
+    }
+
+    return reach
+  }
+
+  async #viewOf(urlPath: string, file: string, reference: string, asked?: DigestAsked) {
+    const result: Embedded =
+      reference !== 'digest'
+        ? await this.#data.embedReference(file, reference)
+        : asked
+          ? { version: '', value: await this.#digest(urlPath, asked) }
+          : {
+              version: '',
+              error: 'a digest is written only into a document declared under digests.',
+            }
+    const unread = (result.leftOut ?? []).map(({ path: at }) => at).join(', ')
+    const body =
+      result.error !== undefined || unread
+        ? undefined
+        : reference === 'digest'
+          ? String(result.value)
+          : markdown(result)
+
+    return { result, unread, body }
+  }
+
+  async #repeats(
+    urlPath: string,
+    file: string,
+    key: string,
+    reference: string,
+    now: string,
+    moved: boolean,
+    was: Kept,
+    spent: boolean,
+  ) {
+    // A view whose result moves with each of its own writes would rewrite its document forever.
+    const echoed = `${urlPath}\0${key}`
+    const inputs = reference === 'digest' ? undefined : await this.#inputs(file, reference)
+    const echo =
+      moved &&
+      was.writtenText !== undefined &&
+      !spent &&
+      inputs?.itself === true &&
+      this.#unmoved(this.#readAt.get(echoed), inputs, urlPath)
+    const echoes = echo ? (this.#echoes.get(echoed) ?? 0) + 1 : 0
+    const replacedNow = was.writtenBodies[key] !== undefined && hash(now) !== was.writtenBodies[key]
+    // Another writer, such as an outer or inner Folio, would trade the region forever.
+    // A replacement within REPLACED_MS of Folio's write counts; a later one is a hand edit.
+    // A hand edit restarts the count, but with it at ECHOES any replacement stops the view.
+    const quick = Date.now() - (this.#lastWrite.get(urlPath) ?? 0) < REPLACED_MS
+
+    const stored = this.#replacements.get(echoed) ?? 0
+    const replacements = replacedNow && (quick || stored >= ECHOES) ? stored : 0
+    this.#echoes.set(echoed, echoes)
+
+    return { echoed, inputs, echoes, replacedNow, replacements }
+  }
+
   /**
    * Only a settled file is written - no other program holds it open to write, and it has been still for a
    * moment unless Folio wrote it last - so a write under way is never cut short. Says whether it wrote; a
@@ -632,7 +798,7 @@ export class Saved {
     if (!file) {
       this.#model.log(
         `views: ${urlPath} now leads outside the served folder, so it is not written.`,
-        "warning",
+        'warning',
       )
       return false
     }
@@ -640,11 +806,11 @@ export class Saved {
     const stat = fs.statSync(file)
 
     if (stat.nlink > 1) {
-      return "The views are not written into this document: it has another hard link."
+      return 'The views are not written into this document: it has another hard link.'
     }
 
     if (!writable(stat)) {
-      return "The views are not written into this document: its mode forbids writing it."
+      return 'The views are not written into this document: its mode forbids writing it.'
     }
 
     const age = Date.now() - stat.mtimeMs
@@ -661,7 +827,7 @@ export class Saved {
     }
 
     const until = Date.now() + OWN_MS
-    const own = [urlPath, path.relative(root, file).split(path.sep).join("/")]
+    const own = [urlPath, path.relative(root, file).split(path.sep).join('/')]
     let wrote: boolean | string = false
 
     for (const at of own) {
@@ -669,7 +835,7 @@ export class Saved {
     }
 
     try {
-      wrote = await this.#replace(file, text, Buffer.from(next, "latin1"), stat)
+      wrote = await this.#replace(file, text, Buffer.from(next, 'latin1'), stat)
 
       if (wrote === false) {
         this.#schedule()
@@ -720,7 +886,7 @@ export class Saved {
     // Named apart from the document, so a document's name of any length leaves room for it.
     const copy = path.join(path.dirname(file), `.${id}.folio`)
     const aside = path.join(path.dirname(file), `.old.${id}.folio`)
-    const swap = { target: file, readHash: hash(read), writtenHash: hash(bytes.toString("latin1")) }
+    const swap = { target: file, readHash: hash(read), writtenHash: hash(bytes.toString('latin1')) }
     await this.#note({ [copy]: undefined, [aside]: swap })
 
     try {
@@ -743,7 +909,7 @@ export class Saved {
     let handle: fs.promises.FileHandle | undefined
 
     try {
-      handle = await fs.promises.open(copy, "wx", 0o600)
+      handle = await fs.promises.open(copy, 'wx', 0o600)
       await handle.writeFile(bytes)
       const made = await handle.stat()
 
@@ -752,7 +918,7 @@ export class Saved {
         try {
           await handle.chown(stat.uid, stat.gid)
         } catch {
-          return "The views are not written into this document: Folio cannot give a new file its owner."
+          return 'The views are not written into this document: Folio cannot give a new file its owner.'
         }
       }
 
@@ -791,7 +957,7 @@ export class Saved {
       const until = Date.now() + SWAPPED_MS;
       Date.now() < until && (await this.#held(aside, old));
     ) {
-      await new Promise((resolve) => setTimeout(resolve, SETTLE_MS))
+      await new Promise(resolve => setTimeout(resolve, SETTLE_MS))
     }
 
     return !this.#putBack(aside, swap)
@@ -811,7 +977,7 @@ export class Saved {
     }
 
     fs.renameSync(aside, target)
-    this.#model.log(`views: ${target} was edited as Folio wrote it; the edit is kept.`, "info")
+    this.#model.log(`views: ${target} was edited as Folio wrote it; the edit is kept.`, 'info')
     return true
   }
 
@@ -826,7 +992,7 @@ export class Saved {
       try {
         fs.linkSync(copy, file)
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
           throw error
         }
       }
@@ -841,9 +1007,9 @@ export class Saved {
     return this.#stored(
       journaled(
         this.#journal,
-        (noted) => {
+        noted => {
           for (const [temporary, swap] of Object.entries(made)) {
-            noted[temporary] = { pid: process.pid, start: startOf("self"), ...(swap && { swap }) }
+            noted[temporary] = { pid: process.pid, start: startOf('self'), ...(swap && { swap }) }
           }
         },
         true,
@@ -856,7 +1022,7 @@ export class Saved {
     return this.#stored(
       journaled(
         this.#journal,
-        (noted) => {
+        noted => {
           for (const temporary of temporaries) {
             delete noted[temporary]
           }
@@ -868,8 +1034,8 @@ export class Saved {
 
   #stored(written: Promise<void>): Promise<void> {
     return written.then(
-      () => storeWrote(this.#model.log, this.#model.store, "views"),
-      (error: unknown) => storeFailed(this.#model.log, this.#model.store, "views", error),
+      () => storeWrote(this.#model.log, this.#model.store, 'views'),
+      (error: unknown) => storeFailed(this.#model.log, this.#model.store, 'views', error),
     )
   }
 
@@ -897,7 +1063,7 @@ export class Saved {
     await this.#stored(
       journaled(
         this.#journal,
-        (current) => {
+        current => {
           for (const [temporary] of gone) {
             delete current[temporary]
           }
@@ -914,7 +1080,7 @@ export class Saved {
     return {
       itself: tables.length > 0 || files.includes(own),
       files: Object.fromEntries(
-        files.filter((read) => read !== own).map((read) => [read, fileVersion(read) ?? ""]),
+        files.filter(read => read !== own).map(read => [read, fileVersion(read) ?? '']),
       ),
       tables: documentsOf(this.#model).standing(tables),
     }
@@ -950,10 +1116,10 @@ function regionsOf(lines: string[], blocks: Block[]): { regions: Region[]; open:
   const regions: Region[] = []
   const open: number[] = []
   const markers = blocks
-    .filter(({ kind, lines: [first, last] }) => kind === "html" && first === last)
+    .filter(({ kind, lines: [first, last] }) => kind === 'html' && first === last)
     .map(({ lines: [line] }) => ({
       line: line - 1,
-      text: utf8(lines[line - 1]).replace(/^\uFEFF/, ""),
+      text: utf8(lines[line - 1]).replace(/^\uFEFF/, ''),
     }))
 
   for (let at = 0; at < markers.length; at++) {
@@ -985,7 +1151,7 @@ function rebuild({ lines, endings }: Lines, regions: Region[]): string {
   const out: string[] = []
   const write = (from: number, to: number) => {
     for (let at = from; at < to; at++) {
-      out.push(lines[at], endings[at] ?? "")
+      out.push(lines[at], endings[at] ?? '')
     }
   }
   let from = 0
@@ -1005,38 +1171,38 @@ function rebuild({ lines, endings }: Lines, regions: Region[]): string {
   }
 
   write(from, lines.length)
-  return out.join("")
+  return out.join('')
 }
 
 /** Blank lines around the result keep it a block of its own between the two comment lines. */
 function markdown({ grid, value }: Embedded): string | undefined {
   if (grid) {
-    const row = (cells: string[]) => `| ${cells.join(" | ")} |`
+    const row = (cells: string[]) => `| ${cells.join(' | ')} |`
     return [
-      "",
+      '',
       row(grid.columns.map(({ name }) => escaped(name))),
-      row(grid.columns.map(() => "---")),
-      ...grid.rows.map((cells) => row(cells.map((cell) => escaped(cell)))),
-      "",
-      ...(grid.partial ? [`The first ${grid.rows.length} rows of a longer result.`, ""] : []),
-    ].join("\n")
+      row(grid.columns.map(() => '---')),
+      ...grid.rows.map(cells => row(cells.map(cell => escaped(cell)))),
+      '',
+      ...(grid.partial ? [`The first ${grid.rows.length} rows of a longer result.`, ''] : []),
+    ].join('\n')
   }
 
   return value === undefined
     ? undefined
     : [
-        "",
-        typeof value === "object" && value !== null ? JSON.stringify(value) : String(value),
-        "",
-      ].join("\n")
+        '',
+        typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value),
+        '',
+      ].join('\n')
 }
 
 function escaped(cell: Cell): string {
   return cell === null
-    ? ""
+    ? ''
     : String(cell)
-        .replaceAll("|", "\\|")
-        .replace(/\r\n|\r|\n/g, " ")
+        .replaceAll('|', '\\|')
+        .replace(/\r\n|\r|\n/g, ' ')
 }
 
 /**
@@ -1047,8 +1213,8 @@ function escaped(cell: Cell): string {
 function contained(body: string): string {
   return body
     .split(/\r\n|\r|\n/)
-    .map((line) => (OPENS.test(line) ? line.replace(/^ {0,3}/, "$&\\") : line))
-    .join("\n")
+    .map(line => (OPENS.test(line) ? line.replace(/^ {0,3}/, '$&\\') : line))
+    .join('\n')
 }
 
 function stamp(stat: fs.Stats): string {
@@ -1067,23 +1233,23 @@ function placeable(root: string, urlPath: string): boolean {
 
 function readRaw(file: string): string | undefined {
   try {
-    return readRegular(file).toString("latin1")
+    return readRegular(file).toString('latin1')
   } catch {
     return undefined
   }
 }
 
 function raw(text: string): string {
-  return Buffer.from(text, "utf8").toString("latin1")
+  return Buffer.from(text, 'utf8').toString('latin1')
 }
 
 function utf8(bytes: string): string {
-  return Buffer.from(bytes, "latin1").toString("utf8")
+  return Buffer.from(bytes, 'latin1').toString('utf8')
 }
 
 async function readKept(file: string): Promise<Record<string, Kept>> {
   try {
-    return JSON.parse(await fs.promises.readFile(file, "utf8"))
+    return JSON.parse(await fs.promises.readFile(file, 'utf8'))
   } catch {
     return {}
   }
@@ -1116,7 +1282,7 @@ function journaled(
 
 async function readJournal(file: string): Promise<Journal> {
   try {
-    return JSON.parse(await fs.promises.readFile(file, "utf8"))
+    return JSON.parse(await fs.promises.readFile(file, 'utf8'))
   } catch {
     return {}
   }
@@ -1125,11 +1291,11 @@ async function readJournal(file: string): Promise<Journal> {
 async function writeJournal(file: string, noted: Journal, flushed: boolean): Promise<void> {
   const bytes = Buffer.from(JSON.stringify(noted))
   await fs.promises.mkdir(path.dirname(file), { recursive: true })
-  await (flushed ? durably(`${file}.tmp`, bytes, "w") : fs.promises.writeFile(`${file}.tmp`, bytes))
+  await (flushed ? durably(`${file}.tmp`, bytes, 'w') : fs.promises.writeFile(`${file}.tmp`, bytes))
   await fs.promises.rename(`${file}.tmp`, file)
 }
 
-async function durably(file: string, bytes: Buffer, flags = "wx"): Promise<void> {
+async function durably(file: string, bytes: Buffer, flags = 'wx'): Promise<void> {
   const handle = await fs.promises.open(file, flags)
 
   try {
@@ -1142,14 +1308,14 @@ async function durably(file: string, bytes: Buffer, flags = "wx"): Promise<void>
 
 /** Over the bytes, so a hash kept from when a document was read as UTF-8 text still matches. */
 function hash(bytes: string): string {
-  return createHash("sha1").update(Buffer.from(bytes, "latin1")).digest("hex").slice(0, 16)
+  return createHash('sha1').update(Buffer.from(bytes, 'latin1')).digest('hex').slice(0, 16)
 }
 
-function periodStart(period: "day" | "week", now: number): number {
+function periodStart(period: 'day' | 'week', now: number): number {
   const start = new Date(now)
   start.setHours(0, 0, 0, 0)
 
-  if (period === "week") {
+  if (period === 'week') {
     start.setDate(start.getDate() - ((start.getDay() + 6) % 7))
   }
 
@@ -1168,20 +1334,63 @@ function inside(root: string, dir: string): boolean {
 
 function realPathOf(root: string, urlPath: string): string | undefined {
   const real = confine(root, urlPath)
-  return real && path.relative(root, real).split(path.sep).join("/")
+  return real && path.relative(root, real).split(path.sep).join('/')
+}
+
+/** Where a path leads through the links on its way, the part not there yet kept as named. */
+function leadsTo(root: string, named: string): string | undefined {
+  for (let at = named; isInside(root, at); at = path.dirname(at)) {
+    const real = confine(root, path.relative(root, at))
+
+    if (real) {
+      return path.join(real, path.relative(at, named))
+    }
+  }
+
+  return undefined
+}
+
+/** The real folders holding each link met on the way to a path, a link's own target included. */
+function linkFolders(root: string, named: string, seen = new Set<string>()): string[] {
+  const parts = isInside(root, named) ? path.relative(root, named).split(path.sep) : []
+  const found: string[] = []
+
+  for (let at = 1; at <= parts.length; at++) {
+    const holder = confine(root, parts.slice(0, at - 1).join('/'))
+    const node = holder && path.join(holder, parts[at - 1])
+
+    if (!node) {
+      break
+    }
+
+    let target: string | undefined
+
+    try {
+      target = seen.has(node) ? undefined : fs.readlinkSync(node)
+    } catch {
+      // Not a link, or gone since: nothing to hear.
+    }
+
+    if (target !== undefined) {
+      seen.add(node)
+      found.push(holder, ...linkFolders(root, path.resolve(holder, target), seen))
+    }
+  }
+
+  return found
 }
 
 function realOf(root: string, at: string): string {
   const fixed = at.split(/\{(?:day|week)\}/)[0]
-  const dir = fixed.slice(0, Math.max(0, fixed.lastIndexOf("/")))
+  const dir = fixed.slice(0, Math.max(0, fixed.lastIndexOf('/')))
   const real = dir ? confine(root, dir) : undefined
 
-  return real ? `${path.relative(root, real).split(path.sep).join("/")}${at.slice(dir.length)}` : at
+  return real ? `${path.relative(root, real).split(path.sep).join('/')}${at.slice(dir.length)}` : at
 }
 
 function dayOf(at: number): string {
   const day = new Date(at)
-  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`
+  return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
 }
 
 /** The ISO week: weeks start on Monday, and a year's first week holds its first Thursday. */
@@ -1195,27 +1404,27 @@ function weekOf(at: number): string {
   const year = new Date(thursday).getUTCFullYear()
   const week = Math.floor((thursday - Date.UTC(year, 0, 1)) / (7 * DAY_MS)) + 1
 
-  return `${year}-W${String(week).padStart(2, "0")}`
+  return `${year}-W${String(week).padStart(2, '0')}`
 }
 
-function nextStart(period: "day" | "week", from: number): number {
+function nextStart(period: 'day' | 'week', from: number): number {
   const next = new Date(from)
-  next.setDate(next.getDate() + (period === "day" ? 1 : 7))
+  next.setDate(next.getDate() + (period === 'day' ? 1 : 7))
   return next.getTime()
 }
 
 /** What a view's opening marker names, as `/^<!--\s*folio view:\s*(.+?)\s*-->\s*$/s` reads it. */
 function viewOf(text: string): string | undefined {
   const opening = /^<!--\s*folio view:/.exec(text)
-  const rest = opening ? text.slice(opening[0].length).trimEnd() : ""
+  const rest = opening ? text.slice(opening[0].length).trimEnd() : ''
 
-  if (!opening || !rest.endsWith("-->")) {
+  if (!(opening && rest.endsWith('-->'))) {
     return undefined
   }
 
   const inner = rest.slice(0, -3)
   const body = inner.trim()
-  return body !== "" ? body : inner.length > 0 ? inner[inner.length - 1] : undefined
+  return body !== '' ? body : inner.length > 0 ? inner[inner.length - 1] : undefined
 }
 
 /** Whether a file's own mode lets Folio's user write it, root counted as its owner. */

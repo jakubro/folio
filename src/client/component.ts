@@ -1,7 +1,7 @@
 /** A component fence as page and server read it alike: the name after `component`, and its YAML. */
 
-import { parse as parseYaml } from "yaml"
-import { cycleIn } from "./cycles.ts"
+import { parse as parseYaml } from 'yaml'
+import { cycleIn } from './cycles.ts'
 
 export interface ComponentFence {
   data: Record<string, string>
@@ -14,7 +14,7 @@ export function componentName(meta: string): string {
   const name = meta.trim()
 
   if (!name) {
-    throw new Error("A component fence names its component after the word component.")
+    throw new Error('A component fence names its component after the word component.')
   }
 
   if (!COMPONENT_NAME.test(name)) {
@@ -39,8 +39,8 @@ export function readComponent(source: string): ComponentFence {
     throw new Error(`The fence is not YAML: ${(error as Error).message}`)
   }
 
-  if (typeof read !== "object" || read === null || Array.isArray(read)) {
-    throw new Error("A component fence holds a YAML map of its data and options.")
+  if (typeof read !== 'object' || read === null || Array.isArray(read)) {
+    throw new Error('A component fence holds a YAML map of its data and options.')
   }
 
   const loop = cycleIn(read)
@@ -53,11 +53,11 @@ export function readComponent(source: string): ComponentFence {
   const entries = data ?? {}
 
   if (
-    typeof entries !== "object" ||
+    typeof entries !== 'object' ||
     Array.isArray(entries) ||
-    Object.values(entries).some((reference) => typeof reference !== "string" || !reference.trim())
+    Object.values(entries).some(reference => typeof reference !== 'string' || !reference.trim())
   ) {
-    throw new Error("data names each entry and the reference it reads, as name: path.")
+    throw new Error('data names each entry and the reference it reads, as name: path.')
   }
 
   return { data: entries as Record<string, string>, options }

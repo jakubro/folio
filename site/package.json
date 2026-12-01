@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bash -o pipefail -c '{ astro build && node scripts/check-links.mjs; } 2>&1 | tee /dev/stderr | ../scripts/warnings.sh -'",
+    "build": "astro build",
     "dev": "astro dev",
     "preview": "astro preview"
   },
@@ -15,5 +15,9 @@
     "mermaid": "12.2.0",
     "starlight-theme-rapide": "0.6.0",
     "unist-util-visit": "5.2.0"
+  },
+  "devDependencies": {
+    "knip": "6.43.0",
+    "typescript": "7.0.2"
   }
 }

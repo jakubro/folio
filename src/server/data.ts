@@ -1,20 +1,20 @@
 /** Data files read as pages: tables, nested documents and databases, through an engine that only reads. */
 
-import { AsyncLocalStorage } from "node:async_hooks"
-import { fork } from "node:child_process"
-import { createHash, randomUUID } from "node:crypto"
-import fs from "node:fs"
-import os from "node:os"
-import path from "node:path"
-import { pathToFileURL } from "node:url"
-import { Worker } from "node:worker_threads"
-import { CATEGORIES, numberOf, type Wanted, wanted } from "../client/tableviews.ts"
-import type { DocumentTable } from "./documents.ts"
-import { type QueryFence, queriesOf, referencesIn } from "./embeds.ts"
-import { partOf } from "./failures.ts"
-import { type Format, formatOf, isInside, openRegular, readRegularText } from "./files.ts"
-import { type BlocksOf, expand, expandText } from "./includes.ts"
-import { alive, startOf } from "./processes.ts"
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { fork } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { Worker } from 'node:worker_threads'
+import { CATEGORIES, numberOf, type Wanted, wanted } from '../client/tableviews.ts'
+import type { DocumentTable } from './documents.ts'
+import { type QueryFence, queriesIn, queriesOf, referencesIn } from './embeds.ts'
+import { partOf } from './failures.ts'
+import { type Format, formatOf, isInside, openRegular, readRegularText } from './files.ts'
+import { type BlocksOf, expand, expandText } from './includes.ts'
+import { alive, startOf } from './processes.ts'
 import {
   BATCH,
   type Matched,
@@ -26,8 +26,8 @@ import {
   resolve,
   Unreadable,
   Walks,
-} from "./queries.ts"
-import { fileVersion } from "./versions.ts"
+} from './queries.ts'
+import { fileVersion } from './versions.ts'
 
 export type Cell = string | number | boolean | null
 
@@ -131,8 +131,8 @@ const INTERRUPT_AGAIN_MS = 250
 const CLOSE_POLL_MS = 50
 /** An engine interruption lands within milliseconds; what is still running by then is no engine work. */
 const CLOSE_WAIT_MS = 2000
-const MISSING = "missing"
-const READING = "Folio is still reading the folder."
+const MISSING = 'missing'
+const READING = 'Folio is still reading the folder.'
 const TREE_BYTES = 20 * 1024 * 1024
 const DEPTH = 1000
 const YAML_BYTES = 2 * 1024 * 1024
@@ -147,11 +147,11 @@ const yamlWaiting: (() => void)[] = []
 const yamlIdle: Worker[] = []
 let yamlRunning = 0
 const YAML_WORKER = new URL(
-  import.meta.url.endsWith(".ts") ? "./yaml-worker.ts" : "./yaml-worker.js",
+  import.meta.url.endsWith('.ts') ? './yaml-worker.ts' : './yaml-worker.js',
   import.meta.url,
 )
 const SQLITE_READER = new URL(
-  import.meta.url.endsWith(".ts") ? "./sqlite-reader.ts" : "./sqlite-reader.js",
+  import.meta.url.endsWith('.ts') ? './sqlite-reader.ts' : './sqlite-reader.js',
   import.meta.url,
 )
 const GRID_BYTES = 16 * 1024 * 1024
@@ -161,11 +161,11 @@ const CELL_MIN_CHARS = 1000
 const NESTED_CHARS = 100_000
 const ROW_CHARS = 200_000
 /** Shared by every engine job; joins and sorts past it spill to disk, a single value past it fails. */
-const MEMORY_LIMIT = "1GB"
+const MEMORY_LIMIT = '1GB'
 const START_BYTES = 64 * 1024
-const SQLITE_MAGIC = "SQLite format 3\0"
-const DELIMITERS = [",", ";", "\t", "|"]
-const UNEVEN = "null_padding = true, strict_mode = false"
+const SQLITE_MAGIC = 'SQLite format 3\0'
+const DELIMITERS = [',', ';', '\t', '|']
+const UNEVEN = 'null_padding = true, strict_mode = false'
 /**
  * A pattern's CSV buffer, one held per file and thread, is sized to its largest file, whose lines cannot
  * outgrow it, and never past the longest line the engine reads by default, 2 MiB.
@@ -180,20 +180,20 @@ const KEYWORDS = new Set<string>()
  */
 const JSON_READERS = 12
 const JSON_FILLED = 16
-const DUCKDB_MAGIC = "DUCK"
+const DUCKDB_MAGIC = 'DUCK'
 /** JavaScript's whitespace, which the page trims and allows between digit groups: `\s` is ASCII. */
 const SPACE =
-  "\\t\\n\\x{0B}\\f\\r \\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}"
-const CURRENCY = "$\\x{20AC}\\x{A3}\\x{A5}"
+  '\\t\\n\\x{0B}\\f\\r \\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}'
+const CURRENCY = '$\\x{20AC}\\x{A3}\\x{A5}'
 
-type Instance = Awaited<ReturnType<typeof import("@duckdb/node-api").DuckDBInstance.create>>
-type Connection = Awaited<ReturnType<Instance["connect"]>>
+type Instance = Awaited<ReturnType<typeof import('@duckdb/node-api').DuckDBInstance.create>>
+type Connection = Awaited<ReturnType<Instance['connect']>>
 
 /** The folder's documents as tables, and a version that moves whenever any of them may have changed. */
 export interface DocumentTables {
   readonly ready: boolean
   versionOf(tables: readonly string[]): string
-  table(schema: "folio" | "kind", name: string): DocumentTable | undefined
+  table(schema: 'folio' | 'kind', name: string): DocumentTable | undefined
 }
 
 export interface Order {
@@ -212,7 +212,7 @@ export type Filter =
  */
 export interface Search {
   terms: [number, string][]
-  joins: ("and" | "or")[]
+  joins: ('and' | 'or')[]
   hidden: number[]
   literal?: boolean
 }
@@ -225,7 +225,7 @@ export interface Refinement {
 
 export interface ColumnStats {
   name: string
-  kind: "number" | "date" | "boolean" | "text" | "nested" | "empty"
+  kind: 'number' | 'date' | 'boolean' | 'text' | 'nested' | 'empty'
   filled: number
   distinct?: number
   low?: number
@@ -256,11 +256,11 @@ export interface Compared {
 
 export interface FieldComparison {
   name: string
-  kind: ColumnStats["kind"]
+  kind: ColumnStats['kind']
   /** The largest total variation between two sets' spreads: 0 spread alike, 1 sharing no value. */
   distance: number
   /** Fixed: one value holds nearly all of each set the filter or grouping makes, restating it. */
-  standing: "apart" | "alike" | "fixed"
+  standing: 'apart' | 'alike' | 'fixed'
   /** The widest gap between the sets in one share: of a value, or of the values above the whole file's median. */
   gap: number
   /** Each value's share of all of a set's records, empty ones included; the values set most apart first. */
@@ -280,8 +280,8 @@ export interface Comparison {
 export type SqliteProgress = { names: string[] } | { table: DataTable }
 
 export type SqliteRequest =
-  | { kind: "read"; file: string; table?: string; limit: number; order?: Order[]; offset?: number }
-  | { kind: "export"; file: string; table: string; target?: string }
+  | { kind: 'read'; file: string; table?: string; limit: number; order?: Order[]; offset?: number }
+  | { kind: 'export'; file: string; table: string; target?: string }
 
 interface Run {
   connection: Connection
@@ -342,7 +342,7 @@ export class Data {
   readonly #planQueue: (() => void)[] = []
   readonly #parser: Runner = {
     runAndReadAll: (text, values) =>
-      this.#with((connection) => connection.runAndReadAll(text, values)),
+      this.#with(connection => connection.runAndReadAll(text, values)),
   }
   /** This process's own folder for spill files and copies; another process serving the folder has its own. */
   readonly #own: string
@@ -350,7 +350,7 @@ export class Data {
   /** The copies made for queries, by the source they copy, read from their folder once. */
   #versions: Map<string, Set<string>> | undefined
   readonly #converting = new Map<string, Promise<void>>()
-  readonly #shapes = new Map<string, { columns: DocumentTable["columns"]; empty: boolean }>()
+  readonly #shapes = new Map<string, { columns: DocumentTable['columns']; empty: boolean }>()
   /** A document table's copy as read into the engine, and the engine's tables of retired copies. */
   readonly #loaded = new Map<string, { table: string; ready: Promise<void> }>()
   readonly #dropping: string[] = []
@@ -375,7 +375,7 @@ export class Data {
   /** `scratch` takes the engine's spill files, so it must lie outside the served folder. */
   constructor(root: string, scratch: string, queryMs = QUERY_MS, copyWaitMs = COPY_WAIT_MS) {
     this.#root = root
-    this.#own = path.join(scratch, "engine", `${process.pid}-${startOf("self")}`)
+    this.#own = path.join(scratch, 'engine', `${process.pid}-${startOf('self')}`)
     this.#queryMs = queryMs
     this.#copyWaitMs = copyWaitMs
   }
@@ -397,24 +397,24 @@ export class Data {
 
     try {
       switch (format) {
-        case "json":
-        case "yaml":
+        case 'json':
+        case 'yaml':
           return { ...base, ...(await nested(file, format, size)) }
-        case "sqlite":
+        case 'sqlite':
           return {
             ...base,
             ...((read.filter || read.search) && table !== undefined
               ? await this.#queried(file, table, refinement, rows)
               : await this.#readSqlite(file, table, rows, read.order, offset)),
           }
-        case "duckdb":
+        case 'duckdb':
           return { ...base, ...(await this.#database(file, table, rows, refinement)) }
-        case "sql": {
+        case 'sql': {
           const text = readRegularText(file)
           const ran = await this.query(text, path.dirname(file), { limit: QUERY_ROWS }).catch(
             (error: unknown) => error,
           )
-          return ran instanceof Error || !("grid" in (ran as object))
+          return ran instanceof Error || !('grid' in (ran as object))
             ? { ...base, text, error: this.#message(ran) }
             : { ...base, text, grid: (ran as { grid: Grid }).grid }
         }
@@ -432,7 +432,7 @@ export class Data {
 
     if (!held) {
       const counting: Promise<DataStats> = this.#statsOf(file, table, filter).then(
-        (stats) => ({ version, ...stats }),
+        stats => ({ version, ...stats }),
         (error: unknown) => ({ version, total: 0, columns: [], error: this.#message(error) }),
       )
       held = counting
@@ -501,9 +501,9 @@ export class Data {
 
         const where = conditionsOf(columns, refinement)
         const trimmed = `regexp_replace(coalesce(${shownText(columns[column])}, ''), '^[${SPACE}]+|[${SPACE}]+$', '', 'g')`
-        const counted = `select mode(folio_value) as folio_shown, count(*) as folio_count from (select ${trimmed} as folio_value from (${all}) folio_refined${where ? ` where ${where}` : ""}) folio_values where folio_value <> '' group by lower(folio_value)`
+        const counted = `select mode(folio_value) as folio_shown, count(*) as folio_count from (select ${trimmed} as folio_value from (${all}) folio_refined${where ? ` where ${where}` : ''}) folio_values where folio_value <> '' group by lower(folio_value)`
         const grid = await run(
-          `select * from (${counted}) folio_counted order by folio_count desc, ${numeric("folio_shown")} nulls last, folio_shown collate nocase`,
+          `select * from (${counted}) folio_counted order by folio_count desc, ${numeric('folio_shown')} nulls last, folio_shown collate nocase`,
           CATEGORIES + 1,
         )
 
@@ -524,27 +524,27 @@ export class Data {
     try {
       const format = await sniff(file)
 
-      if (format === "sqlite" || format === "duckdb") {
+      if (format === 'sqlite' || format === 'duckdb') {
         if (!part) {
           return { version, error: "Name one of the database's tables after a #." }
         }
 
         const read =
-          format === "sqlite"
+          format === 'sqlite'
             ? await this.#readSqlite(file, part, EMBED_ROWS)
             : await this.#database(file, part, EMBED_ROWS)
         return { version, ...(read.error ? { error: read.error } : { grid: read.grid }) }
       }
 
-      if (format === "sql") {
+      if (format === 'sql') {
         return this.embedQuery(readRegularText(file), path.dirname(file), version, part)
       }
 
-      if (format === "json" || format === "yaml") {
+      if (format === 'json' || format === 'yaml') {
         const read = await nested(file, format, fs.statSync(file).size)
 
         if (read.error || read.value === undefined) {
-          return { version, error: read.error ?? "The file is too large to embed." }
+          return { version, error: read.error ?? 'The file is too large to embed.' }
         }
 
         return { version, value: walk(read.value, part) }
@@ -553,7 +553,7 @@ export class Data {
       const read = await this.#tabular(file, format, EMBED_ROWS)
 
       if (read.error || !read.grid) {
-        return { version, error: read.error ?? "The file holds no rows." }
+        return { version, error: read.error ?? 'The file holds no rows.' }
       }
 
       return part
@@ -598,9 +598,9 @@ export class Data {
       lane.urgent = true
 
       for (
-        let at = this.#waiting.findIndex((waiting) => waiting.lane === lane);
+        let at = this.#waiting.findIndex(waiting => waiting.lane === lane);
         at >= 0 && this.#running < RUNNING;
-        at = this.#waiting.findIndex((waiting) => waiting.lane === lane)
+        at = this.#waiting.findIndex(waiting => waiting.lane === lane)
       ) {
         this.#running++
         this.#waiting.splice(at, 1)[0].start()
@@ -641,7 +641,7 @@ export class Data {
             }
 
             if (Date.now() >= run.deadline) {
-              throw new Error(this.#stopped("The query"))
+              throw new Error(this.#stopped('The query'))
             }
           }
         }
@@ -670,7 +670,7 @@ export class Data {
 
         this.#release(run.held)
       }
-    }, "The query")
+    }, 'The query')
   }
 
   /** Lend the folder model's blocks, so a document's part includes expand as its page shows them. */
@@ -680,7 +680,7 @@ export class Data {
 
   /** Names the state of the document tables given: it moves only when a change reaches one of them. */
   documentsVersion(tables: readonly string[]): string {
-    return this.#documents?.versionOf(tables) ?? ""
+    return this.#documents?.versionOf(tables) ?? ''
   }
 
   /** Lend the folder's documents as tables, so queries read `folio.<name>` and `kind.<name>`. */
@@ -693,9 +693,9 @@ export class Data {
     watches(dir: string): boolean
     listenFolders(listener: (dir: string) => void): void
   }): void {
-    this.#watches = (dir) => folders.watches(dir)
+    this.#watches = dir => folders.watches(dir)
     this.#walks = new Walks(this.#watches)
-    folders.listenFolders((dir) => this.heard(dir))
+    folders.listenFolders(dir => this.heard(dir))
   }
 
   /** Hear a folder in which a file changed before the model does, so no walk or plan through it is reused. */
@@ -712,6 +712,19 @@ export class Data {
   /** A document's queries as its page shows and runs them, includes expanded. */
   documentQueries(file: string): QueryFence[] {
     return queriesOf(expand(this.#root, file, this.#blocksOf))
+  }
+
+  /** Only that query's includes, as named and as resolved; a target not there yet counts. */
+  fenceIncludes(file: string, reference: string): string[] {
+    const fence = this.#fenceOf(file, reference.slice(1).split('#')[0])
+    const own = fence && queriesIn(readRegularText(file)).find(({ line }) => line === fence.line)
+
+    if (!own) {
+      return []
+    }
+
+    const { files, through } = expandText(this.#root, file, own.sql, this.#blocksOf)
+    return [...files, ...through]
   }
 
   /** The data files a document's embeds, charts and queries read, as paths in the folder. */
@@ -738,7 +751,7 @@ export class Data {
     const found = new Set<string>()
     const missing = new Set<string>()
     const dirs = new Set<string>()
-    const queries = sqls.map((sql) => ({ sql, folder }))
+    const queries = sqls.map(sql => ({ sql, folder }))
     const absent = (error: unknown) => {
       const {
         missing: first,
@@ -766,7 +779,7 @@ export class Data {
     }
 
     for (const reference of references) {
-      if (reference.startsWith("#")) {
+      if (reference.startsWith('#')) {
         continue
       }
 
@@ -774,7 +787,7 @@ export class Data {
         const { file: read, format } = resolve(reference, this.#root, folder)
         found.add(this.#relative(read))
 
-        if (format === "sql") {
+        if (format === 'sql') {
           queries.push({ sql: readRegularText(read), folder: path.dirname(read) })
         }
       } catch (error) {
@@ -808,12 +821,12 @@ export class Data {
     const { version } = await this.reads(from, reference)
     const folder = path.dirname(from)
 
-    if (reference.startsWith("#")) {
-      const [key, ...part] = reference.slice(1).split("#")
+    if (reference.startsWith('#')) {
+      const [key, ...part] = reference.slice(1).split('#')
       const fence = this.#fenceOf(from, key)
 
       return fence
-        ? { ...(await this.embedQuery(fence.sql, folder, version, part.join("#"))), version }
+        ? { ...(await this.embedQuery(fence.sql, folder, version, part.join('#'))), version }
         : { version, error: `No query named ${key} in this document.` }
     }
 
@@ -835,6 +848,8 @@ export class Data {
   ): Promise<{
     files: string[]
     version: string
+    /** Each file's version as the version was worked out from it, its path for one not there. */
+    stamps: string[]
     missing?: string
     tables?: string[]
     dirs?: string[]
@@ -849,7 +864,7 @@ export class Data {
       const moved = documents.length > 0 ? `${sql}\0${tables}` : sql
       return {
         files,
-        version: versionOf(files, moved),
+        ...versioned(files, moved),
         ...(written.length > 0 && { written }),
         ...(documents.length > 0 && { tables: documents }),
         ...(dirs.length > 0 && { dirs }),
@@ -867,13 +882,13 @@ export class Data {
 
       // Asked again on any change to the documents, so the end of the folder's first reading is heard.
       if (error instanceof Reading) {
-        return { files: read, version: versionOf(read, READING), tables: [] }
+        return { files: read, ...versioned(read, READING), tables: [] }
       }
 
       // A query file that fails stays read, so fixing it is heard and moves the version.
       return {
         files: read,
-        version: read.length > 0 ? versionOf(read, MISSING) : MISSING,
+        ...(read.length > 0 ? versioned(read, MISSING) : { version: MISSING, stamps: [] }),
         ...(missing && { missing }),
         ...(dirs && { dirs }),
       }
@@ -893,7 +908,7 @@ export class Data {
         connection.interrupt()
       }
 
-      await new Promise((resolve) => setTimeout(resolve, CLOSE_POLL_MS))
+      await new Promise(resolve => setTimeout(resolve, CLOSE_POLL_MS))
     }
 
     const instance = await this.#instance
@@ -950,14 +965,14 @@ export class Data {
   ): Promise<Partial<DataPage>> {
     const { read, stamp } = this.#readable(file, format)
     const note =
-      stamp === undefined ? {} : { note: "The last line is not complete yet, so it is left out." }
+      stamp === undefined ? {} : { note: 'The last line is not complete yet, so it is left out.' }
 
     try {
       if (!paged) {
         return { grid: await this.#grid(scan(read, format, false), limit, false), ...note }
       }
 
-      const copy = format === "parquet" ? undefined : this.#columnar(file, read, format, stamp)
+      const copy = format === 'parquet' ? undefined : this.#columnar(file, read, format, stamp)
       const claimed = copy ? this.#claim(copy.target) : []
 
       try {
@@ -975,7 +990,7 @@ export class Data {
 
         await copy?.made
 
-        const found = await this.#with((connection) =>
+        const found = await this.#with(connection =>
           pageOf(
             connection,
             `select * from read_parquet(${literal(copy?.target ?? read)})`,
@@ -989,31 +1004,31 @@ export class Data {
         this.#release(claimed)
       }
     } catch (error) {
-      if (format === "parquet") {
+      if (format === 'parquet') {
         throw error
       }
 
       const offset = paged?.offset ?? 0
-      const lenient = await this.#with(async (connection) => {
+      const lenient = await this.#with(async connection => {
         const all = `select * from ${scan(read, format, true)}`
         const sql = paged
           ? refinedSql(all, await columnsOf(connection, all), paged, undefined, offset)
           : all
         const grid = await gridOf(connection, sql, limit, true, paged !== undefined)
         const dropped =
-          format === "jsonl"
+          format === 'jsonl'
             ? 0
             : Number(
                 (
-                  await connection.runAndReadAll("select count(*) from reject_errors")
+                  await connection.runAndReadAll('select count(*) from reject_errors')
                 ).getRowsJS()[0][0],
               )
         const total = (grid.total ?? 0) + offset
         return { grid: { ...grid, total, partial: offset + grid.rows.length < total }, dropped }
       }).catch(() => undefined)
       const left = lenient?.dropped
-        ? `\n\n${lenient.dropped} ${lenient.dropped === 1 ? "row" : "rows"} could not be read and ${lenient.dropped === 1 ? "is" : "are"} left out.`
-        : ""
+        ? `\n\n${lenient.dropped} ${lenient.dropped === 1 ? 'row' : 'rows'} could not be read and ${lenient.dropped === 1 ? 'is' : 'are'} left out.`
+        : ''
 
       return {
         error: `${this.#message(error, true)}${left}`,
@@ -1033,7 +1048,7 @@ export class Data {
     format: Format,
     stamp?: string,
   ): { target: string; made: Promise<void> } {
-    const target = this.#copyName(file, "parquet", undefined, stamp)
+    const target = this.#copyName(file, 'parquet', undefined, stamp)
     let made = this.#converting.get(target)
 
     if (!made) {
@@ -1041,7 +1056,7 @@ export class Data {
         (fs.existsSync(target)
           ? Promise.resolve()
           : this.#with(
-              async (connection) => {
+              async connection => {
                 const written = `${target}.${randomUUID()}.tmp`
 
                 try {
@@ -1058,7 +1073,7 @@ export class Data {
                   fs.rmSync(written, { force: true })
                 }
               },
-              "The copy",
+              'The copy',
               false,
             )
         ).finally(() => this.#converting.delete(target)),
@@ -1071,7 +1086,7 @@ export class Data {
   }
 
   #readable(file: string, format: Format): { read: string; stamp?: string } {
-    const cut = format === "jsonl" ? unfinished(file) : undefined
+    const cut = format === 'jsonl' ? unfinished(file) : undefined
     return cut
       ? { read: this.#cut(file, cut), stamp: `${fileVersion(file)}\0${cut.bytes}` }
       : { read: file }
@@ -1085,39 +1100,18 @@ export class Data {
     file: string,
     table: string | undefined,
     filter: Filter | undefined,
-  ): Promise<Omit<DataStats, "version">> {
+  ): Promise<Omit<DataStats, 'version'>> {
     return this.#over(file, table, async (source, run) => {
       const columns = (await run(`select * from ${source}`, 0)).columns
       const where = filter && whereOf(filter, columns)
-      const rows = `${source}${where ? ` where ${where}` : ""}`
+      const rows = `${source}${where ? ` where ${where}` : ''}`
       const kinds = columns.map(({ type }) => kindOf(type))
-      const asked = ["count(*)"]
+      const asked = ['count(*)']
       const places: number[][] = []
 
       for (const [index, kind] of kinds.entries()) {
         const named = identifier(columns[index].name)
-        const parts = [`count(${named})`]
-
-        if (kind === "number") {
-          parts.push(
-            `count(distinct ${named})`,
-            `min(${named})::double`,
-            `max(${named})::double`,
-            ...TAILS.map((share) => `quantile_cont(${named}::double, ${share})`),
-          )
-        } else if (kind === "date") {
-          const type = columns[index].type
-          parts.push(
-            `count(distinct ${named})`,
-            `${epochOf(`min(${named})`, type)}::double`,
-            `${epochOf(`max(${named})`, type)}::double`,
-            `median(${epochOf(named, type)})::double`,
-          )
-        } else if (kind === "boolean" || kind === "text") {
-          parts.push(`count(distinct ${named}::varchar)`)
-        } else if (kind === "nested" && columns[index].type.endsWith("]")) {
-          parts.push(`min(len(${named}))`, `max(len(${named}))`)
-        }
+        const parts = firstParts(kind, named, columns[index].type)
 
         places.push(parts.map((_, offset) => asked.length + offset))
         asked.push(...parts)
@@ -1125,7 +1119,7 @@ export class Data {
 
       const first = (
         await run(
-          `select ${asked.map((part, at) => `${part} as s${at}`).join(", ")} from ${rows}`,
+          `select ${asked.map((part, at) => `${part} as s${at}`).join(', ')} from ${rows}`,
           1,
         )
       ).rows[0]
@@ -1134,30 +1128,30 @@ export class Data {
       const found: ColumnStats[] = columns.map(({ name, type }, index) => {
         const [filledAt, ...more] = places[index]
         const filled = number(filledAt) ?? 0
-        const kind = filled === 0 ? "empty" : kinds[index]
+        const kind = filled === 0 ? 'empty' : kinds[index]
         const stats: ColumnStats = { name, kind, filled }
 
-        if (kind === "number" || kind === "date") {
+        if (kind === 'number' || kind === 'date') {
           Object.assign(stats, {
             distinct: number(more[0]),
             low: number(more[1]),
             high: number(more[2]),
             median: number(more[3]),
-            whole: kind === "number" && /INT/.test(type),
+            whole: kind === 'number' && /INT/.test(type),
           })
 
           // A mass at the lowest value makes it the median: a higher share shows the tail.
           const pivot = more
             .slice(3)
             .map(number)
-            .find((share) => share !== undefined && share > (stats.low ?? 0))
+            .find(share => share !== undefined && share > (stats.low ?? 0))
 
-          if (kind === "number" && pivot !== undefined) {
+          if (kind === 'number' && pivot !== undefined) {
             pivots.set(stats, pivot)
           }
-        } else if (kind === "boolean" || kind === "text") {
+        } else if (kind === 'boolean' || kind === 'text') {
           stats.distinct = number(more[0])
-        } else if (kind === "nested" && more.length === 2) {
+        } else if (kind === 'nested' && more.length === 2) {
           stats.lengths = [number(more[0]) ?? 0, number(more[1]) ?? 0]
         }
 
@@ -1170,7 +1164,7 @@ export class Data {
         spreads.push(
           `list_slice(list_sort(list_transform(map_entries(histogram(${named}::varchar)), lambda e: {'n': -(e.value::bigint), 'k': e.key})), 1, ${STAT_TOP})`,
         )
-        reads.push((counts) => {
+        reads.push(counts => {
           stats.top = (counts as unknown as { n: number; k: string }[]).map(({ n, k }) => [k, -n])
         })
       }
@@ -1179,26 +1173,26 @@ export class Data {
         const named = identifier(columns[index].name)
 
         if (
-          (stats.kind === "number" || stats.kind === "date") &&
+          (stats.kind === 'number' || stats.kind === 'date') &&
           stats.low !== undefined &&
           stats.high !== undefined &&
           stats.high > stats.low
         ) {
           const value =
-            stats.kind === "date" ? epochOf(named, columns[index].type) : `${named}::double`
+            stats.kind === 'date' ? epochOf(named, columns[index].type) : `${named}::double`
           const { sql, count } = binning(stats, value, pivots.get(stats))
 
           spreads.push(`histogram(${sql})`)
-          reads.push((counts) => {
+          reads.push(counts => {
             stats.bins = Array.from({ length: count }, (_, bin) => Number(counts[bin] ?? 0))
           })
 
           // A number of few values also names them: a comparison by it groups by its values.
-          if (stats.kind === "number" && (stats.distinct ?? 0) <= COMPARED_GROUPS) {
+          if (stats.kind === 'number' && (stats.distinct ?? 0) <= COMPARED_GROUPS) {
             commonest(stats, named)
           }
         } else if (
-          (stats.kind === "boolean" || stats.kind === "text") &&
+          (stats.kind === 'boolean' || stats.kind === 'text') &&
           (stats.distinct ?? 0) <= STAT_DISTINCT
         ) {
           commonest(stats, named)
@@ -1208,7 +1202,7 @@ export class Data {
       if (spreads.length > 0) {
         const second = (
           await run(
-            `select ${spreads.map((part, at) => `${part} as h${at}`).join(", ")} from ${rows}`,
+            `select ${spreads.map((part, at) => `${part} as h${at}`).join(', ')} from ${rows}`,
             1,
             true,
           )
@@ -1219,7 +1213,7 @@ export class Data {
 
           // Values too long to keep whole lose their column's commonest, not the file's counts.
           try {
-            read(typeof cell === "string" ? JSON.parse(cell) : {})
+            read(typeof cell === 'string' ? JSON.parse(cell) : {})
           } catch (error) {
             if (!(error instanceof SyntaxError)) {
               throw error
@@ -1255,12 +1249,12 @@ export class Data {
 
       if (spec.by === undefined) {
         if (!within) {
-          throw new Error("Name a filter or a field to compare by.")
+          throw new Error('Name a filter or a field to compare by.')
         }
 
         sets = [
-          { label: "here", where: within },
-          { label: "elsewhere", where: `not coalesce((${within}), false)` },
+          { label: 'here', where: within },
+          { label: 'elsewhere', where: `not coalesce((${within}), false)` },
         ]
       } else {
         const named = spec.by
@@ -1277,10 +1271,10 @@ export class Data {
       }
 
       const binned: string[] = []
-      const asked = ["count(*)"]
+      const asked = ['count(*)']
       const reads: ((
         at: (index: number) => number[],
-      ) => Omit<FieldComparison, "standing"> & { lead: { share: number; at: number }[] })[] = []
+      ) => Omit<FieldComparison, 'standing'> & { lead: { share: number; at: number }[] })[] = []
 
       for (const stats of whole.columns) {
         const named = identifier(stats.name)
@@ -1290,24 +1284,24 @@ export class Data {
           continue
         }
 
-        if ((stats.kind === "boolean" || stats.kind === "text") && stats.top) {
+        if ((stats.kind === 'boolean' || stats.kind === 'text') && stats.top) {
           const commonest = counted.columns.find(({ name }) => name === stats.name)?.top ?? []
           const labels = [...new Set([...stats.top, ...commonest].map(([label]) => label))]
           asked.push(
             `count(${named})`,
             ...labels.map(
-              (label) =>
+              label =>
                 `count(*) filter (where ${whereOf({ field: stats.name, eq: label }, columns)})`,
             ),
           )
-          reads.push((at) => {
+          reads.push(at => {
             const counts = at(0)
             const filled = at(start)
             const each = labels.map((_, index) => at(start + 1 + index))
             const share = (ns: number[]) => ns.map((n, set) => n / Math.max(1, counts[set]))
             const values = [
               ...labels.map((label, index) => ({ label, shares: share(each[index]) })),
-              { label: "(empty)", shares: share(counts.map((n, set) => n - filled[set])) },
+              { label: '(empty)', shares: share(counts.map((n, set) => n - filled[set])) },
             ]
             const other = share(
               filled.map((n, set) => n - each.reduce((sum, ns) => sum + ns[set], 0)),
@@ -1321,19 +1315,19 @@ export class Data {
               gap: Math.max(...values.map(({ shares }) => apart(shares))),
               values: values
                 .map((found, index) => ({ ...found, index }))
-                .filter(({ shares }) => shares.some((n) => n > 0))
+                .filter(({ shares }) => shares.some(n => n > 0))
                 .sort((x, y) => near(apart(y.shares)) - near(apart(x.shares)) || y.index - x.index)
                 .slice(0, 4)
                 .map(({ label, shares }) => ({ label, shares })),
             }
           })
         } else if (
-          (stats.kind === "number" || stats.kind === "date") &&
+          (stats.kind === 'number' || stats.kind === 'date') &&
           stats.bins &&
           stats.median !== undefined
         ) {
-          const type = columns.find(({ name }) => name === stats.name)?.type ?? ""
-          const value = stats.kind === "date" ? epochOf(named, type) : `${named}::double`
+          const type = columns.find(({ name }) => name === stats.name)?.type ?? ''
+          const value = stats.kind === 'date' ? epochOf(named, type) : `${named}::double`
           const bin = `folio_bin_${binned.length}`
           const count = stats.bins.length
 
@@ -1347,7 +1341,7 @@ export class Data {
               (_, index) => `count(*) filter (where ${bin} = ${index})`,
             ),
           )
-          reads.push((at) => {
+          reads.push(at => {
             const counts = at(0)
             const filled = at(start)
             const bins = Array.from({ length: count }, (_, index) => at(start + 3 + index))
@@ -1359,26 +1353,26 @@ export class Data {
               name: stats.name,
               kind: stats.kind,
               distance: farthest(spread),
-              lead: sets.map((_, set) => leading(spread.map((shares) => shares[set]))),
+              lead: sets.map((_, set) => leading(spread.map(shares => shares[set]))),
               gap: apart(above),
               medians: sets.map((_, set) => (filled[set] > 0 ? at(start + 1)[set] : null)),
-              bins: sets.map((_, set) => bins.map((ns) => ns[set])),
+              bins: sets.map((_, set) => bins.map(ns => ns[set])),
             }
           })
         }
       }
 
-      const placed = `case ${sets.map(({ where }, index) => `when coalesce((${where}), false) then ${index}`).join(" ")} end`
+      const placed = `case ${sets.map(({ where }, index) => `when coalesce((${where}), false) then ${index}`).join(' ')} end`
       const grid = await run(
-        `select folio_set, ${asked.map((part, index) => `${part} as c${index}`).join(", ")}
-         from (select *, ${[`${placed} as folio_set`, ...binned].join(", ")} from ${source})
+        `select folio_set, ${asked.map((part, index) => `${part} as c${index}`).join(', ')}
+         from (select *, ${[`${placed} as folio_set`, ...binned].join(', ')} from ${source})
          where folio_set is not null group by folio_set`,
         sets.length,
       )
-      const rows = sets.map((_, index) => grid.rows.find((row) => Number(row[0]) === index))
-      const at = (index: number) => rows.map((row) => Number(row?.[index + 1] ?? 0))
+      const rows = sets.map((_, index) => grid.rows.find(row => Number(row[0]) === index))
+      const at = (index: number) => rows.map(row => Number(row?.[index + 1] ?? 0))
       const fields = reads
-        .map((read) => read(at))
+        .map(read => read(at))
         .map(({ lead, ...found }) => ({
           ...found,
           standing: standingOf(found.distance, spec.by === undefined ? lead.slice(0, 1) : lead),
@@ -1397,7 +1391,7 @@ export class Data {
   }
 
   #rooted(file: string, table: string | undefined): string {
-    return `/${path.relative(this.#root, file).split(path.sep).join("/")}${table === undefined ? "" : `#${table}`}`
+    return `/${path.relative(this.#root, file).split(path.sep).join('/')}${table === undefined ? '' : `#${table}`}`
   }
 
   /** A text file's rows are read through its Parquet copy, many times faster than through its text. */
@@ -1411,7 +1405,7 @@ export class Data {
   ): Promise<T> {
     const format = await sniff(file)
 
-    if (format === "sqlite" || format === "duckdb") {
+    if (format === 'sqlite' || format === 'duckdb') {
       if (table === undefined) {
         throw new Error("Name one of the database's tables.")
       }
@@ -1423,12 +1417,12 @@ export class Data {
       )
     }
 
-    if (format !== "csv" && format !== "tsv" && format !== "jsonl" && format !== "parquet") {
+    if (format !== 'csv' && format !== 'tsv' && format !== 'jsonl' && format !== 'parquet') {
       throw new Error("Only a table's rows are counted.")
     }
 
     const { read, stamp } = this.#readable(file, format)
-    const copy = format === "parquet" ? undefined : this.#columnar(file, read, format, stamp)
+    const copy = format === 'parquet' ? undefined : this.#columnar(file, read, format, stamp)
     const claimed = copy ? this.#claim(copy.target) : []
 
     try {
@@ -1436,11 +1430,11 @@ export class Data {
       await copy?.made
 
       return await this.#with(
-        (connection) =>
+        connection =>
           work(`read_parquet(${literal(copy?.target ?? read)})`, (sql, limit, whole) =>
             gridOf(connection, sql, limit, false, whole),
           ),
-        "The count",
+        'The count',
       )
     } finally {
       this.#release(claimed)
@@ -1459,7 +1453,7 @@ export class Data {
       const { columns } = await run(all, 0)
       const grid = await run(refinedSql(all, columns, refinement, limit, refinement.offset), limit)
       const [matching, count] = await Promise.all(
-        [countSql(all, columns, refinement), `select count(*) from ${source}`].map(async (sql) =>
+        [countSql(all, columns, refinement), `select count(*) from ${source}`].map(async sql =>
           Number((await run(sql, 1)).rows[0][0]),
         ),
       )
@@ -1469,8 +1463,8 @@ export class Data {
 
   /** A file's complete lines, copied once per version beside the spill files, the older copies removed. */
   #cut(file: string, { bytes, mtimeMs }: { bytes: number; mtimeMs: number }): string {
-    const stem = createHash("sha1").update(file).digest("hex").slice(0, 16)
-    const folder = path.join(this.#own, "cut")
+    const stem = createHash('sha1').update(file).digest('hex').slice(0, 16)
+    const folder = path.join(this.#own, 'cut')
     const version = fileVersion(file) ?? String(mtimeMs)
     const target = path.join(folder, `${stem}-${version}-${bytes}.jsonl`)
 
@@ -1494,7 +1488,7 @@ export class Data {
     for (const old of fs.readdirSync(folder)) {
       const copy = path.join(folder, old)
 
-      if (old.startsWith(`${stem}-`) && copy !== target && !old.endsWith(".tmp")) {
+      if (old.startsWith(`${stem}-`) && copy !== target && !old.endsWith('.tmp')) {
         fs.rmSync(copy, { force: true })
         this.#copies.delete(copy)
       }
@@ -1509,7 +1503,7 @@ export class Data {
     const text = error instanceof Error ? error.message : `${error}`
 
     if (/^INTERRUPT Error/.test(text)) {
-      return this.#stopped("The read")
+      return this.#stopped('The read')
     }
 
     return this.#placed(whole ? text.trim() : message(error))
@@ -1523,12 +1517,12 @@ export class Data {
     }
 
     return shown
-      .replaceAll(`${this.#own}${path.sep}`, "")
-      .replaceAll(`${this.#root}${path.sep}`, "")
+      .replaceAll(`${this.#own}${path.sep}`, '')
+      .replaceAll(`${this.#root}${path.sep}`, '')
   }
 
   async #grid(source: string, limit: number, whole: boolean): Promise<Grid> {
-    return this.#with((connection) =>
+    return this.#with(connection =>
       gridOf(connection, `select * from ${source}`, limit, false, whole),
     )
   }
@@ -1539,7 +1533,7 @@ export class Data {
     limit = ROWS,
     paged?: Refinement & { offset: number },
   ): Promise<Partial<DataPage>> {
-    return this.#with(async (connection) => {
+    return this.#with(async connection => {
       const alias = `folio_${++this.#attached}`
 
       await connection.run(`attach ${literal(file)} as ${alias} (read_only)`)
@@ -1556,7 +1550,7 @@ export class Data {
         // A table outside the main schema is named with its schema, as a query names it.
         const named = new Map(
           found.map(({ schema, name }) => [
-            schema === "main" ? name : `${schema}.${name}`,
+            schema === 'main' ? name : `${schema}.${name}`,
             { schema, name },
           ]),
         )
@@ -1624,13 +1618,13 @@ export class Data {
     dirs: string[]
   }> {
     const folder = path.dirname(from)
-    const absolute = (files: string[]) => files.map((file) => path.join(this.#root, file))
+    const absolute = (files: string[]) => files.map(file => path.join(this.#root, file))
 
-    if (reference.startsWith("#")) {
-      const fence = this.#fenceOf(from, reference.slice(1).split("#")[0])
+    if (reference.startsWith('#')) {
+      const fence = this.#fenceOf(from, reference.slice(1).split('#')[0])
 
       if (!fence) {
-        return { files: [], written: [], sql: "", documents: [], dirs: [] }
+        return { files: [], written: [], sql: '', documents: [], dirs: [] }
       }
 
       const read: string[] = []
@@ -1639,7 +1633,7 @@ export class Data {
         folder,
         [],
         read,
-      ).catch((error) => {
+      ).catch(error => {
         throw Object.assign(error, { read })
       })
       return { files: absolute(files), written, sql: fence.sql, documents, dirs }
@@ -1647,8 +1641,8 @@ export class Data {
 
     const { file, written, format } = resolve(reference, this.#root, folder)
 
-    if (format !== "sql") {
-      return { files: [file], written: [written], sql: "", documents: [], dirs: [] }
+    if (format !== 'sql') {
+      return { files: [file], written: [written], sql: '', documents: [], dirs: [] }
     }
 
     const read = [file]
@@ -1658,13 +1652,13 @@ export class Data {
       written: within,
       documents,
       dirs,
-    } = await this.#queryFiles(text, path.dirname(file), [file], read).catch((error) => {
+    } = await this.#queryFiles(text, path.dirname(file), [file], read).catch(error => {
       throw Object.assign(error, { read })
     })
     return {
       files: [file, ...absolute(files)],
       written: [written, ...within],
-      sql: "",
+      sql: '',
       documents,
       dirs,
     }
@@ -1689,8 +1683,8 @@ export class Data {
   }
 
   #fenceOf(from: string, key: string): QueryFence | undefined {
-    return this.documentQueries(from).find((query) =>
-      key.startsWith("@") ? `@${query.line}` === key : query.name === key,
+    return this.documentQueries(from).find(query =>
+      key.startsWith('@') ? `@${query.line}` === key : query.name === key,
     )
   }
 
@@ -1704,7 +1698,7 @@ export class Data {
     nesting: string[],
     read: string[] = [],
   ): Promise<PlannedFiles> {
-    const key = `${folder}\0${nesting.join("\0")}\0${sql}`
+    const key = `${folder}\0${nesting.join('\0')}\0${sql}`
     let held = this.#planned.get(key)
 
     if (held?.heard !== this.#heardCount) {
@@ -1718,15 +1712,12 @@ export class Data {
       this.#planned.delete(key)
       this.#planned.set(key, planning)
       planning.done.then(
-        (planned) => {
-          const read = [
-            ...planned.files.map((file) => path.join(this.#root, file)),
-            ...planning.read,
-          ]
+        planned => {
+          const read = [...planned.files.map(file => path.join(this.#root, file)), ...planning.read]
           const watched =
             !planned.linked &&
-            planned.dirs.every((dir) => this.#watches(dir)) &&
-            read.every((file) => this.#watches(path.dirname(file)))
+            planned.dirs.every(dir => this.#watches(dir)) &&
+            read.every(file => this.#watches(path.dirname(file)))
 
           if (!watched && this.#planned.get(key) === planning) {
             this.#planned.delete(key)
@@ -1757,7 +1748,7 @@ export class Data {
 
   async #planSlot<T>(work: () => Promise<T>): Promise<T> {
     if (this.#planning >= PLANNING) {
-      await new Promise<void>((start) => this.#planQueue.push(start))
+      await new Promise<void>(start => this.#planQueue.push(start))
     } else {
       this.#planning++
     }
@@ -1803,11 +1794,11 @@ export class Data {
       sql,
       this.#root,
       folder,
-      async (reference) => {
+      async reference => {
         const { file, format } =
-          Array.isArray(reference) || "readers" in reference ? { file: "", format: "" } : reference
+          Array.isArray(reference) || 'readers' in reference ? { file: '', format: '' } : reference
 
-        if (format === "sql" && !nesting.includes(file) && nesting.length < NESTING) {
+        if (format === 'sql' && !nesting.includes(file) && nesting.length < NESTING) {
           read.push(file)
           const text = readRegularText(file)
           const inner = await this.#filesOf(
@@ -1816,7 +1807,7 @@ export class Data {
             path.dirname(file),
             [...nesting, file],
             read,
-          ).catch((error) => {
+          ).catch(error => {
             const {
               unresolved: missing,
               files = [],
@@ -1842,14 +1833,14 @@ export class Data {
           nested.linked ||= inner.linked
         }
 
-        return "folio_unread"
+        return 'folio_unread'
       },
       {
-        documents: this.#documents && (async () => "folio_unread"),
+        documents: this.#documents && (async () => 'folio_unread'),
         walks: this.#walks,
         filesOnly: true,
       },
-    ).catch((error) => {
+    ).catch(error => {
       throw merged(error)
     })
 
@@ -1876,7 +1867,7 @@ export class Data {
   }
 
   #relative(file: string): string {
-    return path.relative(this.#root, file).split(path.sep).join("/")
+    return path.relative(this.#root, file).split(path.sep).join('/')
   }
 
   async #plan(
@@ -1894,7 +1885,7 @@ export class Data {
       (reference, written) => this.#source(run, reference, nesting, written),
       {
         documents: this.#documents && ((schema, name) => this.#documentView(run, schema, name)),
-        reserve: (readers) => {
+        reserve: readers => {
           run.readers += readers
         },
         absolute,
@@ -1913,7 +1904,7 @@ export class Data {
    * Written once per version of the table, and read with its columns named so an empty table keeps them;
    * a version already written is read again without building the table.
    */
-  async #documentView(run: Run, schema: "folio" | "kind", name: string): Promise<string> {
+  async #documentView(run: Run, schema: 'folio' | 'kind', name: string): Promise<string> {
     const documents = this.#documents as DocumentTables
 
     // Until the folder is read whole a table lacks documents, and a kind may lack its declaration.
@@ -1921,17 +1912,17 @@ export class Data {
       throw new Reading(READING)
     }
 
-    const folder = path.join(this.#own, "documents")
+    const folder = path.join(this.#own, 'documents')
     const stem = `${schema}.${name}@`
     const target = path.join(folder, `${stem}${documents.versionOf([`${schema}.${name}`])}.jsonl`)
     let shape = this.#shapes.get(target)
 
-    if (!shape || !fs.existsSync(target)) {
+    if (!(shape && fs.existsSync(target))) {
       const table = documents.table(schema, name)
 
       if (!table) {
         throw new Error(
-          schema === "kind"
+          schema === 'kind'
             ? `No kind is named ${name}: a declaration names the kinds a query reads.`
             : `No table is named folio.${name}: folio has documents, headings, links, tasks, frontmatter and tables.`,
         )
@@ -1939,7 +1930,7 @@ export class Data {
 
       fs.mkdirSync(folder, { recursive: true })
       const written = `${target}.${randomUUID()}.tmp`
-      fs.writeFileSync(written, table.rows.map((row) => `${JSON.stringify(row)}\n`).join(""))
+      fs.writeFileSync(written, table.rows.map(row => `${JSON.stringify(row)}\n`).join(''))
       fs.renameSync(written, target)
       shape = { columns: table.columns, empty: table.rows.length === 0 }
       this.#shapes.set(target, shape)
@@ -1947,7 +1938,7 @@ export class Data {
       for (const old of fs.readdirSync(folder)) {
         const copy = path.join(folder, old)
 
-        if (old.startsWith(stem) && copy !== target && !old.endsWith(".tmp")) {
+        if (old.startsWith(stem) && copy !== target && !old.endsWith('.tmp')) {
           this.#shapes.delete(copy)
           this.#retire(copy)
         }
@@ -1966,8 +1957,8 @@ export class Data {
     )
     const view = `folio_view_${++this.#views}`
     const body = shape.empty
-      ? `select ${shape.columns.map((column) => `null::${column.type} as ${identifier(column.name)}`).join(", ")} where false`
-      : `select * from read_json(${literal(target)}, format = 'newline_delimited', columns = {${columns.join(", ")}})`
+      ? `select ${shape.columns.map(column => `null::${column.type} as ${identifier(column.name)}`).join(', ')} where false`
+      : `select * from read_json(${literal(target)}, format = 'newline_delimited', columns = {${columns.join(', ')}})`
 
     for (const table of this.#dropping.splice(0)) {
       await run.connection.run(`drop table if exists ${table}`)
@@ -2008,7 +1999,7 @@ export class Data {
     const parts: { body: string; json: boolean }[] = []
     // How often each file is already in a group: one a file reaches twice, by a link, goes into another.
     const placed = new Map<string, number>()
-    const yaml = found.filter(({ format }) => format === "yaml")
+    const yaml = found.filter(({ format }) => format === 'yaml')
     const copies = new Map(
       (await this.#convertedAll(run, yaml)).map((copy, at) => [yaml[at], copy] as const),
     )
@@ -2017,7 +2008,7 @@ export class Data {
     for (const match of found) {
       const { format, file, path: at, part } = match
 
-      if (format === "sqlite" || format === "duckdb") {
+      if (format === 'sqlite' || format === 'duckdb') {
         if (!part) {
           throw new Error(
             `${written} matches ${at}, a database: name one of its tables after a #, or narrow the pattern.`,
@@ -2025,7 +2016,7 @@ export class Data {
         }
 
         parts.push({ body: named(at, await this.#source(run, match, nesting)), json: false })
-      } else if (format === "json" || format === "yaml" || format === "jsonl") {
+      } else if (format === 'json' || format === 'yaml' || format === 'jsonl') {
         const copy = copies.get(match)
 
         if (copy instanceof Error) {
@@ -2039,14 +2030,14 @@ export class Data {
 
         const body = named(
           at,
-          format === "jsonl" ? scan(file, format, false) : `read_json(${literal(copy ?? file)})`,
+          format === 'jsonl' ? scan(file, format, false) : `read_json(${literal(copy ?? file)})`,
         )
         run.jsonFiles.set(file, at)
         stack.push({ path: at, body })
         parts.push({ body: this.#loosened(run, written, body), json: true })
       } else {
         const times = placed.get(file) ?? 0
-        const key = `${format}\0${format === "csv" ? JSON.stringify(layoutOf(file)) : ""}\0${times}`
+        const key = `${format}\0${format === 'csv' ? JSON.stringify(layoutOf(file)) : ''}\0${times}`
         const group = groups.get(key) ?? []
         group.push(match)
         groups.set(key, group)
@@ -2093,7 +2084,7 @@ export class Data {
         filled.push(parts[at++].body)
       }
 
-      const read = `select * from (${filled.join(" union all by name ")})`
+      const read = `select * from (${filled.join(' union all by name ')})`
       let table = run.filled.get(read)
 
       if (!table) {
@@ -2115,13 +2106,13 @@ export class Data {
    * that fails to stack.
    */
   async #readsPast(run: Run, error: unknown): Promise<boolean> {
-    const text = error instanceof Error ? error.message : ""
+    const text = error instanceof Error ? error.message : ''
 
     if (this.#leftOut(run, text)) {
       return true
     }
 
-    if (!text.startsWith("Conversion Error")) {
+    if (!text.startsWith('Conversion Error')) {
       return false
     }
 
@@ -2132,7 +2123,7 @@ export class Data {
         apart.set(written, await this.#typedApart(run, parts))
       }
     } catch (unread) {
-      return this.#leftOut(run, unread instanceof Error ? unread.message : "")
+      return this.#leftOut(run, unread instanceof Error ? unread.message : '')
     }
 
     const named = /when casting from source column (.+)$/m.exec(text)?.[1]
@@ -2140,7 +2131,7 @@ export class Data {
       const loose = run.loose.get(written) ?? new Set<string>()
       run.loose.set(written, loose)
 
-      return keys.filter(({ key }) => !loose.has(key)).map((typed) => ({ written, typed, loose }))
+      return keys.filter(({ key }) => !loose.has(key)).map(typed => ({ written, typed, loose }))
     })
     const loosen = (found: typeof pending) => {
       for (const { typed, loose } of found) {
@@ -2177,7 +2168,7 @@ export class Data {
         return true
       }
 
-      if (failure.startsWith("INTERRUPT Error")) {
+      if (failure.startsWith('INTERRUPT Error')) {
         return false
       }
 
@@ -2208,7 +2199,7 @@ export class Data {
       await run.connection.run(`select count(${identifier(key)}) from ${view}`)
       return undefined
     } catch (failure) {
-      const reason = failure instanceof Error ? failure.message : ""
+      const reason = failure instanceof Error ? failure.message : ''
 
       if (!/^[A-Za-z ]+ Error: /.test(reason)) {
         throw failure
@@ -2242,7 +2233,7 @@ export class Data {
             ({ body }, part) =>
               `select ${part} as part, column_name, column_type from (describe ${body})`,
           )
-          .join(" union all "),
+          .join(' union all '),
       )
 
       for (const { body } of batch) {
@@ -2264,21 +2255,21 @@ export class Data {
     }
 
     return [...types]
-      .filter(([column, seen]) => column !== "filename" && seen.size > 1)
+      .filter(([column, seen]) => column !== 'filename' && seen.size > 1)
       .map(([column, seen]) => ({
         key: column,
-        nested: [...seen.keys()].some((type) => /^(?:STRUCT|MAP|UNION)\(|\]$|^JSON$/.test(type)),
+        nested: [...seen.keys()].some(type => /^(?:STRUCT|MAP|UNION)\(|\]$|^JSON$/.test(type)),
         onePerType: [...seen.values()],
       }))
   }
 
   #loosened(run: Run, written: string, body: string): string {
     const columns = run.shapes.get(body)
-    const keys = [...(run.loose.get(written) ?? [])].filter((key) => columns?.has(key))
+    const keys = [...(run.loose.get(written) ?? [])].filter(key => columns?.has(key))
 
     return keys.length === 0
       ? body
-      : `select * replace (${keys.map((key) => `to_json(${identifier(key)}) as ${identifier(key)}`).join(", ")}) from (${body})`
+      : `select * replace (${keys.map(key => `to_json(${identifier(key)}) as ${identifier(key)}`).join(', ')}) from (${body})`
   }
 
   /** One view over every part, in nests of a hundred so no statement grows too deep to parse. */
@@ -2289,7 +2280,7 @@ export class Data {
       const nests: string[] = []
 
       for (let at = 0; at < parts.length; at += BATCH) {
-        nests.push(`select * from (${parts.slice(at, at + BATCH).join(" union all by name ")})`)
+        nests.push(`select * from (${parts.slice(at, at + BATCH).join(' union all by name ')})`)
       }
 
       parts = nests
@@ -2297,7 +2288,7 @@ export class Data {
 
     const view = `folio_view_${++this.#views}`
     await run.connection.run(
-      `create temp view ${view} as ${parts.join(" union all by name ") || "select null::varchar as filename where false"}`,
+      `create temp view ${view} as ${parts.join(' union all by name ') || 'select null::varchar as filename where false'}`,
     )
     run.views.set(view, `'${written}'`)
     return view
@@ -2310,16 +2301,16 @@ export class Data {
   #stacked(matches: Matched[]): string {
     const { format } = matches[0]
     const column = identifier(`folio_file_${++this.#views}`)
-    const files = `[${matches.map(({ file }) => literal(file)).join(", ")}]`
+    const files = `[${matches.map(({ file }) => literal(file)).join(', ')}]`
     const stacking = `union_by_name = true, filename = ${literal(column.slice(1, -1))}`
     let source: string
 
-    if (format === "csv" || format === "tsv") {
+    if (format === 'csv' || format === 'tsv') {
       const { delimiter, skip } =
-        format === "csv" ? layoutOf(matches[0].file) : { delimiter: "\t", skip: 0 }
+        format === 'csv' ? layoutOf(matches[0].file) : { delimiter: '\t', skip: 0 }
       const largest = Math.max(...matches.map(({ file }) => fs.statSync(file).size))
       const buffer = Math.min(Math.max(largest + 1, SMALL_BUFFER), LINE_BUFFER)
-      source = `read_csv(${files}, delim = ${literal(delimiter)}, ${skip > 0 ? `skip = ${skip}, ` : ""}${UNEVEN}, buffer_size = ${buffer}, ${stacking})`
+      source = `read_csv(${files}, delim = ${literal(delimiter)}, ${skip > 0 ? `skip = ${skip}, ` : ''}${UNEVEN}, buffer_size = ${buffer}, ${stacking})`
     } else {
       source = `read_parquet(${files}, ${stacking})`
     }
@@ -2328,7 +2319,7 @@ export class Data {
     const direct = matches.every(({ file, path: at }) => file === path.join(this.#root, at))
     const name = direct
       ? `substr(${column}, length(${literal(this.#root + path.sep)}) + 1)`
-      : `map {${matches.map(({ file, path: at }) => `${literal(file)}: ${literal(at)}`).join(", ")}}[${column}]`
+      : `map {${matches.map(({ file, path: at }) => `${literal(file)}: ${literal(at)}`).join(', ')}}[${column}]`
 
     return `select * from (select ${name} as filename, * exclude (${column}) from ${source})`
   }
@@ -2352,7 +2343,7 @@ export class Data {
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<never>((_, reject) => {
       timer = setTimeout(
-        () => reject(new Error(this.#stopped("The query"))),
+        () => reject(new Error(this.#stopped('The query'))),
         Math.max(0, run.deadline - Date.now()),
       )
     })
@@ -2371,14 +2362,14 @@ export class Data {
     run: Run,
     reference: Reference | Matched[] | Readers,
     nesting: string[],
-    written = "",
+    written = '',
   ): Promise<string> {
     if (Array.isArray(reference)) {
       return this.#matched(run, reference, nesting, written)
     }
 
-    if ("readers" in reference) {
-      const bodies = reference.readers.map((reader) => ({
+    if ('readers' in reference) {
+      const bodies = reference.readers.map(reader => ({
         body: `select * from (${reader})`,
         json: reference.json,
       }))
@@ -2390,26 +2381,26 @@ export class Data {
     const view = `folio_view_${++this.#views}`
     let body: string
 
-    if ((format === "sqlite" || format === "duckdb") && !part) {
+    if ((format === 'sqlite' || format === 'duckdb') && !part) {
       throw new Error(`Name one of ${path.basename(file)}'s tables after a #.`)
     }
 
-    if (format === "sqlite") {
+    if (format === 'sqlite') {
       body = await this.#exported(run, file, part)
-    } else if (format === "duckdb") {
+    } else if (format === 'duckdb') {
       const alias = `folio_${++this.#attached}`
       await connection.run(`attach ${literal(file)} as ${alias} (read_only)`)
       run.attached.push(alias)
-      const dot = part.indexOf(".")
+      const dot = part.indexOf('.')
       body =
         dot < 0
           ? `select * from ${alias}.${identifier(part)}`
           : `select * from ${alias}.${identifier(part.slice(0, dot))}.${identifier(part.slice(dot + 1))}`
-    } else if (format === "yaml") {
+    } else if (format === 'yaml') {
       body = `select * from read_json(${literal(await this.#converted(run, file))})`
-    } else if (format === "json") {
+    } else if (format === 'json') {
       body = `select * from read_json(${literal(file)})`
-    } else if (format === "sql") {
+    } else if (format === 'sql') {
       if (nesting.includes(file) || nesting.length >= NESTING) {
         throw new Error(`${path.basename(file)} uses itself, or queries nest too deep.`)
       }
@@ -2420,8 +2411,8 @@ export class Data {
       body = `select * from ${scan(file, format, false)}`
     }
 
-    const shown = `'${this.#relative(file)}${part ? `#${part}` : ""}'`
-    const json = ["sqlite", "yaml", "json", "jsonl"].includes(format)
+    const shown = `'${this.#relative(file)}${part ? `#${part}` : ''}'`
+    const json = ['sqlite', 'yaml', 'json', 'jsonl'].includes(format)
     const [bound] = await this.#lazy(run, [{ body, json }], shown)
     await connection.run(`create temp view ${view} as ${bound}`)
     run.views.set(view, shown)
@@ -2433,7 +2424,7 @@ export class Data {
    * Asked again while it is made - by a query run again after one stopped waiting - it is made once.
    */
   async #converted(run: Run, file: string): Promise<string> {
-    const target = this.#copy(run, file, "json")
+    const target = this.#copy(run, file, 'json')
     let making = this.#converting.get(target)
 
     if (!making) {
@@ -2454,25 +2445,25 @@ export class Data {
       const { json, error } = await yamlJson(readRegularText(file))
 
       if (json === undefined || error) {
-        throw new Error(error ?? "The file holds no value.")
+        throw new Error(error ?? 'The file holds no value.')
       }
 
       const written = `${target}.${randomUUID()}.tmp`
-      fs.writeFileSync(written, json.startsWith("[") ? json : `[${json}]`)
+      fs.writeFileSync(written, json.startsWith('[') ? json : `[${json}]`)
       fs.renameSync(written, target)
     }
   }
 
   /** A SQLite table is copied out as JSON Lines, since only an immutable read writes nothing beside it. */
   async #exported(run: Run, file: string, table: string): Promise<string> {
-    const target = this.#copy(run, file, "jsonl", table)
+    const target = this.#copy(run, file, 'jsonl', table)
     const written = fs.existsSync(target) ? undefined : `${target}.${randomUUID()}.tmp`
 
     try {
       const columns = await sqliteReader<Column[]>(
-        { kind: "export", file, table, target: written },
+        { kind: 'export', file, table, target: written },
         run.deadline,
-        this.#stopped("The query"),
+        this.#stopped('The query'),
       )
 
       if (written) {
@@ -2480,7 +2471,7 @@ export class Data {
       }
 
       return fs.statSync(target).size === 0
-        ? `select ${columns.map(({ name }) => `null as ${identifier(name)}`).join(", ")} where false`
+        ? `select ${columns.map(({ name }) => `null as ${identifier(name)}`).join(', ')} where false`
         : `select * from read_json(${literal(target)}, format = 'newline_delimited')`
     } finally {
       if (written) {
@@ -2503,11 +2494,11 @@ export class Data {
 
       try {
         return await sqliteReader<Partial<DataPage>>(
-          { kind: "read", file, table, limit, order, offset },
+          { kind: 'read', file, table, limit, order, offset },
           deadline,
-          this.#stopped("The read"),
-          (progress) => {
-            if ("names" in progress) {
+          this.#stopped('The read'),
+          progress => {
+            if ('names' in progress) {
               names = progress.names
             } else {
               read.push(progress.table)
@@ -2549,9 +2540,9 @@ export class Data {
   #copyName(file: string, extension: string, table?: string, stamp?: string): string {
     const version = fileVersion(file) ?? String(fs.statSync(file).mtimeMs)
     const key = table === undefined ? file : `${file}#${table}`
-    const hash = (text: string) => createHash("sha1").update(text).digest("hex").slice(0, 16)
+    const hash = (text: string) => createHash('sha1').update(text).digest('hex').slice(0, 16)
     const stem = hash(key)
-    const folder = path.join(this.#own, "read")
+    const folder = path.join(this.#own, 'read')
     const target = path.join(folder, `${stem}-${hash(stamp ?? version)}.${extension}`)
 
     fs.mkdirSync(folder, { recursive: true })
@@ -2559,8 +2550,8 @@ export class Data {
     if (!this.#versions) {
       this.#versions = new Map()
 
-      for (const old of fs.readdirSync(folder).filter((name) => !name.endsWith(".tmp"))) {
-        const of = old.slice(0, old.indexOf("-"))
+      for (const old of fs.readdirSync(folder).filter(name => !name.endsWith('.tmp'))) {
+        const of = old.slice(0, old.indexOf('-'))
         this.#versions.set(of, new Set([...(this.#versions.get(of) ?? []), path.join(folder, old)]))
       }
     }
@@ -2577,7 +2568,7 @@ export class Data {
     versions.add(target)
     this.#versions.set(stem, versions)
     this.#copies.set(target, {
-      source: `${this.#relative(file)}${table === undefined ? "" : `#${table}`}`,
+      source: `${this.#relative(file)}${table === undefined ? '' : `#${table}`}`,
       holders: this.#copies.get(target)?.holders ?? 0,
       stale: false,
     })
@@ -2633,7 +2624,7 @@ export class Data {
    */
   async #with<T>(
     work: (connection: Connection, deadline: number) => Promise<T>,
-    what = "The read",
+    what = 'The read',
     limited = true,
   ): Promise<T> {
     const lane = LANE.getStore()
@@ -2641,7 +2632,7 @@ export class Data {
     if (this.#running < (lane?.urgent ? RUNNING : BACKGROUND)) {
       this.#running++
     } else {
-      await new Promise<void>((start) => this.#waiting.push({ start, lane }))
+      await new Promise<void>(start => this.#waiting.push({ start, lane }))
     }
 
     try {
@@ -2711,7 +2702,7 @@ export class Data {
    * a setting, and the settings are locked so no later statement can widen them.
    */
   async #start(): Promise<Instance> {
-    const { DuckDBInstance } = await import("@duckdb/node-api")
+    const { DuckDBInstance } = await import('@duckdb/node-api')
     const spill = this.#own
     const engines = path.dirname(spill)
 
@@ -2729,12 +2720,12 @@ export class Data {
     }
 
     fs.mkdirSync(spill, { recursive: true })
-    const instance = await DuckDBInstance.create(":memory:", {
+    const instance = await DuckDBInstance.create(':memory:', {
       temp_directory: spill,
       memory_limit: MEMORY_LIMIT,
       threads: String(THREADS),
-      autoinstall_known_extensions: "false",
-      autoload_known_extensions: "false",
+      autoinstall_known_extensions: 'false',
+      autoload_known_extensions: 'false',
     })
 
     try {
@@ -2744,8 +2735,8 @@ export class Data {
         await connection.run(
           `set allowed_directories = [${literal(this.#root + path.sep)}, ${literal(spill + path.sep)}]`,
         )
-        await connection.run("set enable_external_access = false")
-        await connection.run("set lock_configuration = true")
+        await connection.run('set enable_external_access = false')
+        await connection.run('set lock_configuration = true')
 
         for (const [word] of (
           await connection.runAndReadAll(
@@ -2788,7 +2779,7 @@ function unfinished(file: string): { bytes: number; mtimeMs: number } | undefine
     fs.closeSync(handle)
   }
 
-  const last = Buffer.concat(chunks).toString("utf8")
+  const last = Buffer.concat(chunks).toString('utf8')
 
   if (!last.trim() || newline < 0) {
     return undefined
@@ -2806,12 +2797,12 @@ function unfinished(file: string): { bytes: number; mtimeMs: number } | undefine
 async function sniff(file: string): Promise<Format> {
   const format = formatOf(file) as Format
 
-  if (format !== "sqlite" && format !== "duckdb") {
+  if (format !== 'sqlite' && format !== 'duckdb') {
     return format
   }
 
   const head = Buffer.alloc(16)
-  const handle = await fs.promises.open(file, "r")
+  const handle = await fs.promises.open(file, 'r')
 
   try {
     await handle.read(head, 0, 16, 0)
@@ -2819,11 +2810,11 @@ async function sniff(file: string): Promise<Format> {
     await handle.close()
   }
 
-  if (head.toString("latin1", 0, 16) === SQLITE_MAGIC) {
-    return "sqlite"
+  if (head.toString('latin1', 0, 16) === SQLITE_MAGIC) {
+    return 'sqlite'
   }
 
-  return head.toString("latin1", 8, 12) === DUCKDB_MAGIC ? "duckdb" : format
+  return head.toString('latin1', 8, 12) === DUCKDB_MAGIC ? 'duckdb' : format
 }
 
 /** A match's rows beside its path; a column of the file's own named `filename` becomes `filename_1`. */
@@ -2836,17 +2827,17 @@ function named(at: string, source: string): string {
  * records each in the connection's reject tables.
  */
 function scan(file: string, format: Format, lenient: boolean): string {
-  const rejected = lenient ? ", ignore_errors = true, store_rejects = true" : ""
+  const rejected = lenient ? ', ignore_errors = true, store_rejects = true' : ''
 
   switch (format) {
-    case "csv": {
+    case 'csv': {
       const { delimiter, skip } = layoutOf(file)
-      return `read_csv(${literal(file)}, delim = ${literal(delimiter)}, ${skip > 0 ? `skip = ${skip}, ` : ""}${UNEVEN}${rejected})`
+      return `read_csv(${literal(file)}, delim = ${literal(delimiter)}, ${skip > 0 ? `skip = ${skip}, ` : ''}${UNEVEN}${rejected})`
     }
-    case "tsv":
+    case 'tsv':
       return `read_csv(${literal(file)}, delim = '\t', ${UNEVEN}${rejected})`
-    case "jsonl":
-      return `read_json(${literal(file)}, format = 'newline_delimited'${lenient ? ", ignore_errors = true" : ""})`
+    case 'jsonl':
+      return `read_json(${literal(file)}, format = 'newline_delimited'${lenient ? ', ignore_errors = true' : ''})`
     default:
       return `read_parquet(${literal(file)})`
   }
@@ -2868,11 +2859,11 @@ function layoutOf(file: string): { delimiter: string; skip: number } {
     fs.closeSync(handle)
   }
 
-  const lines = head.toString("utf8", 0, read).split("\n")
-  const named = /^sep=(.)\r?$/i.exec(lines[0] ?? "")?.[1]
+  const lines = head.toString('utf8', 0, read).split('\n')
+  const named = /^sep=(.)\r?$/i.exec(lines[0] ?? '')?.[1]
   let skip = named === undefined ? 0 : 1
 
-  while (skip < lines.length - 1 && lines[skip].startsWith("#")) {
+  while (skip < lines.length - 1 && lines[skip].startsWith('#')) {
     skip++
   }
 
@@ -2880,13 +2871,13 @@ function layoutOf(file: string): { delimiter: string; skip: number } {
     return { delimiter: named, skip }
   }
 
-  const counts = new Map(DELIMITERS.map((candidate) => [candidate, 0]))
+  const counts = new Map(DELIMITERS.map(candidate => [candidate, 0]))
   let quoted = false
 
-  for (const character of lines.slice(skip).join("\n")) {
+  for (const character of lines.slice(skip).join('\n')) {
     if (character === '"') {
       quoted = !quoted
-    } else if (!quoted && character === "\n") {
+    } else if (!quoted && character === '\n') {
       break
     } else if (!quoted && counts.has(character)) {
       counts.set(character, (counts.get(character) ?? 0) + 1)
@@ -2900,7 +2891,7 @@ function layoutOf(file: string): { delimiter: string; skip: number } {
 }
 
 async function nested(file: string, format: Format, size: number): Promise<Partial<DataPage>> {
-  if (size > (format === "yaml" ? YAML_BYTES : TREE_BYTES)) {
+  if (size > (format === 'yaml' ? YAML_BYTES : TREE_BYTES)) {
     const head = Buffer.alloc(START_BYTES)
     const handle = openRegular(file)
 
@@ -2910,13 +2901,13 @@ async function nested(file: string, format: Format, size: number): Promise<Parti
       fs.closeSync(handle)
     }
 
-    return { text: head.toString("utf8").replace(/(?<!\uFFFD)\uFFFD*$/, "") }
+    return { text: head.toString('utf8').replace(/(?<!\uFFFD)\uFFFD*$/, '') }
   }
 
   const text = readRegularText(file)
   let read: Partial<DataPage>
 
-  if (format === "json") {
+  if (format === 'json') {
     try {
       read = exactly(text)
     } catch (error) {
@@ -2925,15 +2916,15 @@ async function nested(file: string, format: Format, size: number): Promise<Parti
   } else {
     const { json, error } = await yamlJson(text)
     read =
-      json === undefined || error?.startsWith("The file refers to itself")
-        ? { error: error ?? "The file holds no value.", text: text.slice(0, START_BYTES) }
+      json === undefined || error?.startsWith('The file refers to itself')
+        ? { error: error ?? 'The file holds no value.', text: text.slice(0, START_BYTES) }
         : { ...exactly(json), ...(error && { error }) }
   }
 
   // A value nested past the limit could not be answered or drawn: each step down costs a call.
   return deeperThan(read.value, DEPTH)
     ? {
-        error: `The file nests deeper than ${DEPTH.toLocaleString("en")} levels, too deep to show.`,
+        error: `The file nests deeper than ${DEPTH.toLocaleString('en')} levels, too deep to show.`,
         text: text.slice(0, START_BYTES),
       }
     : read
@@ -2945,7 +2936,7 @@ function deeperThan(value: unknown, limit: number): boolean {
   for (let next = pending.pop(); next; next = pending.pop()) {
     const [node, depth] = next
 
-    if (node !== null && typeof node === "object") {
+    if (node !== null && typeof node === 'object') {
       if (depth >= limit) {
         return true
       }
@@ -2965,17 +2956,17 @@ function exactly(text: string): { value: unknown; exact?: string[][] } {
   }
 
   const value = JSON.parse(text, (_, parsed, context?: { source?: string }) =>
-    typeof parsed === "number" &&
+    typeof parsed === 'number' &&
     !Number.isSafeInteger(parsed) &&
-    /^-?\d+$/.test(context?.source ?? "")
+    /^-?\d+$/.test(context?.source ?? '')
       ? context?.source
       : parsed,
   )
   const exact: string[][] = []
   const walk = (kept: unknown, double: unknown, keys: string[]) => {
-    if (typeof kept === "string" && typeof double === "number") {
+    if (typeof kept === 'string' && typeof double === 'number') {
       exact.push(keys)
-    } else if (kept !== null && typeof kept === "object") {
+    } else if (kept !== null && typeof kept === 'object') {
       for (const [key, item] of Object.entries(kept)) {
         walk(item, (double as Record<string, unknown>)[key], [...keys, key])
       }
@@ -2988,7 +2979,7 @@ function exactly(text: string): { value: unknown; exact?: string[][] } {
 
 /** Parsed once per text, however many pages, embeds and queries ask at once. */
 function yamlJson(text: string): Promise<{ json?: string; error?: string }> {
-  const key = createHash("sha1").update(text).digest("hex")
+  const key = createHash('sha1').update(text).digest('hex')
   let parsed = YAML_PARSED.get(key)
 
   if (!parsed) {
@@ -3008,7 +2999,7 @@ async function yamlQueued(text: string): Promise<{ json?: string; error?: string
   if (yamlRunning < YAML_RUNNING) {
     yamlRunning++
   } else {
-    await new Promise<void>((resolve) => yamlWaiting.push(resolve))
+    await new Promise<void>(resolve => yamlWaiting.push(resolve))
   }
 
   try {
@@ -3036,29 +3027,29 @@ function yaml(text: string): Promise<{ json?: string; error?: string }> {
 
   worker.ref()
 
-  return new Promise((resolve) => {
+  return new Promise(resolve => {
     const answered = (answer: { json?: string; error?: string }) => {
       clearTimeout(timer)
-      worker.off("error", failed)
+      worker.off('error', failed)
       worker.unref()
       yamlIdle.push(worker)
       resolve(answer)
     }
     const failed = (error: Error) => {
       clearTimeout(timer)
-      worker.off("message", answered)
+      worker.off('message', answered)
       void worker.terminate()
       resolve({ error: `The file could not be read: ${message(error)}` })
     }
     const timer = setTimeout(() => {
-      worker.off("message", answered)
-      worker.off("error", failed)
+      worker.off('message', answered)
+      worker.off('error', failed)
       void worker.terminate()
       resolve({ error: `The file took longer than ${YAML_MS / 1000} s to read.` })
     }, YAML_MS)
 
-    worker.once("message", answered)
-    worker.once("error", failed)
+    worker.once('message', answered)
+    worker.once('error', failed)
     worker.postMessage({ text, aliases: ALIASES, bytes: TREE_BYTES })
   })
 }
@@ -3083,13 +3074,13 @@ export function readSqlite(
         "select name from sqlite_schema where type in ('table', 'view') and name not like 'sqlite_%' order by name",
       )
       .all()
-      .map((row) => String(row.name))
+      .map(row => String(row.name))
     const readTable = (name: string, limit: number, order: Order[] = []): DataTable => {
       const quoted = identifier(name)
       const columns = db
         .prepare(`pragma table_info(${quoted})`)
         .all()
-        .map((row) => ({ name: String(row.name), type: String(row.type || "ANY") }))
+        .map(row => ({ name: String(row.name), type: String(row.type || 'ANY') }))
       const total = Number(db.prepare(`select count(*) as n from ${quoted}`).get()?.n ?? 0)
       const rows: Cell[][] = []
       let bytes = 0
@@ -3100,14 +3091,14 @@ export function readSqlite(
         }
 
         const named = identifier(columns[column].name)
-        const direction = descending ? "desc nulls first" : "asc nulls last"
+        const direction = descending ? 'desc nulls first' : 'asc nulls last'
         return `(${named} is null or trim(${named}) = ''), folio_number(${named}) ${direction}, ${named} collate nocase ${direction}`
       })
       // Equal values order by every column, so each page of a sort takes up where the last ended.
       const by =
         levels.length > 0
-          ? ` order by ${levels.join(", ")}, ${columns.map((_, at) => at + 1).join(", ")}`
-          : ""
+          ? ` order by ${levels.join(', ')}, ${columns.map((_, at) => at + 1).join(', ')}`
+          : ''
 
       for (const row of db
         .prepare(`select * from ${quoted}${by} limit ${limit} offset ${offset}`)
@@ -3144,7 +3135,7 @@ export function readSqlite(
     report({ names })
 
     return {
-      tables: names.map((name) => {
+      tables: names.map(name => {
         const read = unreadable(name, () => readTable(name, FIRST_ROWS))
         report({ table: read })
         return read
@@ -3166,14 +3157,14 @@ export function exportSqlite(file: string, table: string, target?: string): Colu
     const columns = db
       .prepare(`pragma table_info(${identifier(table)})`)
       .all()
-      .map((row) => ({ name: String(row.name), type: String(row.type || "VARCHAR") }))
+      .map(row => ({ name: String(row.name), type: String(row.type || 'VARCHAR') }))
 
     if (columns.length === 0) {
       throw new Error(`No table named ${table} in this database.`)
     }
 
     if (target) {
-      const out = fs.openSync(target, "w")
+      const out = fs.openSync(target, 'w')
       let lines: string[] = []
 
       try {
@@ -3185,12 +3176,12 @@ export function exportSqlite(file: string, table: string, target?: string): Colu
           )
 
           if (lines.length === COPY_BATCH) {
-            fs.writeSync(out, `${lines.join("\n")}\n`)
+            fs.writeSync(out, `${lines.join('\n')}\n`)
             lines = []
           }
         }
 
-        fs.writeSync(out, lines.length > 0 ? `${lines.join("\n")}\n` : "")
+        fs.writeSync(out, lines.length > 0 ? `${lines.join('\n')}\n` : '')
       } finally {
         fs.closeSync(out)
       }
@@ -3204,25 +3195,25 @@ export function exportSqlite(file: string, table: string, target?: string): Colu
 
 /** A whole number goes into the copy as written, so the engine reads one too large for a double as BIGINT. */
 function copied(value: unknown): unknown {
-  return typeof value === "bigint" ? RAW_JSON.rawJSON(String(value)) : cell(value)
+  return typeof value === 'bigint' ? RAW_JSON.rawJSON(String(value)) : cell(value)
 }
 
 /**
  * Opened immutable: SQLite then writes nothing beside the file, not even the journal a reader of a
  * write-ahead-logged database would otherwise create.
  */
-function openSqlite(file: string): import("node:sqlite").DatabaseSync {
+function openSqlite(file: string): import('node:sqlite').DatabaseSync {
   // Loaded on use: importing it warns on every start where it is still experimental.
-  const { DatabaseSync } = process.getBuiltinModule("node:sqlite") as typeof import("node:sqlite")
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite')
   const db = new DatabaseSync(`${pathToFileURL(file).href}?immutable=1`, {
     readOnly: true,
     readBigInts: true,
   })
 
-  db.function("folio_number", { deterministic: true, useBigIntArguments: true }, (value) =>
-    typeof value === "number" || typeof value === "bigint"
+  db.function('folio_number', { deterministic: true, useBigIntArguments: true }, value =>
+    typeof value === 'number' || typeof value === 'bigint'
       ? value
-      : typeof value === "string"
+      : typeof value === 'string'
         ? (numberOf(value) ?? null)
         : null,
   )
@@ -3241,18 +3232,18 @@ function sqliteReader<T>(
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const child = fork(SQLITE_READER, [], {
-      execArgv: [...process.execArgv, "--disable-warning=ExperimentalWarning"],
-      stdio: ["ignore", "ignore", "inherit", "ipc"],
+      execArgv: [...process.execArgv, '--disable-warning=ExperimentalWarning'],
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
     })
     const timer = setTimeout(
       () => {
-        child.kill("SIGKILL")
+        child.kill('SIGKILL')
         reject(new Error(stopped))
       },
       Math.max(0, deadline - Date.now()),
     )
 
-    child.on("message", (answer: { progress?: SqliteProgress; value?: T; error?: string }) => {
+    child.on('message', (answer: { progress?: SqliteProgress; value?: T; error?: string }) => {
       if (answer.progress) {
         onProgress(answer.progress)
         return
@@ -3266,7 +3257,7 @@ function sqliteReader<T>(
         reject(new Error(answer.error))
       }
     })
-    child.once("exit", (code, signal) => {
+    child.once('exit', (code, signal) => {
       clearTimeout(timer)
       reject(new Error(`The SQLite reader stopped (${signal ?? code}).`))
     })
@@ -3286,21 +3277,24 @@ function broken(name: string, error: string): DataTable {
   return { name, columns: [], total: 0, first: { columns: [], rows: [], partial: false }, error }
 }
 
-function versionOf(files: string[], sql: string): string {
-  const stamps = [...new Set(files)].sort().map((file) => `${file}\0${fileVersion(file) ?? "-"}`)
-  return createHash("sha1")
-    .update(`${sql}\0${stamps.join("\n")}`)
-    .digest("hex")
+function versioned(files: string[], sql: string): { version: string; stamps: string[] } {
+  const versions = new Map(files.map(file => [file, fileVersion(file)]))
+  const lines = [...versions.keys()].sort().map(file => `${file}\0${versions.get(file) ?? '-'}`)
+  const version = createHash('sha1')
+    .update(`${sql}\0${lines.join('\n')}`)
+    .digest('hex')
     .slice(0, 16)
+
+  return { version, stamps: files.map(file => versions.get(file) ?? file) }
 }
 
 function records({ columns, rows }: Grid): Record<string, Cell>[] {
-  return rows.map((row) => Object.fromEntries(columns.map(({ name }, index) => [name, row[index]])))
+  return rows.map(row => Object.fromEntries(columns.map(({ name }, index) => [name, row[index]])))
 }
 
 /** A step may itself hold dots, so the longest run of steps naming a key is taken first. */
 function walk(value: unknown, part: string): unknown {
-  const steps = part ? part.split(".") : []
+  const steps = part ? part.split('.') : []
   let found = value
 
   for (let at = 0; at < steps.length; ) {
@@ -3309,9 +3303,9 @@ function walk(value: unknown, part: string): unknown {
     if (Array.isArray(found) && /^\d+$/.test(steps[at]) && Number(steps[at]) < found.length) {
       found = found[Number(steps[at])]
       taken = 1
-    } else if (found !== null && typeof found === "object" && !Array.isArray(found)) {
+    } else if (found !== null && typeof found === 'object' && !Array.isArray(found)) {
       for (let end = steps.length; end > at && !taken; end--) {
-        const key = steps.slice(at, end).join(".")
+        const key = steps.slice(at, end).join('.')
 
         if (Object.hasOwn(found as object, key)) {
           found = (found as Record<string, unknown>)[key]
@@ -3321,7 +3315,7 @@ function walk(value: unknown, part: string): unknown {
     }
 
     if (!taken) {
-      throw new Error(`Nothing at ${steps.slice(0, at + 1).join(".")}.`)
+      throw new Error(`Nothing at ${steps.slice(0, at + 1).join('.')}.`)
     }
 
     at += taken
@@ -3344,13 +3338,13 @@ async function gridOf(
   drain = false,
   whole = false,
 ): Promise<Grid> {
-  const { DuckDBTypeId, JSDuckDBValueConverter } = await import("@duckdb/node-api")
+  const { DuckDBTypeId, JSDuckDBValueConverter } = await import('@duckdb/node-api')
   const prepared = await connection.prepare(sql)
   const columns = Array.from({ length: prepared.columnCount }, (_, index) => {
     const type = prepared.columnType(index)
     return {
       name: prepared.columnName(index),
-      type: type.alias === "JSON" ? "JSON" : String(type),
+      type: type.alias === 'JSON' ? 'JSON' : String(type),
       id: prepared.columnTypeId(index),
     }
   })
@@ -3372,12 +3366,12 @@ async function gridOf(
     DuckDBTypeId.INTERVAL,
   ]
   const caps = columns.map(({ id, type }) =>
-    whole && (nested.includes(id) || type === "JSON") ? NESTED_CHARS : cap,
+    whole && (nested.includes(id) || type === 'JSON') ? NESTED_CHARS : cap,
   )
   const capped = columns.map(({ name, id, type }, index) => {
     const at = `#${index + 1}`
     const value =
-      type === "JSON"
+      type === 'JSON'
         ? `left(${at}::varchar, ${caps[index] + 1})`
         : id === DuckDBTypeId.VARCHAR || id === DuckDBTypeId.BIT
           ? `left(${at}::varchar, ${cap + 1})`
@@ -3392,7 +3386,7 @@ async function gridOf(
   })
   // A chunk of whole nested values is held in JavaScript at once, so it holds no more rows than are kept.
   const result = await connection.stream(
-    `select ${capped.join(", ") || "*"} from (${sql}) folio_capped${whole && !drain ? ` limit ${limit + 1}` : ""}`,
+    `select ${capped.join(', ') || '*'} from (${sql}) folio_capped${whole && !drain ? ` limit ${limit + 1}` : ''}`,
   )
   const rows: Cell[][] = []
   let bytes = 0
@@ -3437,7 +3431,7 @@ async function gridOf(
 
 function shortened(value: unknown, cap = CELL_CHARS): Cell {
   const shown = cell(value)
-  return typeof shown === "string" && shown.length > cap ? `${shown.slice(0, cap)}\u2026` : shown
+  return typeof shown === 'string' && shown.length > cap ? `${shown.slice(0, cap)}\u2026` : shown
 }
 
 /** Whole numbers too large for a double stay exact as text; nested values show as JSON. */
@@ -3446,11 +3440,11 @@ function cell(value: unknown): Cell {
     return null
   }
 
-  if (typeof value === "bigint") {
+  if (typeof value === 'bigint') {
     return Number.isSafeInteger(Number(value)) ? Number(value) : String(value)
   }
 
-  if (typeof value === "number" || typeof value === "string" || typeof value === "boolean") {
+  if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') {
     return value
   }
 
@@ -3463,14 +3457,14 @@ function cell(value: unknown): Cell {
   }
 
   return JSON.stringify(value, (_, nested) =>
-    typeof nested === "bigint" ? String(nested) : nested,
+    typeof nested === 'bigint' ? String(nested) : nested,
   )
 }
 
 /** Whether a promise settles in time; a rejection settles it too, for the caller to await. */
 async function settledWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined
-  const late = new Promise<false>((resolve) => {
+  const late = new Promise<false>(resolve => {
     timer = setTimeout(() => resolve(false), ms)
   })
 
@@ -3552,7 +3546,7 @@ async function columnsOf(connection: Connection, sql: string): Promise<Column[]>
 
 function countSql(sql: string, columns: Column[], refinement: Refinement): string {
   const where = conditionsOf(columns, refinement)
-  return `select count(*) from (${sql}) folio_refined${where ? ` where ${where}` : ""}`
+  return `select count(*) from (${sql}) folio_refined${where ? ` where ${where}` : ''}`
 }
 
 /** Blanks come last both ways, and text sorts without regard to case, as the page's own sort orders them. */
@@ -3571,26 +3565,26 @@ function refinedSql(
     }
 
     const named = identifier(sorted.name)
-    const direction = descending ? "desc nulls first" : "asc nulls last"
+    const direction = descending ? 'desc nulls first' : 'asc nulls last'
 
-    return sorted.type === "VARCHAR"
+    return sorted.type === 'VARCHAR'
       ? `coalesce(trim(${named}), '') = '', ${numeric(named)} ${direction}, ${named} collate nocase ${direction}`
       : `${named} is null, ${named} ${direction}`
   })
-  let rank = "folio_row"
+  let rank = 'folio_row'
 
   while (columns.some(({ name }) => name.toLowerCase() === rank)) {
     rank = `${rank}_`
   }
 
   // Equal values keep the file's order, so each page of a sort takes up where the last ended.
-  const by = levels.length > 0 ? ` order by ${levels.join(", ")}, ${rank}` : ""
+  const by = levels.length > 0 ? ` order by ${levels.join(', ')}, ${rank}` : ''
   const where = conditionsOf(columns, refinement)
   const source = by
     ? `select * exclude (${rank}) from (select *, row_number() over () as ${rank} from (${sql}) folio_numbered) folio_refined`
     : `select * from (${sql}) folio_refined`
 
-  return `${source}${where ? ` where ${where}` : ""}${by}${limit === undefined ? "" : ` limit ${limit}`}${offset > 0 ? ` offset ${offset}` : ""}`
+  return `${source}${where ? ` where ${where}` : ''}${by}${limit === undefined ? '' : ` limit ${limit}`}${offset > 0 ? ` offset ${offset}` : ''}`
 }
 
 /** Text matches a value as the page writes it: a time as UTC to the millisecond, nested as JSON. */
@@ -3603,12 +3597,12 @@ function conditionsOf(columns: Column[], { filter, search }: Refinement): string
     const each = values.map(({ pieces, whole }) =>
       !whole
         ? within(index, String(pieces[0]))
-        : pieces.every((piece) => typeof piece === "string")
-          ? `${trimmed} = ${literal(pieces.join("").toLowerCase())}`
+        : pieces.every(piece => typeof piece === 'string')
+          ? `${trimmed} = ${literal(pieces.join('').toLowerCase())}`
           : `${trimmed} like ${literal(likeOf(pieces))} escape '\\'`,
     )
 
-    return each.length > 0 ? `(${each.join(" or ")})` : "true"
+    return each.length > 0 ? `(${each.join(' or ')})` : 'true'
   }
   const parts = filter ? [whereOf(filter, columns)] : []
   const term = ([index, text]: [number, string]) => {
@@ -3618,12 +3612,12 @@ function conditionsOf(columns: Column[], { filter, search }: Refinement): string
 
     const shown =
       index !== -1 ? [index] : columns.flatMap((_, at) => (search?.hidden.includes(at) ? [] : [at]))
-    return `(${shown.map((at) => (search?.literal ? within(at, text) : found(at, text))).join(" or ") || "false"})`
+    return `(${shown.map(at => (search?.literal ? within(at, text) : found(at, text))).join(' or ') || 'false'})`
   }
   const groups: string[][] = []
 
   for (const [at, pair] of (search?.terms ?? []).entries()) {
-    if (at === 0 || search?.joins[at - 1] === "or") {
+    if (at === 0 || search?.joins[at - 1] === 'or') {
       groups.push([])
     }
 
@@ -3631,28 +3625,28 @@ function conditionsOf(columns: Column[], { filter, search }: Refinement): string
   }
 
   if (groups.length > 0) {
-    parts.push(`(${groups.map((group) => `(${group.join(" and ")})`).join(" or ")})`)
+    parts.push(`(${groups.map(group => `(${group.join(' and ')})`).join(' or ')})`)
   }
 
-  return parts.join(" and ")
+  return parts.join(' and ')
 }
 
-function likeOf(pieces: Wanted["pieces"]): string {
+function likeOf(pieces: Wanted['pieces']): string {
   return pieces
-    .map((piece) =>
-      typeof piece === "string"
-        ? piece.toLowerCase().replace(/[\\%_]/g, "\\$&")
-        : piece.wild === "*"
-          ? "%"
-          : "_",
+    .map(piece =>
+      typeof piece === 'string'
+        ? piece.toLowerCase().replace(/[\\%_]/g, '\\$&')
+        : piece.wild === '*'
+          ? '%'
+          : '_',
     )
-    .join("")
+    .join('')
 }
 
 function shownText({ name, type }: Column): string {
   const named = identifier(name)
 
-  if (type.startsWith("TIMESTAMP")) {
+  if (type.startsWith('TIMESTAMP')) {
     const utc = /TIME ZONE/.test(type) ? `timezone('UTC', ${named})` : named
     return `strftime(${utc}, '%Y-%m-%dT%H:%M:%S.%gZ')`
   }
@@ -3661,7 +3655,7 @@ function shownText({ name, type }: Column): string {
     return javascriptNumber(`${named}::double`)
   }
 
-  return kindOf(type) === "nested" && type !== "BLOB"
+  return kindOf(type) === 'nested' && type !== 'BLOB'
     ? `to_json(${named})::varchar`
     : `${named}::varchar`
 }
@@ -3694,14 +3688,14 @@ function groupedQuery(
   const named = (name: string) =>
     /^[a-z_][a-z0-9_]*$/.test(name) && !KEYWORDS.has(name) ? name : identifier(name)
   const parts = fields
-    .filter(({ standing }) => standing === "apart")
-    .map((field) =>
+    .filter(({ standing }) => standing === 'apart')
+    .map(field =>
       field.values
-        ? `round(100.0 * count(*) filter (where ${field.values[0].label === "(empty)" ? `${named(field.name)} is null` : whereOf({ field: field.name, eq: field.values[0].label }, columns)}) / count(*), 1) as ${identifier(`${field.name} = ${field.values[0].label} %`)}`
+        ? `round(100.0 * count(*) filter (where ${field.values[0].label === '(empty)' ? `${named(field.name)} is null` : whereOf({ field: field.name, eq: field.values[0].label }, columns)}) / count(*), 1) as ${identifier(`${field.name} = ${field.values[0].label} %`)}`
         : `median(${named(field.name)}) as ${identifier(`median ${field.name}`)}`,
     )
 
-  return `select ${named(by)}, count(*) as records,\n  ${parts.join(",\n  ")}\nfrom ${literal(rooted)}\nwhere ${within ? `${within} and ` : ""}${named(by)} is not null\ngroup by ${named(by)}\norder by records desc, ${named(by)}::varchar`
+  return `select ${named(by)}, count(*) as records,\n  ${parts.join(',\n  ')}\nfrom ${literal(rooted)}\nwhere ${within ? `${within} and ` : ''}${named(by)} is not null\ngroup by ${named(by)}\norder by records desc, ${named(by)}::varchar`
 }
 
 /**
@@ -3712,17 +3706,17 @@ function groupedQuery(
 function standingOf(
   distance: number,
   leads: { share: number; at: number }[],
-): FieldComparison["standing"] {
+): FieldComparison['standing'] {
   if (distance < ALIKE) {
-    return "alike"
+    return 'alike'
   }
 
   const one = leads.length === 1
   return leads.every(({ share }) => share >= FIXED) &&
     distance >= (one ? FIXED : ALIKE) &&
     (one || leads.some(({ at }) => at !== leads[0].at))
-    ? "fixed"
-    : "apart"
+    ? 'fixed'
+    : 'apart'
 }
 
 function leading(shares: number[]): { share: number; at: number } {
@@ -3769,27 +3763,27 @@ function whereOf(filter: Filter, columns: Column[]): string {
       : identifier(column.name)
   const kind = kindOf(column.type)
 
-  if ("eq" in filter) {
-    return kind === "boolean" && /^(true|false)$/.test(filter.eq)
+  if ('eq' in filter) {
+    return kind === 'boolean' && /^(true|false)$/.test(filter.eq)
       ? `${named} = ${filter.eq}`
-      : kind === "number" && Number.isFinite(Number(filter.eq))
+      : kind === 'number' && Number.isFinite(Number(filter.eq))
         ? `${named} = ${Number(filter.eq)}`
         : `${named} = ${literal(filter.eq)}`
   }
 
-  if (!Number.isFinite(filter.from) || !Number.isFinite(filter.to)) {
-    throw new Error("A range needs a number at each end.")
+  if (!(Number.isFinite(filter.from) && Number.isFinite(filter.to))) {
+    throw new Error('A range needs a number at each end.')
   }
 
-  const below = filter.last ? "<=" : "<"
+  const below = filter.last ? '<=' : '<'
 
-  if (kind === "date") {
+  if (kind === 'date') {
     const zoned = /TIME ZONE/.test(column.type)
     const moment = (ms: number) =>
-      `${zoned ? "timestamptz" : "timestamp"} '${new Date(ms)
+      `${zoned ? 'timestamptz' : 'timestamp'} '${new Date(ms)
         .toISOString()
-        .replace("T", " ")
-        .replace("Z", zoned ? "+00" : "")}'`
+        .replace('T', ' ')
+        .replace('Z', zoned ? '+00' : '')}'`
     return `${named} >= ${moment(filter.from)} and ${named} ${below} ${moment(filter.to)}`
   }
 
@@ -3801,24 +3795,24 @@ function epochOf(named: string, type: string): string {
   return /TIME ZONE/.test(type) ? `epoch_ms(${named})` : `epoch_ms(${named}::timestamp)`
 }
 
-function kindOf(type: string): ColumnStats["kind"] {
+function kindOf(type: string): ColumnStats['kind'] {
   if (/\]$|^(STRUCT|MAP|UNION)|^JSON$|^BLOB$/.test(type)) {
-    return "nested"
+    return 'nested'
   }
 
-  if (type === "BOOLEAN") {
-    return "boolean"
+  if (type === 'BOOLEAN') {
+    return 'boolean'
   }
 
   if (/^(U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|FLOAT|DOUBLE|DECIMAL)/.test(type)) {
-    return "number"
+    return 'number'
   }
 
   if (/^(DATE|TIMESTAMP)/.test(type)) {
-    return "date"
+    return 'date'
   }
 
-  return type === '"NULL"' || type === "NULL" ? "empty" : "text"
+  return type === '"NULL"' || type === 'NULL' ? 'empty' : 'text'
 }
 
 /**
@@ -3841,7 +3835,7 @@ function binning(
     return { sql: `(${value} - ${low})::bigint`, count: high - low + 1 }
   }
 
-  if (stats.kind === "number" && pivot !== undefined && high - pivot > 5 * (pivot - low)) {
+  if (stats.kind === 'number' && pivot !== undefined && high - pivot > 5 * (pivot - low)) {
     stats.unit = (pivot - low) / 4
   }
 
@@ -3865,10 +3859,10 @@ function binning(
 function numeric(named: string): string {
   const separator = `[${SPACE},_]`
   const trimmed = [
-    [`^[${SPACE}]+|[${SPACE}]+$`, "", ", 'g'"],
-    ["^\\x{2212}", "-", ""],
-    [`^([-+]?)[${SPACE}]*([${CURRENCY}]?)[${SPACE}]*`, "\\1\\2", ""],
-    [`[${SPACE}]*%$`, "%", ""],
+    [`^[${SPACE}]+|[${SPACE}]+$`, '', ", 'g'"],
+    ['^\\x{2212}', '-', ''],
+    [`^([-+]?)[${SPACE}]*([${CURRENCY}]?)[${SPACE}]*`, '\\1\\2', ''],
+    [`[${SPACE}]*%$`, '%', ''],
   ].reduce(
     (text, [pattern, by, flags]) => `regexp_replace(${text}, '${pattern}', '${by}'${flags})`,
     `${named}::varchar`,
@@ -3901,7 +3895,34 @@ function identifier(name: string): string {
  */
 function message(error: unknown): string {
   return (error instanceof Error ? error.message : `${error}`)
-    .split("\n")
-    .filter((line) => line.trim() && !/^LINE \d+:/.test(line) && !/^\s*\^+\s*$/.test(line))
-    .join(" ")
+    .split('\n')
+    .filter(line => line.trim() && !/^LINE \d+:/.test(line) && !/^\s*\^+\s*$/.test(line))
+    .join(' ')
+}
+
+/** The first read's aggregates of one column: its fill, then what its kind asks. */
+function firstParts(kind: ReturnType<typeof kindOf>, named: string, type: string): string[] {
+  const parts = [`count(${named})`]
+
+  if (kind === 'number') {
+    parts.push(
+      `count(distinct ${named})`,
+      `min(${named})::double`,
+      `max(${named})::double`,
+      ...TAILS.map(share => `quantile_cont(${named}::double, ${share})`),
+    )
+  } else if (kind === 'date') {
+    parts.push(
+      `count(distinct ${named})`,
+      `${epochOf(`min(${named})`, type)}::double`,
+      `${epochOf(`max(${named})`, type)}::double`,
+      `median(${epochOf(named, type)})::double`,
+    )
+  } else if (kind === 'boolean' || kind === 'text') {
+    parts.push(`count(distinct ${named}::varchar)`)
+  } else if (kind === 'nested' && type.endsWith(']')) {
+    parts.push(`min(len(${named}))`, `max(len(${named}))`)
+  }
+
+  return parts
 }

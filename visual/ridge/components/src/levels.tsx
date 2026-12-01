@@ -1,7 +1,7 @@
 /** Folio component: a rain gauge per station filled to its total rain, whose days open to be flagged. */
 
-import { useState } from "react"
-import { createRoot } from "react-dom/client"
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
 
 interface Reading {
   date: string
@@ -67,7 +67,7 @@ function Levels({
 }: {
   readings: Reading[]
   title?: string
-  act: Context["act"]
+  act: Context['act']
 }) {
   const [open, setOpen] = useState<string>()
   const [said, setSaid] = useState<Record<string, string>>({})
@@ -76,11 +76,11 @@ function Levels({
 
   const flag = (station: string, { date, rain_mm }: Reading) => {
     const key = `${station} ${date}`
-    const say = (text: string) => setSaid((was) => ({ ...was, [key]: text }))
+    const say = (text: string) => setSaid(was => ({ ...was, [key]: text }))
 
-    say("Flagging")
-    act("flag", { station, day: { date, rain_mm } }).then(
-      () => say("Flagged"),
+    say('Flagging')
+    act('flag', { station, day: { date, rain_mm } }).then(
+      () => say('Flagged'),
       (error: Error) => say(error.message),
     )
   }
@@ -96,8 +96,7 @@ function Levels({
             type="button"
             className="gauge"
             aria-expanded={name === open}
-            onClick={() => setOpen(name === open ? undefined : name)}
-          >
+            onClick={() => setOpen(name === open ? undefined : name)}>
             <span className="tube">
               <span
                 className="fill"
@@ -113,7 +112,7 @@ function Levels({
         <table className="days">
           <caption>{shown.name}</caption>
           <tbody>
-            {shown.days.map((day) => (
+            {shown.days.map(day => (
               <tr key={day.date}>
                 <td>{day.date}</td>
                 <td className="rain">{day.rain_mm.toFixed(1)} mm</td>

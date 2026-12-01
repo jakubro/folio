@@ -187,7 +187,7 @@ select s.id, s.owner, s.calibrated from kind.station s where s.status = 'active'
 ````
 
 - The reference after `folio view:` is any reference: a data file or a part of one, a `.sql` file, or `#name`.
-- Folio writes a table, or a single value as text, and never changes a byte outside the region. Never edit inside a region: the next write replaces a hand edit, and health reports it.
+- Folio writes a table, or a single value as text, and never changes a byte outside the region. Never edit inside a region: the next write replaces a hand edit, and health reports it. When another program has replaced the region three times running, and Folio has neither written a new result there nor restarted since, a hand edit stops the view instead, and health lists it as stopped, until the region holds Folio's last write again or Folio restarts.
 - Each marker stands on a line of its own; markers inside a code fence are examples, and Folio never writes into them.
 - Folio writes a view only into a document a `save` entry places; declare one as [references/conventions.md](references/conventions.md) shows.
 

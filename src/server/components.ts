@@ -1,12 +1,12 @@
 /** The components pages draw: scripts in the folders named when Folio starts, each found by its name. */
 
-import fs from "node:fs"
-import path from "node:path"
-import { COMPONENT_NAME } from "../client/component.ts"
-import { guarded } from "./failures.ts"
-import { isInside } from "./files.ts"
-import type { Model } from "./model.ts"
-import { fileVersion } from "./versions.ts"
+import fs from 'node:fs'
+import path from 'node:path'
+import { COMPONENT_NAME } from '../client/component.ts'
+import { guarded } from './failures.ts'
+import { isInside } from './files.ts'
+import type { Model } from './model.ts'
+import { fileVersion } from './versions.ts'
 
 export interface Found {
   drawn?: string
@@ -27,7 +27,7 @@ export function componentsOf(model: Model): Components {
   let components = COMPONENTS.get(model)
 
   if (!components) {
-    components = guarded("components", new Components(model.root))
+    components = guarded('components', new Components(model.root))
     COMPONENTS.set(model, components)
   }
 
@@ -35,10 +35,10 @@ export function componentsOf(model: Model): Components {
 }
 
 export function componentFolders(root: string, given: string[]): string[] {
-  const folders = given.map((written) => {
-    const real = fs.existsSync(written) ? fs.realpathSync(written) : ""
+  const folders = given.map(written => {
+    const real = fs.existsSync(written) ? fs.realpathSync(written) : ''
 
-    if (!real || !fs.statSync(real).isDirectory()) {
+    if (!(real && fs.statSync(real).isDirectory())) {
       throw new Error(`Not a folder: ${written}`)
     }
 
@@ -71,12 +71,12 @@ export class Components {
   }
 
   get foldersKey(): string {
-    return this.#folders.map((folder) => this.#relative(folder)).join("\n")
+    return this.#folders.map(folder => this.#relative(folder)).join('\n')
   }
 
   candidates(name: string): string[] {
     return COMPONENT_NAME.test(name)
-      ? this.#folders.map((folder) => path.join(folder, `${name}.js`))
+      ? this.#folders.map(folder => path.join(folder, `${name}.js`))
       : []
   }
 
@@ -135,11 +135,11 @@ export class Components {
 
     for (const folder of this.#folders) {
       for (const entry of entriesOf(folder)) {
-        const name = entry.slice(0, -".js".length)
-        const real = entry.endsWith(".js") ? this.#script(path.join(folder, entry)) : undefined
+        const name = entry.slice(0, -'.js'.length)
+        const real = entry.endsWith('.js') ? this.#script(path.join(folder, entry)) : undefined
         const version = real && COMPONENT_NAME.test(name) ? fileVersion(real) : undefined
 
-        if (!real || !version) {
+        if (!(real && version)) {
           continue
         }
 
@@ -154,7 +154,7 @@ export class Components {
     }
 
     return {
-      folders: this.#folders.map((folder) => this.#relative(folder) || "."),
+      folders: this.#folders.map(folder => this.#relative(folder) || '.'),
       components: Object.fromEntries(components),
     }
   }
@@ -187,7 +187,7 @@ function entriesOf(folder: string): string[] {
   try {
     return fs.readdirSync(folder).sort()
   } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) {
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) {
       return []
     }
 

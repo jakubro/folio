@@ -1,11 +1,11 @@
 /** Splits documents into blocks on a worker thread, so a long document never holds up a request. */
 
-import os from "node:os"
-import { Worker } from "node:worker_threads"
-import type { Block, Part } from "./blocks.ts"
+import os from 'node:os'
+import { Worker } from 'node:worker_threads'
+import type { Block, Part } from './blocks.ts'
 
 type Request = { previous: Block[] } & (
-  | { text: string; kind: "markdown" | "mermaid" }
+  | { text: string; kind: 'markdown' | 'mermaid' }
   | { parts: Part[] }
 )
 
@@ -58,7 +58,7 @@ export class Indexer {
     return this.#beside
   }
 
-  split(text: string, kind: "markdown" | "mermaid", previous: Block[] = []): Promise<Block[]> {
+  split(text: string, kind: 'markdown' | 'mermaid', previous: Block[] = []): Promise<Block[]> {
     return this.#ask({ text, kind, previous })
   }
 
@@ -73,13 +73,13 @@ export class Indexer {
     this.#closed = true
     this.#worker = undefined
     clearTimeout(this.#idle)
-    this.#reject(new IndexerDown("indexer closed"))
+    this.#reject(new IndexerDown('indexer closed'))
     await Promise.all([worker?.terminate(), this.#beside?.close()])
   }
 
   #ask(request: Request): Promise<Block[]> {
     if (this.#closed) {
-      return Promise.reject(new IndexerDown("indexer closed"))
+      return Promise.reject(new IndexerDown('indexer closed'))
     }
 
     return new Promise((resolve, reject) => {
@@ -99,7 +99,7 @@ export class Indexer {
     const worker = new Worker(this.#script)
     let ready = false
     worker.unref()
-    worker.on("message", ({ ready: listening, id, blocks, error }: Reply) => {
+    worker.on('message', ({ ready: listening, id, blocks, error }: Reply) => {
       if (listening) {
         ready = true
         return
@@ -119,10 +119,10 @@ export class Indexer {
         this.#idle.unref()
       }
     })
-    worker.on("error", (error) =>
+    worker.on('error', error =>
       this.#died(worker, ready, error instanceof Error ? error : new Error(String(error))),
     )
-    worker.on("exit", (code) =>
+    worker.on('exit', code =>
       this.#died(worker, ready, new Error(`indexer exited with code ${code}`)),
     )
     return worker
@@ -177,7 +177,7 @@ export class Indexers {
     this.#all = Array.from({ length: count }, () => new Indexer(script, idleMs))
   }
 
-  split(text: string, kind: "markdown" | "mermaid", previous: Block[] = []): Promise<Block[]> {
+  split(text: string, kind: 'markdown' | 'mermaid', previous: Block[] = []): Promise<Block[]> {
     return this.#least().split(text, kind, previous)
   }
 
@@ -186,7 +186,7 @@ export class Indexers {
   }
 
   async close(): Promise<void> {
-    await Promise.all(this.#all.map((indexer) => indexer.close()))
+    await Promise.all(this.#all.map(indexer => indexer.close()))
   }
 
   #least(): Indexer {

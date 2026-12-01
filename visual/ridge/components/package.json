@@ -2,7 +2,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc && esbuild src/levels.tsx --bundle --format=esm --minify --outfile=levels.js"
+    "build": "tsc && esbuild src/levels.tsx --bundle --format=esm --minify --banner:js='/** The ridge levels component, built from src/levels.tsx. */' --outfile=levels.js"
   },
   "devDependencies": {
     "@types/react": "19.3.0",

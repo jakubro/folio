@@ -1,26 +1,26 @@
 /** The health view: every problem in the folder by kind and by folder, patched in place as they come and go. */
 
-import type { HealthDelta, HealthState, Problem } from "../server/health.ts"
-import { problemKey } from "./problems.ts"
-import { href } from "./tree.ts"
+import type { HealthDelta, HealthState, Problem } from '../server/health.ts'
+import { problemKey } from './problems.ts'
+import { href } from './tree.ts'
 
 /** Rule violations are grouped by their severity, every other problem by its kind. */
 const GROUPS: Record<string, string> = {
-  figure: "Contradicted figures",
-  link: "Broken links",
-  include: "Includes pointing nowhere",
-  loop: "Include loops",
-  diagram: "Diagrams that cannot be drawn",
-  chart: "Charts that cannot be drawn",
-  component: "Components that cannot be drawn",
-  query: "Failing queries",
-  data: "Data that cannot be read",
-  declaration: "Declarations that cannot be read",
-  frontmatter: "Frontmatter that is not YAML",
-  field: "Values that do not fit their field",
-  "rule-error": "Rule errors",
-  "rule-warning": "Rule warnings",
-  view: "Saved views not written as asked",
+  figure: 'Contradicted figures',
+  link: 'Broken links',
+  include: 'Includes pointing nowhere',
+  loop: 'Include loops',
+  diagram: 'Diagrams that cannot be drawn',
+  chart: 'Charts that cannot be drawn',
+  component: 'Components that cannot be drawn',
+  query: 'Failing queries',
+  data: 'Data that cannot be read',
+  declaration: 'Declarations that cannot be read',
+  frontmatter: 'Frontmatter that is not YAML',
+  field: 'Values that do not fit their field',
+  'rule-error': 'Rule errors',
+  'rule-warning': 'Rule warnings',
+  view: 'Saved views not written as asked',
 }
 /** Past this many problems in a kind, its folders open folded. */
 const FOLDED_PAST = 20
@@ -30,18 +30,18 @@ let shown:
   | undefined
 
 export async function healthPage(): Promise<{ version: string; article: HTMLElement } | undefined> {
-  const response = await fetch("/?health-data")
+  const response = await fetch('/?health-data')
   const state: HealthState | undefined = response.ok ? await response.json() : undefined
 
   if (!state) {
     return undefined
   }
 
-  const article = document.createElement("article")
-  article.className = "markdown-body view"
+  const article = document.createElement('article')
+  article.className = 'markdown-body view'
   article.append(
-    Object.assign(document.createElement("h1"), { textContent: "Health" }),
-    document.createElement("p"),
+    Object.assign(document.createElement('h1'), { textContent: 'Health' }),
+    document.createElement('p'),
   )
   shown = { version: state.version, ready: state.ready, problems: keyed(state.problems), article }
   draw(state.ready ? Object.keys(GROUPS) : [], state.ready)
@@ -69,7 +69,7 @@ export async function updateHealth(
 
   let kinds: Set<string>
 
-  if ("since" in answer) {
+  if ('since' in answer) {
     kinds = new Set()
 
     for (const key of answer.removed) {
@@ -107,15 +107,15 @@ function draw(kinds: string[], ready: boolean): void {
   const total = article.children[1] as HTMLElement
 
   total.textContent = !ready
-    ? "Not known yet: Folio is still reading the folder."
+    ? 'Not known yet: Folio is still reading the folder.'
     : problems.size === 0
-      ? "Nothing is wrong in the folder."
-      : `${problems.size} ${problems.size === 1 ? "problem" : "problems"} in the folder.`
+      ? 'Nothing is wrong in the folder.'
+      : `${problems.size} ${problems.size === 1 ? 'problem' : 'problems'} in the folder.`
 
-  for (const kind of kinds.filter((name) => name in GROUPS)) {
+  for (const kind of kinds.filter(name => name in GROUPS)) {
     const old = article.querySelector<HTMLDetailsElement>(`:scope > [data-kind="${kind}"]`)
     const found = [...problems.values()]
-      .filter((problem) => groupOf(problem) === kind)
+      .filter(problem => groupOf(problem) === kind)
       .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) || a.line - b.line)
     const section = found.length > 0 ? sectionOf(kind, found, old) : undefined
 
@@ -126,8 +126,8 @@ function draw(kinds: string[], ready: boolean): void {
     } else if (section) {
       const after = Object.keys(GROUPS)
         .slice(Object.keys(GROUPS).indexOf(kind) + 1)
-        .map((later) => article.querySelector(`:scope > [data-kind="${later}"]`))
-        .find((element) => element !== null)
+        .map(later => article.querySelector(`:scope > [data-kind="${later}"]`))
+        .find(element => element !== null)
       article.insertBefore(section, after ?? null)
     }
   }
@@ -135,32 +135,32 @@ function draw(kinds: string[], ready: boolean): void {
 
 /** Folders a reader opened or folded keep that state when their kind is drawn again. */
 function sectionOf(kind: string, found: Problem[], old: HTMLDetailsElement | null): HTMLElement {
-  const section = Object.assign(document.createElement("details"), {
+  const section = Object.assign(document.createElement('details'), {
     className: `health-kind health-${kind}`,
     open: old?.open ?? true,
   })
   section.dataset.kind = kind
-  const summary = Object.assign(document.createElement("summary"), {
+  const summary = Object.assign(document.createElement('summary'), {
     textContent: `${GROUPS[kind]} - ${found.length}`,
     id: `kind-${kind}`,
   })
-  summary.dataset.outline = "2"
+  summary.dataset.outline = '2'
   section.append(summary)
 
   for (const [folder, entries] of byFolder(found)) {
     const was = old?.querySelector<HTMLDetailsElement>(
       `:scope > [data-folder="${CSS.escape(folder)}"]`,
     )
-    const group = Object.assign(document.createElement("details"), {
-      className: "health-folder",
+    const group = Object.assign(document.createElement('details'), {
+      className: 'health-folder',
       open: was?.open ?? found.length <= FOLDED_PAST,
     })
-    const list = document.createElement("ul")
+    const list = document.createElement('ul')
 
     group.dataset.folder = folder
     group.append(
-      Object.assign(document.createElement("summary"), {
-        textContent: `${folder || "/"} - ${entries.length}`,
+      Object.assign(document.createElement('summary'), {
+        textContent: `${folder || '/'} - ${entries.length}`,
       }),
       list,
     )
@@ -172,20 +172,20 @@ function sectionOf(kind: string, found: Problem[], old: HTMLDetailsElement | nul
 }
 
 function entry({ path, line, block, anchor, opens, what }: Problem): HTMLElement {
-  const item = document.createElement("li")
+  const item = document.createElement('li')
   const target = anchor
     ? `#${encodeURIComponent(anchor)}`
     : block
       ? `#^${encodeURIComponent(block)}`
-      : ""
+      : ''
 
   item.append(
-    Object.assign(document.createElement("a"), {
+    Object.assign(document.createElement('a'), {
       href: `${href(opens ?? path)}${target}`,
       textContent: `${path}:${line}`,
     }),
-    Object.assign(document.createElement("span"), {
-      className: "health-what",
+    Object.assign(document.createElement('span'), {
+      className: 'health-what',
       textContent: ` ${what}`,
     }),
   )
@@ -193,16 +193,16 @@ function entry({ path, line, block, anchor, opens, what }: Problem): HTMLElement
 }
 
 function groupOf(problem: Problem | undefined): string {
-  return problem?.kind === "rule" ? `rule-${problem.severity ?? "error"}` : (problem?.kind ?? "")
+  return problem?.kind === 'rule' ? `rule-${problem.severity ?? 'error'}` : (problem?.kind ?? '')
 }
 
 function byFolder(problems: Problem[]): [string, Problem[]][] {
   const folders = new Map<string, Problem[]>()
 
   for (const problem of problems) {
-    const folder = problem.path.includes("/")
-      ? problem.path.slice(0, problem.path.lastIndexOf("/"))
-      : ""
+    const folder = problem.path.includes('/')
+      ? problem.path.slice(0, problem.path.lastIndexOf('/'))
+      : ''
     folders.set(folder, [...(folders.get(folder) ?? []), problem])
   }
 
@@ -210,5 +210,5 @@ function byFolder(problems: Problem[]): [string, Problem[]][] {
 }
 
 function keyed(problems: Problem[]): Map<string, Problem> {
-  return new Map(problems.map((problem) => [problemKey(problem), problem]))
+  return new Map(problems.map(problem => [problemKey(problem), problem]))
 }

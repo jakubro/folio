@@ -1,34 +1,34 @@
 /** GitHub's inline math written between backticks, `` $`...`$ ``, read as the same node `$...$` makes. */
 
-import type { Data, Processor } from "unified"
+import type { Data, Processor } from 'unified'
 
-type Syntax = NonNullable<Data["micromarkExtensions"]>[number]
-type Construct = Extract<NonNullable<Syntax["text"]>[number], { tokenize: unknown }>
-type Tokenizer = Construct["tokenize"]
+type Syntax = NonNullable<Data['micromarkExtensions']>[number]
+type Construct = Extract<NonNullable<Syntax['text']>[number], { tokenize: unknown }>
+type Tokenizer = Construct['tokenize']
 type Effects = Parameters<Tokenizer>[0]
 type State = Parameters<Tokenizer>[1]
 type Code = Parameters<State>[0]
-type Tree = Exclude<NonNullable<Data["fromMarkdownExtensions"]>[number], unknown[]>
-type Handle = NonNullable<NonNullable<Tree["enter"]>[string]>
-type TokenType = Parameters<Effects["enter"]>[0]
+type Tree = Exclude<NonNullable<Data['fromMarkdownExtensions']>[number], unknown[]>
+type Handle = NonNullable<NonNullable<Tree['enter']>[string]>
+type TokenType = Parameters<Effects['enter']>[0]
 
 interface InlineMath {
-  type: "inlineMath"
+  type: 'inlineMath'
   value: string
-  data: { hName: string; hProperties: object; hChildren: { type: "text"; value: string }[] }
+  data: { hName: string; hProperties: object; hChildren: { type: 'text'; value: string }[] }
 }
 
 const DOLLAR = 36
 const BACKTICK = 96
 
-const MATH = "mathBacktick" as TokenType
-const SEQUENCE = "mathBacktickSequence" as TokenType
-const DATA = "mathBacktickData" as TokenType
-const CODE = "mathBacktickCode" as TokenType
+const MATH = 'mathBacktick' as TokenType
+const SEQUENCE = 'mathBacktickSequence' as TokenType
+const DATA = 'mathBacktickData' as TokenType
+const CODE = 'mathBacktickCode' as TokenType
 const EDGE = /^(?:\r\n|[ \r\n])|(?:\r\n|[ \r\n])$/g
 const construct: Construct = { name: MATH, tokenize }
-const broken: Construct = { name: "mathBacktickBroken", tokenize: brokenForm }
-const dollar: Construct = { name: "mathBacktickDollar", tokenize: literal }
+const broken: Construct = { name: 'mathBacktickBroken', tokenize: brokenForm }
+const dollar: Construct = { name: 'mathBacktickDollar', tokenize: literal }
 
 /** Registered after remark-math: a later extension's construct for `$` is tried first. */
 export function backticks(this: Processor): void {
@@ -160,9 +160,9 @@ function brokenForm(effects: Effects, ok: State, nok: State): State {
     }
 
     if (ending(code)) {
-      effects.enter("lineEnding")
+      effects.enter('lineEnding')
       effects.consume(code)
-      effects.exit("lineEnding")
+      effects.exit('lineEnding')
       return between
     }
 
@@ -212,9 +212,9 @@ function brokenForm(effects: Effects, ok: State, nok: State): State {
 
     effects.exit(SEQUENCE)
     effects.exit(CODE)
-    effects.enter("data")
+    effects.enter('data')
     effects.consume(code)
-    effects.exit("data")
+    effects.exit('data')
     return ok
   }
 
@@ -235,9 +235,9 @@ function brokenForm(effects: Effects, ok: State, nok: State): State {
   }
 
   return ((code: Code) => {
-    effects.enter("data")
+    effects.enter('data')
     effects.consume(code)
-    effects.exit("data")
+    effects.exit('data')
     effects.enter(CODE)
     effects.enter(SEQUENCE)
     return openTicks
@@ -249,9 +249,9 @@ function literal(effects: Effects, ok: State, nok: State): State {
   const after = (code: Code): State | undefined => (code === BACKTICK ? ok(code) : nok(code))
 
   return ((code: Code) => {
-    effects.enter("data")
+    effects.enter('data')
     effects.consume(code)
-    effects.exit("data")
+    effects.exit('data')
     return after
   }) as State
 }
@@ -263,11 +263,11 @@ function ending(code: Code): boolean {
 
 const enter: Handle = function (token) {
   const node: InlineMath = {
-    type: "inlineMath",
-    value: "",
+    type: 'inlineMath',
+    value: '',
     data: {
-      hName: "code",
-      hProperties: { className: ["language-math", "math-inline"] },
+      hName: 'code',
+      hProperties: { className: ['language-math', 'math-inline'] },
       hChildren: [],
     },
   }
@@ -287,11 +287,11 @@ const exit: Handle = function (token) {
 
   this.exit(token)
   node.value = value
-  node.data.hChildren.push({ type: "text", value })
+  node.data.hChildren.push({ type: 'text', value })
 }
 
 const enterCode: Handle = function (token) {
-  this.enter({ type: "inlineCode", value: "" } as never, token)
+  this.enter({ type: 'inlineCode', value: '' } as never, token)
   this.buffer()
 }
 
@@ -302,7 +302,7 @@ const exitCode: Handle = function (token) {
 
   this.exit(token)
   node.value =
-    value.trim() !== "" && /^(?:\r\n|[ \r\n])/.test(value) && /(?:\r\n|[ \r\n])$/.test(value)
-      ? value.replace(EDGE, "")
+    value.trim() !== '' && /^(?:\r\n|[ \r\n])/.test(value) && /(?:\r\n|[ \r\n])$/.test(value)
+      ? value.replace(EDGE, '')
       : value
 }

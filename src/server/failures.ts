@@ -3,15 +3,15 @@
 const PARTS = {
   declarations: "Reading the folder's FOLIO.md declarations",
   history: "Folio's history",
-  "data engine": "Folio's data engine",
-  "read record": "Folio's read record",
+  'data engine': "Folio's data engine",
+  'read record': "Folio's read record",
   model: "Folio's model of the folder",
   health: "Folio's health check",
   needs: "Folio's list of what needs you",
   stale: "Folio's list of outlived documents",
   digest: "Folio's digest",
   provenance: "Folio's provenance of a block",
-  "used-by": "Folio's list of what a file feeds",
+  'used-by': "Folio's list of what a file feeds",
   presence: "Folio's view of what the reader looks at",
   related: "Folio's relating by meaning",
   components: "Folio's components",
@@ -45,7 +45,7 @@ export function guarded<T extends object>(part: Part, target: T): T {
     get(object, key) {
       const value = Reflect.get(object, key)
 
-      return typeof value === "function"
+      return typeof value === 'function'
         ? (...args: unknown[]) => within(part, () => value.apply(object, args))
         : value
     },
@@ -53,7 +53,7 @@ export function guarded<T extends object>(part: Part, target: T): T {
 }
 
 export function failure(error: unknown): string {
-  return `${PARTS[partOf(error) ?? "server"]} failed while answering this request. ${WHERE}\n`
+  return `${PARTS[partOf(error) ?? 'server']} failed while answering this request. ${WHERE}\n`
 }
 
 export function partOf(error: unknown): Part | undefined {
@@ -69,5 +69,5 @@ function blamed(part: Part, error: unknown): unknown {
 }
 
 function isObject(value: unknown): value is object {
-  return (typeof value === "object" && value !== null) || typeof value === "function"
+  return (typeof value === 'object' && value !== null) || typeof value === 'function'
 }

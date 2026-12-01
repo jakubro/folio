@@ -1,18 +1,18 @@
 /** Opens a fixture page and waits until nothing on it will still change: tree, fonts and images. */
 
-import type { Page } from "@playwright/test"
+import type { Page } from '@playwright/test'
 
 export async function show(page: Page, urlPath: string): Promise<void> {
-  await healthKnown(page, "")
-  const problems = page.waitForResponse((response) => response.url().includes("?health-data"))
+  await healthKnown(page, '')
+  const problems = page.waitForResponse(response => response.url().includes('?health-data'))
   await page.goto(urlPath)
   await problems
-  await page.waitForSelector(".markdown-body > *")
-  await page.waitForSelector(urlPath.endsWith("/") ? ".tree .tree-row" : ".tree .current")
+  await page.waitForSelector('.markdown-body > *')
+  await page.waitForSelector(urlPath.endsWith('/') ? '.tree .tree-row' : '.tree .current')
   await page.evaluate(async () => {
     await document.fonts.ready
     await Promise.all(
-      [...document.images].map((image) => image.complete || image.decode().catch(() => {})),
+      [...document.images].map(image => image.complete || image.decode().catch(() => {})),
     )
   })
 }
@@ -28,8 +28,8 @@ export async function healthKnown(page: Page, base: string): Promise<void> {
       return
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 100))
+    await new Promise(resolve => setTimeout(resolve, 100))
   }
 
-  throw new Error("health was never worked out")
+  throw new Error('health was never worked out')
 }

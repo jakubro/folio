@@ -3,9 +3,9 @@
  * one opened from a link takes the opening tab's; any other new tab starts from the last choice made in any tab.
  */
 
-import type { Theme } from "./render.ts"
+import type { Theme } from './render.ts'
 
-export type Panel = "tree" | "outline"
+export type Panel = 'tree' | 'outline'
 
 interface Prefs extends Layout {
   theme: Theme
@@ -19,9 +19,9 @@ interface Layout {
   outline: boolean
 }
 
-const TAB = "folio.prefs"
-const LAST = "folio.lastPrefs"
-const HANDOFF = "folio.handoff"
+const TAB = 'folio.prefs'
+const LAST = 'folio.lastPrefs'
+const HANDOFF = 'folio.handoff'
 /** Long enough to pick "Open link in new tab" from a context menu. */
 const HANDOFF_MS = 10_000
 const START: Layout = { fullWidth: false, tree: true, outline: true }
@@ -66,7 +66,7 @@ export function toggleMaximized(): void {
   const { fullWidth: wide, tree, outline } = prefs
 
   save(
-    !tree && !outline && wide
+    !(tree || outline) && wide
       ? { ...rest, ...(restore ?? START) }
       : {
           ...rest,
@@ -81,9 +81,9 @@ export function toggleMaximized(): void {
 export function applyPrefs(): void {
   const root = document.documentElement
   root.dataset.theme = prefs.theme
-  root.classList.toggle("full-width", prefs.fullWidth)
-  root.classList.toggle("no-tree", !prefs.tree)
-  root.classList.toggle("no-outline", !prefs.outline)
+  root.classList.toggle('full-width', prefs.fullWidth)
+  root.classList.toggle('no-tree', !prefs.tree)
+  root.classList.toggle('no-outline', !prefs.outline)
 }
 
 /**
@@ -91,15 +91,15 @@ export function applyPrefs(): void {
  * browser copying tab state into the new tab.
  */
 export function handOffOnLinks(): void {
-  for (const type of ["click", "auxclick", "contextmenu"]) {
-    document.addEventListener(type, (event) => {
+  for (const type of ['click', 'auxclick', 'contextmenu']) {
+    document.addEventListener(type, event => {
       const link = (event.target as Element | null)?.closest?.(
-        "a[href]",
+        'a[href]',
       ) as HTMLAnchorElement | null
       const url =
         link && URL.canParse(link.href, location.href) && new URL(link.href, location.href)
       const sameTab =
-        event.type === "click" &&
+        event.type === 'click' &&
         !(event as MouseEvent).ctrlKey &&
         !(event as MouseEvent).metaKey &&
         !(event as MouseEvent).shiftKey
@@ -147,7 +147,7 @@ function load(): Prefs {
 
   const initial = handedOff ??
     parse<Prefs>(localStorage.getItem(LAST)) ?? {
-      theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+      theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
       ...START,
     }
 

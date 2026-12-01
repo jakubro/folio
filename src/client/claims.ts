@@ -1,9 +1,9 @@
 /** Figures typed into prose and tied to data: a typed figure matches its data at the precision typed. */
 
-import type { Embedded } from "../server/data.ts"
+import type { Embedded } from '../server/data.ts'
 
 export interface Verdict {
-  state: "matching" | "contradicted"
+  state: 'matching' | 'contradicted'
   /** The data's value, written as the figure is: same unit, decimals and separators. */
   live: string
 }
@@ -31,18 +31,18 @@ const DAY_MONTH = /^(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})$/
 const MONTH_DAY = /^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/
 const MONTH_YEAR = /^([A-Za-z]{3,9})\.?\s+(\d{4})$/
 const MONTHS = [
-  "January",
-  "February",
-  "March",
-  "April",
-  "May",
-  "June",
-  "July",
-  "August",
-  "September",
-  "October",
-  "November",
-  "December",
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
 ]
 const SCALES: Record<string, number> = { k: 1e3, K: 1e3, M: 1e6, B: 1e9, bn: 1e9 }
 
@@ -52,7 +52,7 @@ const SCALES: Record<string, number> = { k: 1e3, K: 1e3, M: 1e6, B: 1e9, bn: 1e9
  */
 export function verdict(typed: string, value: unknown): Verdict {
   const day = dateOf(typed.trim())
-  const stored = typeof value === "string" ? dateOf(value.trim()) : undefined
+  const stored = typeof value === 'string' ? dateOf(value.trim()) : undefined
 
   if (day && stored) {
     const held = inZone(
@@ -61,34 +61,34 @@ export function verdict(typed: string, value: unknown): Verdict {
         : stored,
       day,
     )
-    const parts = (["year", "month", "day", "hour", "minute", "second"] as const).filter(
-      (part) => day[part] !== undefined,
+    const parts = (['year', 'month', 'day', 'hour', 'minute', 'second'] as const).filter(
+      part => day[part] !== undefined,
     )
     const live = writtenDate(held, day)
     return {
-      state: parts.every((part) => day[part] === held[part]) ? "matching" : "contradicted",
+      state: parts.every(part => day[part] === held[part]) ? 'matching' : 'contradicted',
       live,
     }
   }
 
   const figure = figureOf(typed)
   const number =
-    typeof value === "number"
+    typeof value === 'number'
       ? value
-      : typeof value === "string" && value.trim()
+      : typeof value === 'string' && value.trim()
         ? Number(value)
         : NaN
 
-  if (!figure && !day && Number.isFinite(number) && RANGE.test(typed)) {
+  if (!(figure || day) && Number.isFinite(number) && RANGE.test(typed)) {
     throw new Error(`${typed.trim()} is a range, not one figure to check.`)
   }
 
-  if (!figure || !Number.isFinite(number)) {
-    const live = String(value ?? "")
-    return { state: live.trim() === typed.trim() ? "matching" : "contradicted", live }
+  if (!(figure && Number.isFinite(number))) {
+    const live = String(value ?? '')
+    return { state: live.trim() === typed.trim() ? 'matching' : 'contradicted', live }
   }
 
-  const whole = typeof value === "string" ? wholePastDouble(value) : undefined
+  const whole = typeof value === 'string' ? wholePastDouble(value) : undefined
 
   if (whole !== undefined) {
     return exactVerdict(whole, figure)
@@ -104,7 +104,7 @@ export function verdict(typed: string, value: unknown): Verdict {
   )
 
   return {
-    state: Math.abs(scaled - figure.number) <= half + slack ? "matching" : "contradicted",
+    state: Math.abs(scaled - figure.number) <= half + slack ? 'matching' : 'contradicted',
     live: written(scaled, figure),
   }
 }
@@ -116,24 +116,24 @@ export function singleValue(embedded: Embedded): string | number | boolean | nul
     grid && grid.rows.length === 1 && grid.columns.length === 1 ? grid.rows[0][0] : embedded.value
 
   if (grid && value === embedded.value) {
-    throw new Error("Not a single value: name a row and column, as in #0.total.")
+    throw new Error('Not a single value: name a row and column, as in #0.total.')
   }
 
-  if (value !== null && typeof value === "object") {
-    throw new Error("Not a single value.")
+  if (value !== null && typeof value === 'object') {
+    throw new Error('Not a single value.')
   }
 
   return (value ?? null) as string | number | boolean | null
 }
 
 function figureOf(typed: string): Figure | undefined {
-  const match = figureParts(typed.trim().replace(/\u2212/g, "-"))
+  const match = figureParts(typed.trim().replace(/\u2212/g, '-'))
 
-  if (!match || !/\d/.test(match[3])) {
+  if (!(match && /\d/.test(match[3]))) {
     return undefined
   }
 
-  const [lead, prefix, inner, digits, fraction = "", unit = ""] = match
+  const [lead, prefix, inner, digits, fraction = '', unit = ''] = match
   const sign = lead || inner
 
   if (lead && inner) {
@@ -141,13 +141,13 @@ function figureOf(typed: string): Figure | undefined {
   }
 
   return {
-    signFirst: lead !== "" && prefix !== "",
-    number: Number(`${sign}${digits.replaceAll(",", "")}`),
-    digits: `${sign}${digits.replaceAll(",", "").replace(".", "")}`,
+    signFirst: lead !== '' && prefix !== '',
+    number: Number(`${sign}${digits.replaceAll(',', '')}`),
+    digits: `${sign}${digits.replaceAll(',', '').replace('.', '')}`,
     decimals: fraction.length,
-    percent: unit === "%",
+    percent: unit === '%',
     scale: SCALES[unit] ?? 1,
-    grouped: digits.includes(","),
+    grouped: digits.includes(','),
     prefix,
     suffix: typed.trim().slice(typed.trim().length - unit.length),
   }
@@ -168,13 +168,13 @@ function exactVerdict(value: bigint, figure: Figure): Verdict {
   const nearest = units / scale + (2n * abs(units % scale) >= scale ? (units < 0n ? -1n : 1n) : 0n)
   const shown = abs(nearest)
     .toString()
-    .padStart(figure.decimals + 1, "0")
+    .padStart(figure.decimals + 1, '0')
   const fixed = figure.decimals
     ? `${shown.slice(0, -figure.decimals)}.${shown.slice(-figure.decimals)}`
     : shown
 
   return {
-    state: abs(off) <= scale ? "matching" : "contradicted",
+    state: abs(off) <= scale ? 'matching' : 'contradicted',
     live: writtenFixed(fixed, nearest < 0n, figure),
   }
 }
@@ -189,12 +189,12 @@ function written(number: number, figure: Figure): string {
 }
 
 function writtenFixed(fixed: string, negative: boolean, figure: Figure): string {
-  const [whole, fraction] = fixed.split(".")
-  const digits = figure.grouped ? whole.replace(/\B(?=(\d{3})+$)/g, ",") : whole
-  const sign = negative ? "-" : ""
+  const [whole, fraction] = fixed.split('.')
+  const digits = figure.grouped ? whole.replace(/\B(?=(\d{3})+$)/g, ',') : whole
+  const sign = negative ? '-' : ''
 
   const lead = figure.signFirst ? `${sign}${figure.prefix}` : `${figure.prefix}${sign}`
-  return `${lead}${digits}${fraction === undefined ? "" : `.${fraction}`}${figure.suffix}`
+  return `${lead}${digits}${fraction === undefined ? '' : `.${fraction}`}${figure.suffix}`
 }
 
 interface Day {
@@ -204,9 +204,9 @@ interface Day {
   hour?: number
   minute?: number
   second?: number
-  style: "iso" | "day-month" | "month-day" | "month-year" | "slashed"
+  style: 'iso' | 'day-month' | 'month-day' | 'month-year' | 'slashed'
   /** How the month is named in a written date, and what joins date and time in an ISO one. */
-  name?: "short" | "long"
+  name?: 'short' | 'long'
   joint?: string
   /** An ISO time's offset from UTC as typed, and in minutes. */
   zone?: string
@@ -229,7 +229,7 @@ function dateOf(text: string): Day | undefined {
       ...(hour && { hour: Number(hour), minute: Number(minute), joint }),
       ...(second && { second: Number(second) }),
       ...(zone && { zone, offset: offsetOf(zone) }),
-      style: "iso",
+      style: 'iso',
     }
   }
 
@@ -243,15 +243,15 @@ function dateOf(text: string): Day | undefined {
       year: Number(slashed[3]),
       month: monthFirst ? first : second,
       day: monthFirst ? second : first,
-      style: "slashed",
+      style: 'slashed',
       monthFirst,
       padded: slashed[1].length === 2 && slashed[2].length === 2,
     }
   }
 
   const written = DAY_MONTH.exec(text) ?? MONTH_DAY.exec(text) ?? MONTH_YEAR.exec(text)
-  const name = written?.slice(1).find((part) => /[A-Za-z]/.test(part)) ?? ""
-  const month = MONTHS.findIndex((full) => full.toLowerCase().startsWith(name.toLowerCase()))
+  const name = written?.slice(1).find(part => /[A-Za-z]/.test(part)) ?? ''
+  const month = MONTHS.findIndex(full => full.toLowerCase().startsWith(name.toLowerCase()))
 
   if (!written || name.length < 3 || month < 0) {
     return undefined
@@ -259,43 +259,43 @@ function dateOf(text: string): Day | undefined {
 
   const numbers = written
     .slice(1)
-    .filter((part) => /^\d+$/.test(part))
+    .filter(part => /^\d+$/.test(part))
     .map(Number)
   const style = DAY_MONTH.test(text)
-    ? "day-month"
+    ? 'day-month'
     : MONTH_DAY.test(text)
-      ? "month-day"
-      : "month-year"
+      ? 'month-day'
+      : 'month-year'
   return {
     year: numbers.at(-1) as number,
     month: month + 1,
     ...(numbers.length > 1 && { day: numbers[0] }),
     style,
-    name: name.length > 3 ? "long" : "short",
+    name: name.length > 3 ? 'long' : 'short',
   }
 }
 
 function writtenDate(value: Day, typed: Day): string {
-  const two = (n: number | undefined) => String(n ?? 0).padStart(2, "0")
-  const month = MONTHS[value.month - 1] ?? ""
-  const named = typed.name === "long" ? month : month.slice(0, 3)
+  const two = (n: number | undefined) => String(n ?? 0).padStart(2, '0')
+  const month = MONTHS[value.month - 1] ?? ''
+  const named = typed.name === 'long' ? month : month.slice(0, 3)
 
-  if (typed.style === "slashed") {
+  if (typed.style === 'slashed') {
     const [day, number] = typed.padded
       ? [two(value.day), two(value.month)]
-      : [String(value.day ?? ""), String(value.month)]
+      : [String(value.day ?? ''), String(value.month)]
     return typed.monthFirst ? `${number}/${day}/${value.year}` : `${day}/${number}/${value.year}`
   }
 
-  if (typed.style === "day-month") {
-    return `${value.day ?? ""} ${named} ${value.year}`
+  if (typed.style === 'day-month') {
+    return `${value.day ?? ''} ${named} ${value.year}`
   }
 
-  if (typed.style === "month-day") {
-    return `${named} ${value.day ?? ""}, ${value.year}`
+  if (typed.style === 'month-day') {
+    return `${named} ${value.day ?? ''}, ${value.year}`
   }
 
-  if (typed.style === "month-year") {
+  if (typed.style === 'month-year') {
     return `${named} ${value.year}`
   }
 
@@ -305,8 +305,8 @@ function writtenDate(value: Day, typed: Day): string {
       : `${value.year}-${two(value.month)}-${two(value.day)}`
   const time =
     typed.hour === undefined
-      ? ""
-      : `${typed.joint}${two(value.hour)}:${two(value.minute)}${typed.second === undefined ? "" : `:${two(value.second)}`}${typed.zone ?? ""}`
+      ? ''
+      : `${typed.joint}${two(value.hour)}:${two(value.minute)}${typed.second === undefined ? '' : `:${two(value.second)}`}${typed.zone ?? ''}`
   return `${date}${time}`
 }
 
@@ -335,12 +335,12 @@ function inZone(held: Day, typed: Day): Day {
 }
 
 function offsetOf(zone: string): number {
-  if (zone === "Z") {
+  if (zone === 'Z') {
     return 0
   }
 
-  const [, sign, hours, minutes = "0"] = /^([+-])(\d{2}):?(\d{2})?$/.exec(zone) ?? []
-  return (sign === "-" ? -1 : 1) * (Number(hours) * 60 + Number(minutes))
+  const [, sign, hours, minutes = '0'] = /^([+-])(\d{2}):?(\d{2})?$/.exec(zone) ?? []
+  return (sign === '-' ? -1 : 1) * (Number(hours) * 60 + Number(minutes))
 }
 
 /**
@@ -351,7 +351,7 @@ function offsetOf(zone: string): number {
 function figureParts(
   text: string,
 ): [string, string, string, string, string | undefined, string | undefined] | undefined {
-  for (const lead of /^[+-]/.test(text) ? [text[0], ""] : [""]) {
+  for (const lead of /^[+-]/.test(text) ? [text[0], ''] : ['']) {
     let start = lead.length
 
     while (start < text.length && !/[\d.+-]/.test(text[start])) {

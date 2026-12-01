@@ -1,24 +1,24 @@
 /** History of a document: its git history merged with the saves Folio keeps, and the results each embed showed. */
 
-import { createHash } from "node:crypto"
-import fs from "node:fs"
-import path from "node:path"
-import { promisify } from "node:util"
-import zlib from "node:zlib"
-import { type Block, type Part, versionOf } from "./blocks.ts"
-import type { Embedded } from "./data.ts"
-import { isInside } from "./files.ts"
-import { type Commit, commits, gitText, repositoryOf, tracked } from "./git.ts"
-import type { Log } from "./http.ts"
-import { storeFailed, storeWrote } from "./store.ts"
-import { writers } from "./writers.ts"
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import zlib from 'node:zlib'
+import { type Block, type Part, versionOf } from './blocks.ts'
+import type { Embedded } from './data.ts'
+import { isInside } from './files.ts'
+import { type Commit, commits, gitText, repositoryOf, tracked } from './git.ts'
+import type { Log } from './http.ts'
+import { storeFailed, storeWrote } from './store.ts'
+import { writers } from './writers.ts'
 
 export interface Version {
   /** The git blob id of the version's text, whichever way it was seen. */
   id: string
   /** When it was first seen: saved, committed, or the file's own time. */
   at: number
-  seen: ("saved" | "committed" | "file")[]
+  seen: ('saved' | 'committed' | 'file')[]
   by?: string
   removed?: boolean
 }
@@ -46,7 +46,7 @@ interface Era {
 }
 
 export interface Paired {
-  status: "same" | "changed" | "added" | "removed"
+  status: 'same' | 'changed' | 'added' | 'removed'
   kind: string
   before?: string
   after?: string
@@ -61,8 +61,20 @@ export interface BlockVersion {
 }
 
 export interface Splitter {
-  split(text: string, kind: "markdown" | "mermaid", previous?: Block[]): Promise<Block[]>
+  split(text: string, kind: 'markdown' | 'mermaid', previous?: Block[]): Promise<Block[]>
   identify(parts: Part[], previous: Block[]): Promise<Block[]>
+}
+
+interface ValueLog {
+  from: string
+  reference: string
+  results: ValueResult[]
+}
+
+interface Kept {
+  size: number
+  count: number
+  last?: string
 }
 
 export interface ValueResult {
@@ -79,10 +91,10 @@ const VALUE_ROWS = 200
 const VALUES_KEPT = 1000
 export const BLOCK_VERSIONS = 200
 const COMPARED = 2000
-const LOG = "saves.log"
+const LOG = 'saves.log'
 const PER_DOCUMENT = 500
 const TOTAL_BYTES = 512 * 1024 * 1024
-const REMOVED = "0".repeat(40)
+const REMOVED = '0'.repeat(40)
 const NO_HEAD: Head = { eras: [] }
 const gzip = promisify(zlib.gzip)
 const gunzip = promisify(zlib.gunzip)
@@ -98,12 +110,13 @@ export class History {
   readonly #matched = new Map<string, Promise<Block[] | undefined>>()
   readonly #lines = new Map<string, number>()
   readonly #trackedFiles = new Map<string, Promise<Set<string>>>()
+  readonly #kept = new Map<string, Kept>()
   #writes = Promise.resolve()
 
   /** `budget` bounds the bytes of text kept for all documents together. */
   constructor(root: string, store: string, log: Log, splitter: Splitter, budget = TOTAL_BYTES) {
     this.#root = root
-    this.#dir = path.join(store, "history")
+    this.#dir = path.join(store, 'history')
     this.#log = log
     this.#splitter = splitter
     this.#budget = budget
@@ -134,7 +147,7 @@ export class History {
     const events: Version[] = saves.map(({ at, id, removed }) => ({
       id,
       at,
-      seen: ["saved"],
+      seen: ['saved'],
       ...(removed && { removed }),
     }))
 
@@ -149,7 +162,7 @@ export class History {
       events.push({
         id: commit.blob,
         at: saved ? saved.at + 0.5 : commit.at,
-        seen: ["committed"],
+        seen: ['committed'],
         by: commit.by,
         ...(commit.blob === REMOVED && { removed: true }),
       })
@@ -160,7 +173,7 @@ export class History {
     // What is on disk is the newest version, whatever the clocks say.
     if (now !== undefined) {
       const newest = Math.max(now.at, ...events.map(({ at }) => at))
-      events.push({ id: blobId(now.text), at: newest, seen: ["file"] })
+      events.push({ id: blobId(now.text), at: newest, seen: ['file'] })
     }
 
     return collapse(events).reverse()
@@ -173,7 +186,7 @@ export class History {
 
     const saved = await fs.promises
       .readFile(path.join(this.#folder(urlPath), `${id}.gz`))
-      .then(async (bytes) => (await gunzip(bytes)).toString("utf8"))
+      .then(async bytes => (await gunzip(bytes)).toString('utf8'))
       .catch(() => undefined)
 
     if (saved !== undefined) {
@@ -197,10 +210,10 @@ export class History {
 
     for (const { file: at, from, until } of [{ file }, ...this.#places(head)]) {
       const own = (await commits(at, this.#root)).filter(
-        (commit) => commit.at > (from ?? head.since ?? -1) && commit.at <= (until ?? Infinity),
+        commit => commit.at > (from ?? head.since ?? -1) && commit.at <= (until ?? Infinity),
       )
 
-      if (own.some((commit) => commit.blob === id)) {
+      if (own.some(commit => commit.blob === id)) {
         return gitText(at, id)
       }
     }
@@ -209,12 +222,12 @@ export class History {
   }
 
   async movedTo(urlPath: string): Promise<string | undefined> {
-    const documents = path.join(this.#dir, "documents")
+    const documents = path.join(this.#dir, 'documents')
     let latest: { path: string; at: number } | undefined
 
     for (const name of await fs.promises.readdir(documents).catch(() => [])) {
       const log = await readLog(path.join(documents, name))
-      const at = Math.max(-1, ...(log?.saves ?? []).map((save) => save.at))
+      const at = Math.max(-1, ...(log?.saves ?? []).map(save => save.at))
 
       const was = log?.eras.some(({ place }) => place === urlPath) && log.path !== urlPath
 
@@ -239,7 +252,7 @@ export class History {
       // Back at a place it left, its stays there are kept as they were, and whatever lived there since is not it.
       const back = old?.eras.some(({ place }) => place === to) === true
       const there = back ? undefined : held
-      const saves = [...(old?.saves ?? []).filter((save) => !save.removed), ...(there?.saves ?? [])]
+      const saves = [...(old?.saves ?? []).filter(save => !save.removed), ...(there?.saves ?? [])]
         .sort((a, b) => a.at - b.at)
         .filter(
           (save, index, all) =>
@@ -251,7 +264,7 @@ export class History {
         until: at,
       }
       const eras = [...(there?.eras ?? []), ...(old?.eras ?? []), left].filter(
-        (era) => back || era.place !== to,
+        era => back || era.place !== to,
       )
       const source = this.#folder(from)
       const target = this.#folder(to)
@@ -259,7 +272,7 @@ export class History {
       await fs.promises.mkdir(target, { recursive: true })
 
       for (const name of await fs.promises.readdir(source).catch(() => [])) {
-        if (name.endsWith(".gz")) {
+        if (name.endsWith('.gz')) {
           await fs.promises.rename(path.join(source, name), path.join(target, name))
         }
       }
@@ -270,18 +283,19 @@ export class History {
       await this.#write(from, [], { eras: [], since: at })
       this.#lines.delete(from)
 
-      const values = path.join(this.#dir, "values", hash(from))
-      const moved = path.join(this.#dir, "values", hash(to))
+      const values = path.join(this.#dir, 'values', hash(from))
+      const moved = path.join(this.#dir, 'values', hash(to))
 
       for (const name of await fs.promises.readdir(values).catch(() => [])) {
-        const kept = await readJson<{ reference: string; results: ValueResult[] }>(
-          path.join(values, name),
-        )
+        const log = await readValues(path.join(values, name))
 
-        if (kept) {
+        if (log) {
           await fs.promises.mkdir(moved, { recursive: true })
-          await writeAtomic(path.join(moved, name), JSON.stringify({ ...kept, from: to }))
+          await writeValues(path.join(moved, name), to, log.reference, log.results)
         }
+
+        this.#kept.delete(path.join(values, name))
+        this.#kept.delete(path.join(moved, name))
       }
 
       await fs.promises.rm(values, { recursive: true, force: true })
@@ -321,30 +335,30 @@ export class History {
     const kind = kindOf(urlPath)
     const left = await this.#splitter.split(before, kind)
     const right = await this.#splitter.split(after, kind, left)
-    const kept = new Set(right.map((block) => block.id))
+    const kept = new Set(right.map(block => block.id))
     const pairs: Paired[] = []
     let next = 0
     // A removed block follows the block it came after, or opens the list when nothing did.
     const flush = () => {
       for (; next < left.length && !kept.has(left[next].id); next++) {
-        pairs.push({ status: "removed", kind: left[next].kind, before: left[next].text })
+        pairs.push({ status: 'removed', kind: left[next].kind, before: left[next].text })
       }
     }
 
     flush()
 
     for (const block of right) {
-      const was = left.find((other) => other.id === block.id)
+      const was = left.find(other => other.id === block.id)
 
       pairs.push(
         was
           ? {
-              status: versionOf(was) === versionOf(block) ? "same" : "changed",
+              status: versionOf(was) === versionOf(block) ? 'same' : 'changed',
               kind: block.kind,
               before: was.text,
               after: block.text,
             }
-          : { status: "added", kind: block.kind, after: block.text },
+          : { status: 'added', kind: block.kind, after: block.text },
       )
 
       if (was) {
@@ -364,7 +378,7 @@ export class History {
     const found: BlockVersion[] = []
 
     for (const { version, blocks } of await this.#chain(urlPath, current)) {
-      const block = blocks.find((other) => other.id === id)
+      const block = blocks.find(other => other.id === id)
       const last = found.at(-1)
 
       if (!last || last.text !== block?.text) {
@@ -388,39 +402,53 @@ export class History {
   /** Keep a result an embed showed, when it differs from the one before. */
   value(from: string, reference: string, embedded: Embedded, at = Date.now()): Promise<void> {
     const result = resultOf(embedded, at)
+    const print = printOf(result)
 
     return this.#queue(async () => {
       const file = this.#valueFile(from, reference)
-      const held = await this.values(from, reference)
-      const last = held.at(-1)
+      let kept = this.#kept.get(file) ?? (await this.#open(file))
 
-      if (last && same(last, result)) {
+      if (kept?.last === print) {
+        this.#kept.set(file, kept)
         return false
       }
 
-      await fs.promises.mkdir(path.dirname(file), { recursive: true })
-      await writeAtomic(
-        file,
-        JSON.stringify({ from, reference, results: [...held, result].slice(-VALUES_KEPT) }),
-      )
+      if (kept && (await fs.promises.stat(file).catch(() => undefined))?.size !== kept.size) {
+        kept = await this.#open(file)
+
+        if (kept?.last === print) {
+          this.#kept.set(file, kept)
+          return false
+        }
+      }
+
+      if (kept) {
+        const line = `\n${JSON.stringify(result)}`
+
+        await fs.promises.appendFile(file, line)
+        kept = { size: kept.size + Buffer.byteLength(line), count: kept.count + 1, last: print }
+      } else {
+        await fs.promises.mkdir(path.dirname(file), { recursive: true })
+        kept = { size: await writeValues(file, from, reference, [result]), count: 1, last: print }
+      }
+
+      this.#kept.set(file, kept.count > 2 * VALUES_KEPT ? await cut(file, kept) : kept)
     })
   }
 
   async values(from: string, reference: string): Promise<ValueResult[]> {
-    return (
-      (await readJson<{ results: ValueResult[] }>(this.#valueFile(from, reference)))?.results ?? []
-    )
+    return (await readValues(this.#valueFile(from, reference)))?.results ?? []
   }
 
   async references(from: string): Promise<string[]> {
-    const dir = path.join(this.#dir, "values", hash(from))
+    const dir = path.join(this.#dir, 'values', hash(from))
     const found: string[] = []
 
     for (const name of await fs.promises.readdir(dir).catch(() => [])) {
-      const held = await readJson<{ reference: string }>(path.join(dir, name))
+      const header = await headerOf(path.join(dir, name))
 
-      if (held) {
-        found.push(held.reference)
+      if (header?.reference !== undefined) {
+        found.push(header.reference)
       }
     }
 
@@ -432,7 +460,7 @@ export class History {
    * and, past the budget of kept text in all, the oldest saves of any document but its newest.
    */
   async sweep(now = Date.now()): Promise<void> {
-    const documents = path.join(this.#dir, "documents")
+    const documents = path.join(this.#dir, 'documents')
     const held: { urlPath: string; saves: Save[]; sizes: Map<string, number>; head: Head }[] = []
 
     for (const name of await fs.promises.readdir(documents).catch(() => [])) {
@@ -443,7 +471,7 @@ export class History {
         const sizes = new Map<string, number>()
 
         for (const file of await fs.promises.readdir(dir)) {
-          if (file.endsWith(".gz")) {
+          if (file.endsWith('.gz')) {
             sizes.set(file.slice(0, -3), (await fs.promises.stat(path.join(dir, file))).size)
           }
         }
@@ -460,7 +488,7 @@ export class History {
       [...new Set(saves.map(({ id }) => id))].reduce((sum, id) => sum + (sizes.get(id) ?? 0), 0)
     let total = held.reduce((sum, { saves, sizes }) => sum + kept(saves, sizes), 0)
     const oldest = held
-      .flatMap((document) => document.saves.slice(0, -1).map((save) => ({ document, save })))
+      .flatMap(document => document.saves.slice(0, -1).map(save => ({ document, save })))
       .sort((a, b) => a.save.at - b.save.at)
     const touched = new Set<(typeof held)[number]>()
 
@@ -470,7 +498,7 @@ export class History {
       }
 
       const before = kept(document.saves, document.sizes)
-      document.saves = document.saves.filter((other) => other !== save)
+      document.saves = document.saves.filter(other => other !== save)
       total -= before - kept(document.saves, document.sizes)
       touched.add(document)
     }
@@ -506,17 +534,17 @@ export class History {
   }
 
   async firstKnown(urlPath: string): Promise<{ id: string; at: number } | undefined> {
-    const first = (await this.#saves(urlPath)).find((save) => save.first)
+    const first = (await this.#saves(urlPath)).find(save => save.first)
     return first && { id: first.id, at: first.at }
   }
 
   async lastDigest(): Promise<number | undefined> {
-    return (await readJson<{ last: number }>(path.join(this.#dir, "digest.json")))?.last
+    return (await readJson<{ last: number }>(path.join(this.#dir, 'digest.json')))?.last
   }
 
   /** Record that the reader saw a digest ending at `to`: never later than now, never moving back. */
   markDigest(to: number, now = Date.now()): Promise<void> {
-    const file = path.join(this.#dir, "digest.json")
+    const file = path.join(this.#dir, 'digest.json')
 
     return this.#queue(async () => {
       const last = Math.max(Math.min(to, now), (await this.lastDigest()) ?? 0)
@@ -528,7 +556,7 @@ export class History {
 
   /** The documents Folio saw saved or removed in a period, in milliseconds. */
   async savedIn(from: number, to: number): Promise<string[]> {
-    const dir = path.join(this.#dir, "documents")
+    const dir = path.join(this.#dir, 'documents')
     const found: string[] = []
 
     for (const name of await fs.promises.readdir(dir).catch(() => [])) {
@@ -542,18 +570,16 @@ export class History {
     return found
   }
 
-  async allValues(): Promise<{ from: string; reference: string; results: ValueResult[] }[]> {
-    const dir = path.join(this.#dir, "values")
-    const found: { from: string; reference: string; results: ValueResult[] }[] = []
+  async allValues(): Promise<ValueLog[]> {
+    const dir = path.join(this.#dir, 'values')
+    const found: ValueLog[] = []
 
     for (const folder of await fs.promises.readdir(dir).catch(() => [])) {
       for (const name of await fs.promises.readdir(path.join(dir, folder)).catch(() => [])) {
-        const held = await readJson<{ from: string; reference: string; results: ValueResult[] }>(
-          path.join(dir, folder, name),
-        )
+        const log = await readValues(path.join(dir, folder, name))
 
-        if (held) {
-          found.push(held)
+        if (log) {
+          found.push(log)
         }
       }
     }
@@ -572,7 +598,7 @@ export class History {
     const kind = kindOf(urlPath)
     const versions = (await this.versions(urlPath))
       .slice(0, BLOCK_VERSIONS)
-      .filter((version) => !version.removed)
+      .filter(version => !version.removed)
     const chain: { version: Version; blocks: Block[] }[] = []
     let newer = current.map(slim)
     let parts: Promise<Part[] | undefined>[] | undefined
@@ -587,7 +613,7 @@ export class History {
             at < index ? Promise.resolve(undefined) : this.#parse(urlPath, other.id, kind),
           )
           return parts[index].then(
-            async (found) => found && (await this.#splitter.identify(found, previous)).map(slim),
+            async found => found && (await this.#splitter.identify(found, previous)).map(slim),
           )
         },
       )
@@ -601,12 +627,12 @@ export class History {
     return chain
   }
 
-  #parse(urlPath: string, id: string, kind: "markdown" | "mermaid"): Promise<Part[] | undefined> {
+  #parse(urlPath: string, id: string, kind: 'markdown' | 'mermaid'): Promise<Part[] | undefined> {
     return kept(this.#parsed, `${urlPath}\0${id}`, async () => {
       const text = await this.text(urlPath, id)
       return text === undefined
         ? undefined
-        : (await this.#splitter.split(text, kind)).map((block) => ({
+        : (await this.#splitter.split(text, kind)).map(block => ({
             kind: block.kind,
             lines: block.lines,
             text: block.text,
@@ -650,14 +676,14 @@ export class History {
       ...(eras.length > 0 && { eras }),
       ...(since !== undefined && { since }),
     }
-    const lines = [head, ...saves].map((line) => `${JSON.stringify(line)}\n`)
+    const lines = [head, ...saves].map(line => `${JSON.stringify(line)}\n`)
 
     await fs.promises.mkdir(dir, { recursive: true })
-    await writeAtomic(path.join(dir, LOG), lines.join(""))
+    await writeAtomic(path.join(dir, LOG), lines.join(''))
     this.#lines.set(urlPath, saves.length)
 
     for (const name of await fs.promises.readdir(dir)) {
-      if (name.endsWith(".gz") && !kept.has(name)) {
+      if (name.endsWith('.gz') && !kept.has(name)) {
         await fs.promises.rm(path.join(dir, name), { force: true })
       }
     }
@@ -709,12 +735,12 @@ export class History {
   /** Work answering false wrote nothing, so it says nothing of whether the store can be written again. */
   #queue(work: () => Promise<unknown>): Promise<void> {
     this.#writes = this.#writes.then(work).then(
-      (wrote) => {
+      wrote => {
         if (wrote !== false) {
-          storeWrote(this.#log, this.#dir, "history")
+          storeWrote(this.#log, this.#dir, 'history')
         }
       },
-      (error: unknown) => storeFailed(this.#log, this.#dir, "history", error),
+      (error: unknown) => storeFailed(this.#log, this.#dir, 'history', error),
     )
     return this.#writes
   }
@@ -772,11 +798,45 @@ export class History {
   }
 
   #folder(urlPath: string): string {
-    return path.join(this.#dir, "documents", hash(urlPath))
+    return path.join(this.#dir, 'documents', hash(urlPath))
+  }
+
+  async #open(file: string): Promise<Kept | undefined> {
+    const bytes = await fs.promises.readFile(file).catch(() => undefined)
+
+    if (!bytes) {
+      return undefined
+    }
+
+    const breaks = breaksOf(bytes)
+    const header = parseLine(bytes.toString('utf8', 0, breaks[0] ?? bytes.length))
+
+    if (header?.reference === undefined) {
+      return undefined
+    }
+
+    if (header.results) {
+      const log = (await readValues(file)) as ValueLog
+      const size = await writeValues(file, log.from, log.reference, log.results)
+
+      return { size, count: log.results.length, last: lastPrint(log.results) }
+    }
+
+    let last: string | undefined
+
+    for (let at = breaks.length - 1; at >= 0 && last === undefined; at--) {
+      const result = parseLine<ValueResult>(
+        bytes.toString('utf8', breaks[at] + 1, breaks[at + 1] ?? bytes.length),
+      )
+
+      last = result?.at === undefined ? undefined : printOf(result)
+    }
+
+    return { size: bytes.length, count: breaks.length, last }
   }
 
   #valueFile(from: string, reference: string): string {
-    return path.join(this.#dir, "values", hash(from), `${hash(reference)}.json`)
+    return path.join(this.#dir, 'values', hash(from), `${hash(reference)}.json`)
   }
 }
 
@@ -795,7 +855,7 @@ function kept<T>(
 
   held.delete(key)
   held.set(key, found)
-  found.then((value) => value === undefined && drop(), drop)
+  found.then(value => value === undefined && drop(), drop)
 
   if (held.size > BLOCK_VERSIONS) {
     held.delete(held.keys().next().value as string)
@@ -815,27 +875,27 @@ function fingerprint(blocks: Block[]): string {
   let found = FINGERPRINTS.get(blocks)
 
   if (found === undefined) {
-    const hash = createHash("sha1")
+    const hash = createHash('sha1')
 
     for (const { id, kind, text } of blocks) {
       hash.update(`${id}\0${kind}\0${text}\0`)
     }
 
-    found = hash.digest("hex")
+    found = hash.digest('hex')
     FINGERPRINTS.set(blocks, found)
   }
 
   return found
 }
 
-function kindOf(urlPath: string): "markdown" | "mermaid" {
-  return /\.(mermaid|mmd)$/i.test(urlPath) ? "mermaid" : "markdown"
+function kindOf(urlPath: string): 'markdown' | 'mermaid' {
+  return /\.(mermaid|mmd)$/i.test(urlPath) ? 'mermaid' : 'markdown'
 }
 
 /** The id git gives a text as a blob, so a save and a commit of the same text are one version. */
 export function blobId(text: string): string {
-  const bytes = Buffer.from(text, "utf8")
-  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex")
+  const bytes = Buffer.from(text, 'utf8')
+  return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
 }
 
 /** In time order, a version seen again at once - saved, then committed minutes later - is one version. */
@@ -862,8 +922,8 @@ function bounded(saves: Save[], now: number): Save[] {
 
 /** A document's log: its path, then one save a line; a line cut short by a crash is skipped. */
 async function readLog(dir: string): Promise<({ path: string; saves: Save[] } & Head) | undefined> {
-  const text = await fs.promises.readFile(path.join(dir, LOG), "utf8").catch(() => undefined)
-  const [head, ...lines] = (text ?? "").split("\n").filter(Boolean)
+  const text = await fs.promises.readFile(path.join(dir, LOG), 'utf8').catch(() => undefined)
+  const [head, ...lines] = (text ?? '').split('\n').filter(Boolean)
   const parse = (line: string) => {
     try {
       return JSON.parse(line)
@@ -877,27 +937,15 @@ async function readLog(dir: string): Promise<({ path: string; saves: Save[] } & 
     ? undefined
     : {
         path: header.path,
-        saves: lines.map(parse).filter((save) => save?.id !== undefined),
+        saves: lines.map(parse).filter(save => save?.id !== undefined),
         eras: header.eras ?? erasOf(header),
         ...(header.since !== undefined && { since: header.since }),
       }
 }
 
 /** The places a log kept before stays were listed, one stay at each. */
-function erasOf({
-  was = [],
-  movedAt = {},
-  startedAt = {},
-}: {
-  was?: string[]
-  movedAt?: Record<string, number>
-  startedAt?: Record<string, number>
-}): Era[] {
-  return was.map((place) => ({
-    place,
-    ...(startedAt[place] !== undefined && { from: startedAt[place] }),
-    ...(movedAt[place] !== undefined && { until: movedAt[place] }),
-  }))
+function erasOf({ was = [] }: { was?: string[] }): Era[] {
+  return was.map(place => ({ place }))
 }
 
 function thin(saves: Save[], now: number): Save[] {
@@ -910,7 +958,7 @@ function thin(saves: Save[], now: number): Save[] {
   }
 
   const old = new Set(lastOfDay.values())
-  return saves.filter((save) => now - save.at <= KEEP_EVERY_MS || old.has(save))
+  return saves.filter(save => now - save.at <= KEEP_EVERY_MS || old.has(save))
 }
 
 function resultOf(embedded: Embedded, at: number): ValueResult {
@@ -933,26 +981,125 @@ function resultOf(embedded: Embedded, at: number): ValueResult {
   return { at, value: embedded.value }
 }
 
-function same(a: ValueResult, b: ValueResult): boolean {
-  const { at: _a, ...left } = a
-  const { at: _b, ...right } = b
-  return JSON.stringify(left) === JSON.stringify(right)
+function printOf(result: ValueResult): string {
+  const { at: _, ...shown } = result
+  return createHash('sha1').update(JSON.stringify(shown)).digest('hex')
 }
 
-/** A file cut short by a crash reads as absent. */
-async function readJson<T>(file: string): Promise<T | undefined> {
+function lastPrint(results: (ValueResult | undefined)[]): string | undefined {
+  const last = results.findLast(result => result !== undefined)
+  return last && printOf(last)
+}
+
+function parseLine<T = Partial<ValueLog> & Partial<ValueResult>>(line: string): T | undefined {
   try {
-    return JSON.parse(await fs.promises.readFile(file, "utf8"))
+    return JSON.parse(line) as T
   } catch {
     return undefined
   }
 }
 
-async function writeAtomic(file: string, text: string): Promise<void> {
+/**
+ * A log has no trailing newline - each result's own leads it.
+ * A header carrying `results` is an earlier build's file.
+ */
+async function readValues(file: string): Promise<ValueLog | undefined> {
+  const text = await fs.promises.readFile(file, 'utf8').catch(() => undefined)
+  const [head, ...lines] = (text ?? '').split('\n')
+  const header = parseLine(head)
+
+  if (header?.from === undefined || header.reference === undefined) {
+    return undefined
+  }
+
+  const added = lines.flatMap(line => {
+    const result = parseLine<ValueResult>(line)
+    return result?.at === undefined ? [] : [result]
+  })
+
+  return {
+    from: header.from,
+    reference: header.reference,
+    results: [...(header.results ?? []), ...added].slice(-VALUES_KEPT),
+  }
+}
+
+async function headerOf(file: string): Promise<{ reference?: string } | undefined> {
+  const handle = await fs.promises.open(file).catch(() => undefined)
+  const chunks: Buffer[] = []
+
+  if (!handle) {
+    return undefined
+  }
+
+  try {
+    for (let at = 0; ; ) {
+      const { bytesRead, buffer } = await handle.read(Buffer.alloc(65_536), 0, 65_536, at)
+      const end = buffer.subarray(0, bytesRead).indexOf(10)
+
+      chunks.push(buffer.subarray(0, end < 0 ? bytesRead : end))
+
+      if (end >= 0 || bytesRead === 0) {
+        break
+      }
+
+      at += bytesRead
+    }
+  } finally {
+    await handle.close()
+  }
+
+  return parseLine(Buffer.concat(chunks).toString('utf8'))
+}
+
+async function writeValues(
+  file: string,
+  from: string,
+  reference: string,
+  results: ValueResult[],
+): Promise<number> {
+  const text = [{ from, reference }, ...results].map(line => JSON.stringify(line)).join('\n')
+
+  await writeAtomic(file, text)
+  return Buffer.byteLength(text)
+}
+
+async function cut(file: string, kept: Kept): Promise<Kept> {
+  const bytes = await fs.promises.readFile(file)
+  const breaks = breaksOf(bytes)
+  const text = Buffer.concat([
+    bytes.subarray(0, breaks[0]),
+    bytes.subarray(breaks.at(-VALUES_KEPT)),
+  ])
+
+  await writeAtomic(file, text)
+  return { size: text.length, count: VALUES_KEPT, last: kept.last }
+}
+
+function breaksOf(bytes: Buffer): number[] {
+  const found: number[] = []
+
+  for (let at = bytes.indexOf(10); at >= 0; at = bytes.indexOf(10, at + 1)) {
+    found.push(at)
+  }
+
+  return found
+}
+
+/** A file cut short by a crash reads as absent. */
+async function readJson<T>(file: string): Promise<T | undefined> {
+  try {
+    return JSON.parse(await fs.promises.readFile(file, 'utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+async function writeAtomic(file: string, text: string | Buffer): Promise<void> {
   await fs.promises.writeFile(`${file}.tmp`, text)
   await fs.promises.rename(`${file}.tmp`, file)
 }
 
 function hash(text: string): string {
-  return createHash("sha1").update(text).digest("hex").slice(0, 16)
+  return createHash('sha1').update(text).digest('hex').slice(0, 16)
 }

@@ -59,7 +59,7 @@ The element sits in a shadow root of the component's own. Folio's stylesheet doe
 
 ## Live updates
 
-`update` gets the whole new context as soon as an embed beside the fence would redraw. Keep the component's own state - what is open, what is typed, where it scrolls - across it, and replace only what shows the data. Saving the script draws every component of its name on every open page again with the new code, `destroy` first; editing the fence draws it again too.
+`update` gets the whole new context as soon as an embed beside the fence would redraw. A draw or `update` that returns a promise holds the next one until it settles, and that one gets the newest data; each call gets a copy of the data of its own, so sorting or changing it in place reaches no later call. Keep the component's own state - what is open, what is typed, where it scrolls - across it, and replace only what shows the data. Saving the script draws every component of its name on every open page again with the new code, `destroy` first; editing the fence draws it again too.
 
 ## Actions
 

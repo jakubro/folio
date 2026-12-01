@@ -3,15 +3,15 @@
  * whether the figures it ties to data hold.
  */
 
-import path from "node:path"
-import { singleValue, verdict } from "../client/claims.ts"
-import { MARKED, unmarked } from "../client/unresolved.ts"
-import { conventionsOf, type Described } from "./conventions.ts"
-import type { Data, Embedded } from "./data.ts"
-import { readRegularText, statOf } from "./files.ts"
-import type { Model } from "./model.ts"
-import { resolve } from "./queries.ts"
-import type { PageState } from "./versions.ts"
+import path from 'node:path'
+import { singleValue, verdict } from '../client/claims.ts'
+import { MARKED, unmarked } from '../client/unresolved.ts'
+import { conventionsOf, type Described } from './conventions.ts'
+import type { Data, Embedded } from './data.ts'
+import { readRegularText, statOf } from './files.ts'
+import type { Model } from './model.ts'
+import { resolve } from './queries.ts'
+import type { PageState } from './versions.ts'
 
 const INCLUDE = /\{include:/
 
@@ -39,7 +39,7 @@ interface Computed {
 interface ClaimState {
   figure: string
   reference: string
-  state: "matching" | "contradicted" | "unchecked"
+  state: 'matching' | 'contradicted' | 'unchecked'
   /** The data's value, written as the figure is. */
   live?: string
   reason?: string
@@ -51,15 +51,13 @@ export async function provenance(
   root: string,
   model: Model,
   data: Data,
-  shown: Pick<PageState, "blocks" | "layout">,
+  shown: Pick<PageState, 'blocks' | 'layout'>,
   page: string,
   source: string,
   id: string,
   occurrence = 0,
 ): Promise<Provenance | undefined> {
-  const block = (model.held(source) ?? model.apart(source)?.blocks)?.find(
-    (found) => found.id === id,
-  )
+  const block = (model.held(source) ?? model.apart(source)?.blocks)?.find(found => found.id === id)
 
   if (!block) {
     return undefined
@@ -75,14 +73,14 @@ export async function provenance(
 
   const computed = [
     ...(await Promise.all(
-      [...new Set(references)].map((reference) => computedOf(root, data, file, reference)),
+      [...new Set(references)].map(reference => computedOf(root, data, file, reference)),
     )),
     ...(await Promise.all(
       data
         .documentQueries(file)
         .filter(({ line }) => block.lines[0] <= line && line <= block.lines[1])
         .map(async ({ sql }) => ({
-          reference: "",
+          reference: '',
           query: sql,
           files: dated(root, await data.dependenciesFrom(file, [], [sql]), true),
         })),
@@ -114,13 +112,13 @@ export async function claimStates(
       const unchecked = (reason: string, deliberate: boolean): ClaimState => ({
         figure,
         reference,
-        state: "unchecked",
+        state: 'unchecked',
         reason,
         ...(deliberate && { deliberate }),
       })
 
       if (shown.includes(MARKED)) {
-        return unchecked("An include in this figure resolves to nothing.", true)
+        return unchecked('An include in this figure resolves to nothing.', true)
       }
 
       let embedded: Embedded
@@ -171,26 +169,26 @@ async function computedOf(
 
 function queryOf(root: string, data: Data, file: string, reference: string): string | undefined {
   try {
-    if (reference.startsWith("#")) {
-      const key = reference.slice(1).split("#")[0]
+    if (reference.startsWith('#')) {
+      const key = reference.slice(1).split('#')[0]
       return data
         .documentQueries(file)
-        .find((query) => (key.startsWith("@") ? `@${query.line}` === key : query.name === key))?.sql
+        .find(query => (key.startsWith('@') ? `@${query.line}` === key : query.name === key))?.sql
     }
 
     const found = resolve(reference, root, path.dirname(file))
-    return found.format === "sql" ? readRegularText(found.file) : undefined
+    return found.format === 'sql' ? readRegularText(found.file) : undefined
   } catch {
     return undefined
   }
 }
 
-function dated(root: string, files: string[], relative: boolean): Computed["files"] {
-  return files.map((found) => {
+function dated(root: string, files: string[], relative: boolean): Computed['files'] {
+  return files.map(found => {
     const absolute = relative ? path.join(root, found) : found
     const at = statOf(absolute)?.mtimeMs ?? 0
     return {
-      path: path.relative(root, absolute).split(path.sep).join("/"),
+      path: path.relative(root, absolute).split(path.sep).join('/'),
       changed: new Date(at).toISOString(),
     }
   })
@@ -202,15 +200,15 @@ function dated(root: string, files: string[], relative: boolean): Computed["file
  */
 function includedFrom(
   model: Model,
-  { blocks, layout }: Pick<PageState, "blocks" | "layout">,
+  { blocks, layout }: Pick<PageState, 'blocks' | 'layout'>,
   page: string,
   source: string,
   id: string,
   occurrence: number,
-): Pick<Provenance, "included"> {
-  const placed = blocks.filter((found) => found.source === source && found.id === id)[occurrence]
+): Pick<Provenance, 'included'> {
+  const placed = blocks.filter(found => found.source === source && found.id === id)[occurrence]
   const index = layout.instances.findLastIndex(
-    (found) =>
+    found =>
       found.source === source &&
       placed !== undefined &&
       found.starts[0] <= placed.at[0] &&
@@ -223,12 +221,12 @@ function includedFrom(
 
   const instance = layout.instances[index]
   const held = model.held(source) ?? model.apart(source)?.blocks ?? []
-  const lastLine = Math.max(0, ...held.map((block) => block.lines[1]))
+  const lastLine = Math.max(0, ...held.map(block => block.lines[1]))
 
   if (!instance || (instance.first === 1 && instance.last >= lastLine)) {
     return { included: {} }
   }
 
-  const first = held.find((block) => block.lines[0] === instance.first)
+  const first = held.find(block => block.lines[0] === instance.first)
   return { included: first ? { section: first.title ?? `^${first.id}` } : {} }
 }

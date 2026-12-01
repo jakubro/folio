@@ -1,5 +1,6 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "extends": ["./harness/biome.json"],
   "files": {
     "includes": [
       "src/**",
@@ -9,40 +10,22 @@
       "visual/ridge/components/src/**",
       "build.mjs",
       "playwright.config.ts",
+      "vitest.config.ts",
       "site/*.mjs",
       "site/scripts/**",
       "site/src/**/*.mjs",
       "site/src/**/*.ts",
+      "site/*.json",
       "*.json",
-      "!package-lock.json"
+      "!package-lock.json",
+      "!site/package-lock.json"
     ]
   },
-  "assist": {
-    "actions": {
-      "source": {
-        "organizeImports": "on"
-      }
-    }
-  },
   "linter": {
-    "enabled": true,
     "rules": {
-      "preset": "recommended",
       "style": {
-        "useBlockStatements": "error",
         "noDescendingSpecificity": "off"
       }
-    }
-  },
-  "formatter": {
-    "enabled": true,
-    "indentStyle": "space",
-    "indentWidth": 2,
-    "lineWidth": 100
-  },
-  "javascript": {
-    "formatter": {
-      "semicolons": "asNeeded"
     }
   },
   "overrides": [
@@ -52,6 +35,16 @@
         "rules": {
           "performance": {
             "useDomNodeTextContent": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/**"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noFocusedTests": "off"
           }
         }
       }

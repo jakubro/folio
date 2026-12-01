@@ -1,24 +1,24 @@
 /** GeoJSON and TopoJSON fences drawn as maps: shapes offline, OpenStreetMap tiles only once asked for. */
 
-import * as L from "leaflet"
-import leafletStyles from "leaflet/dist/leaflet.css"
-import type { Live } from "./zoom.ts"
+import * as L from 'leaflet'
+import leafletStyles from 'leaflet/dist/leaflet.css'
+import type { Live } from './zoom.ts'
 
-type Topology = Parameters<typeof import("topojson-client")["feature"]>[0]
+type Topology = Parameters<typeof import('topojson-client')['feature']>[0]
 type FeatureCollection = GeoJSON.FeatureCollection
 
 const TYPES = new Set([
-  "FeatureCollection",
-  "Feature",
-  "Point",
-  "MultiPoint",
-  "LineString",
-  "MultiLineString",
-  "Polygon",
-  "MultiPolygon",
-  "GeometryCollection",
+  'FeatureCollection',
+  'Feature',
+  'Point',
+  'MultiPoint',
+  'LineString',
+  'MultiLineString',
+  'Polygon',
+  'MultiPolygon',
+  'GeometryCollection',
 ])
-const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+const TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 const ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 const POINT_ZOOM = 10
@@ -31,10 +31,10 @@ let styled = false
 /** Drawn once on screen: Leaflet sizes its view from a container laid out on the page. Rejects with why. */
 export async function mapOf(
   source: string,
-  format: "geojson" | "topojson",
+  format: 'geojson' | 'topojson',
   owner: Document,
 ): Promise<{ figure: HTMLElement; live: Live }> {
-  const geo = format === "topojson" ? await topology(json(source)) : shapes(json(source))
+  const geo = format === 'topojson' ? await topology(json(source)) : shapes(json(source))
   let layer: L.GeoJSON
 
   try {
@@ -47,41 +47,41 @@ export async function mapOf(
       },
     })
   } catch {
-    throw new Error("its geometry is not valid")
+    throw new Error('its geometry is not valid')
   }
 
   style()
-  const figure = owner.createElement("div")
-  const canvas = figure.appendChild(owner.createElement("div"))
-  const tiles = figure.appendChild(owner.createElement("button"))
+  const figure = owner.createElement('div')
+  const canvas = figure.appendChild(owner.createElement('div'))
+  const tiles = figure.appendChild(owner.createElement('button'))
   let map: L.Map | undefined
   let full = false
   let grown = 0
-  const shown = new IntersectionObserver((entries) => {
-    if (entries.some((entry) => entry.isIntersecting)) {
+  const shown = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) {
       shown.disconnect()
       map = draw(canvas, layer, source, tiles, full)
     }
   })
 
-  figure.className = "geo-map"
-  canvas.className = "geo-map-canvas"
-  tiles.className = "geo-map-tiles"
-  tiles.type = "button"
-  tiles.textContent = "Load map"
+  figure.className = 'geo-map'
+  canvas.className = 'geo-map-canvas'
+  tiles.className = 'geo-map-tiles'
+  tiles.type = 'button'
+  tiles.textContent = 'Load map'
   tiles.hidden = TILED.has(source)
   shown.observe(canvas)
   return {
     figure,
     live: {
       parts: [canvas, tiles],
-      moved: (intoViewer) => {
+      moved: intoViewer => {
         full = intoViewer
 
         if (map) {
           const step = reframe(map, intoViewer ? undefined : -grown)
           grown = intoViewer ? step : 0
-          map.scrollWheelZoom[intoViewer ? "enable" : "disable"]()
+          map.scrollWheelZoom[intoViewer ? 'enable' : 'disable']()
         }
       },
     },
@@ -96,7 +96,7 @@ function draw(
   wheel: boolean,
 ): L.Map {
   const map = L.map(canvas, { scrollWheelZoom: wheel, minZoom: 1, maxZoom: 19 })
-  const accent = getComputedStyle(canvas).getPropertyValue("--accent").trim()
+  const accent = getComputedStyle(canvas).getPropertyValue('--accent').trim()
   const bounds = layer.getBounds()
   const load = () => {
     L.tileLayer(TILES, { maxZoom: 19, attribution: ATTRIBUTION }).addTo(map)
@@ -123,7 +123,7 @@ function draw(
     load()
   }
 
-  tiles.addEventListener("click", () => {
+  tiles.addEventListener('click', () => {
     TILED.add(source)
     load()
   })
@@ -151,13 +151,13 @@ function json(source: string): unknown {
   try {
     return JSON.parse(source)
   } catch {
-    throw new Error("it is not valid JSON")
+    throw new Error('it is not valid JSON')
   }
 }
 
 function shapes(value: unknown): GeoJSON.GeoJsonObject {
   if (!TYPES.has((value as { type?: unknown } | null)?.type as string)) {
-    throw new Error("it is not GeoJSON")
+    throw new Error('it is not GeoJSON')
   }
 
   return value as GeoJSON.GeoJsonObject
@@ -165,35 +165,35 @@ function shapes(value: unknown): GeoJSON.GeoJsonObject {
 
 async function topology(value: unknown): Promise<FeatureCollection> {
   const data = value as Topology | null
-  const objects = data?.type === "Topology" ? Object.values(data.objects ?? {}) : []
+  const objects = data?.type === 'Topology' ? Object.values(data.objects ?? {}) : []
 
   if (objects.length === 0) {
-    throw new Error("it is not a TopoJSON topology with objects")
+    throw new Error('it is not a TopoJSON topology with objects')
   }
 
-  const { feature } = await import("topojson-client")
-  const features = objects.flatMap((object) => {
+  const { feature } = await import('topojson-client')
+  const features = objects.flatMap(object => {
     let converted: GeoJSON.Feature | FeatureCollection
 
     try {
       converted = feature(data as Topology, object) as GeoJSON.Feature | FeatureCollection
     } catch {
-      throw new Error("its geometry is not valid")
+      throw new Error('its geometry is not valid')
     }
 
-    return converted.type === "FeatureCollection" ? converted.features : [converted]
+    return converted.type === 'FeatureCollection' ? converted.features : [converted]
   })
 
-  return { type: "FeatureCollection", features }
+  return { type: 'FeatureCollection', features }
 }
 
 /** Plain text: a feature's properties are the document's own text, never markup. */
 function popup(owner: Document, properties: Record<string, unknown>): HTMLElement {
-  const body = owner.createElement("div")
+  const body = owner.createElement('div')
 
   for (const [key, value] of Object.entries(properties)) {
-    body.appendChild(owner.createElement("div")).textContent =
-      `${key}: ${value !== null && typeof value === "object" ? JSON.stringify(value) : String(value)}`
+    body.appendChild(owner.createElement('div')).textContent =
+      `${key}: ${value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value)}`
   }
 
   return body
@@ -206,9 +206,9 @@ function style(): void {
   }
 
   styled = true
-  document.head.appendChild(document.createElement("style")).textContent = leafletStyles.replace(
+  document.head.appendChild(document.createElement('style')).textContent = leafletStyles.replace(
     /url\(images\/[^)]*\)/g,
-    "none",
+    'none',
   )
 }
 

@@ -3,11 +3,12 @@
  * between prose, and applies to its folder and everything below, a deeper one layered over a higher.
  */
 
-import fs from "node:fs"
-import path from "node:path"
-import { isMap, isSeq, parseDocument } from "yaml"
-import { guarded } from "./failures.ts"
-import { type Glob, isPruned } from "./files.ts"
+import fs from 'node:fs'
+import path from 'node:path'
+import { isMap, isSeq, parseDocument } from 'yaml'
+import type { Block } from './blocks.ts'
+import { guarded } from './failures.ts'
+import { type Glob, isPruned } from './files.ts'
 import {
   aliasLine,
   type Field,
@@ -18,10 +19,10 @@ import {
   readFields,
   within,
   yamlReason,
-} from "./kinds.ts"
-import type { Model } from "./model.ts"
+} from './kinds.ts'
+import type { Model } from './model.ts'
 
-export const DECLARATION = "FOLIO.md"
+export const DECLARATION = 'FOLIO.md'
 
 /** One declaration file as read: what it declares, and what in it could not be read. */
 export interface Declaration {
@@ -45,7 +46,7 @@ export interface Declaration {
 
 export interface Digest {
   path: string
-  period: "day" | "week"
+  period: 'day' | 'week'
   declaredIn: string
   line: number
 }
@@ -68,8 +69,8 @@ export interface Layered {
 interface HealthScope {
   where: Glob[]
   globs: string[]
-  skip: "all" | string[]
-  error: "all" | string[]
+  skip: 'all' | string[]
+  error: 'all' | string[]
 }
 
 interface AttentionDefinition {
@@ -82,7 +83,7 @@ export interface RuleDefinition {
   query: string
   /** Said of each violation, `{column}` taking the row's value of that column. */
   message: string
-  severity: "error" | "warning"
+  severity: 'error' | 'warning'
   /** Where the rule is declared, so a rule that cannot run is listed there. */
   line: number
   block: string
@@ -102,19 +103,19 @@ export interface Described {
   fields?: Record<string, unknown>
 }
 
-const SECTIONS: Record<string, "map" | "list"> = {
-  kinds: "map",
-  rules: "map",
-  health: "list",
-  save: "list",
-  related: "list",
-  digests: "list",
-  attention: "map",
-  stale: "map",
+const SECTIONS: Record<string, 'map' | 'list'> = {
+  kinds: 'map',
+  rules: 'map',
+  health: 'list',
+  save: 'list',
+  related: 'list',
+  digests: 'list',
+  attention: 'map',
+  stale: 'map',
 }
 const NAMED = Object.keys(SECTIONS)
-  .join(", ")
-  .replace(/, ([^,]+)$/, " and $1")
+  .join(', ')
+  .replace(/, ([^,]+)$/, ' and $1')
 const FENCE = /^(`{3,}|~{3,})\s*yaml\s+folio\s*$/
 const CLOSE = /^(`{3,}|~{3,})\s*$/
 const CONVENTIONS = new WeakMap<Model, Conventions>()
@@ -124,7 +125,7 @@ export function conventionsOf(model: Model): Conventions {
   let conventions = CONVENTIONS.get(model)
 
   if (!conventions) {
-    conventions = guarded("declarations", new Conventions(model))
+    conventions = guarded('declarations', new Conventions(model))
     CONVENTIONS.set(model, conventions)
   }
 
@@ -143,7 +144,7 @@ export class Conventions {
 
   constructor(model: Model) {
     this.#model = model
-    model.listen((changed) => this.#changed(changed))
+    model.listen(changed => this.#changed(changed))
   }
 
   /** The declaration file at a path, read from the text the model holds, or undefined if it is none. */
@@ -170,7 +171,7 @@ export class Conventions {
    * and its kind and fields when one of its kinds places it.
    */
   describe(urlPath: string): Described {
-    const declarations = this.applying(urlPath).map((declaration) => declaration.path)
+    const declarations = this.applying(urlPath).map(declaration => declaration.path)
     const found = this.document(urlPath, true)
 
     return found
@@ -197,8 +198,8 @@ export class Conventions {
     }
 
     const stamp = [...new Set(read.references.map(({ to }) => to))]
-      .map((kind) => `${kind}:${this.#generations.get(kind) ?? 0}`)
-      .join(",")
+      .map(kind => `${kind}:${this.#generations.get(kind) ?? 0}`)
+      .join(',')
     const held = this.#resolved.get(urlPath)
 
     if (held?.read === read && held.stamp === stamp) {
@@ -218,10 +219,10 @@ export class Conventions {
           : [
               ...new Set(
                 (candidates ?? (target === undefined ? [text] : [])).flatMap(
-                  (word) => ids.get(word) ?? [],
+                  word => ids.get(word) ?? [],
                 ),
               ),
-            ].filter((named) => named !== urlPath)
+            ].filter(named => named !== urlPath)
     })
     // One word with no digit, among ids that all hold one, is the tail of a note split at a comma.
     const noted = read.references.map(
@@ -230,7 +231,7 @@ export class Conventions {
         (target === undefined &&
           external === undefined &&
           !/\d/.test(text) &&
-          [...this.#idsOf(to, by).keys()].every((id) => /\d/.test(id))),
+          [...this.#idsOf(to, by).keys()].every(id => /\d/.test(id))),
     )
     const naming = new Set(
       read.references.flatMap(({ field, group = 0 }, index) =>
@@ -240,7 +241,7 @@ export class Conventions {
 
     for (const [index, { field, item, text, to, line, group = 0 }] of read.references.entries()) {
       const named = found[index]
-      const wrong = named.length === 0 && (!noted[index] || !naming.has(`${field}\0${group}`))
+      const wrong = named.length === 0 && !(noted[index] && naming.has(`${field}\0${group}`))
 
       if (wrong) {
         problems.push({ line, what: `${field}: ${text} names no ${to}` })
@@ -292,7 +293,7 @@ export class Conventions {
 
   /** Every kind the folder declares. */
   kinds(): Set<string> {
-    return new Set(this.all().flatMap((declaration) => Object.keys(declaration.kinds)))
+    return new Set(this.all().flatMap(declaration => Object.keys(declaration.kinds)))
   }
 
   /** Moves whenever the ids a kind's documents hold may have changed. */
@@ -331,8 +332,8 @@ export class Conventions {
     const hash =
       this.#model.hashOf(urlPath) ?? (apart ? this.#model.apart(urlPath)?.hash : undefined)
     const applying = this.applying(urlPath)
-    const key = [hash, ...applying.map((declaration) => this.#model.hashOf(declaration.path))].join(
-      "\0",
+    const key = [hash, ...applying.map(declaration => this.#model.hashOf(declaration.path))].join(
+      '\0',
     )
     const held = this.#fields.get(urlPath)
 
@@ -340,7 +341,7 @@ export class Conventions {
       return held.read
     }
 
-    const depth = (folder: string) => (folder ? folder.split("/").length : 0)
+    const depth = (folder: string) => (folder ? folder.split('/').length : 0)
     const kinds = this.layered(urlPath).kinds.sort(
       (a, b) => depth(b.from.folder) - depth(a.from.folder),
     )
@@ -365,8 +366,7 @@ export class Conventions {
   /** A kind's ids are gathered again only once a document's kind or id moved; a changed declaration, all. */
   #changed(changed: readonly string[] | undefined): void {
     const declarations =
-      changed === undefined ||
-      changed.some((urlPath) => path.posix.basename(urlPath) === DECLARATION)
+      changed === undefined || changed.some(urlPath => path.posix.basename(urlPath) === DECLARATION)
 
     if (declarations) {
       this.#paths = undefined
@@ -380,7 +380,7 @@ export class Conventions {
       return
     }
 
-    const named = this.all().flatMap((declaration) =>
+    const named = this.all().flatMap(declaration =>
       Object.values(declaration.kinds).flatMap(({ fields }) =>
         Object.values(fields).flatMap(({ to, by }) => (to === undefined ? [] : [{ to, by }])),
       ),
@@ -417,7 +417,7 @@ export class Conventions {
         const read = this.#unresolved(urlPath)
         const id = read?.kind === kind ? read.fields[by]?.value : undefined
 
-        if (typeof id === "string" && !ids.has(id)) {
+        if (typeof id === 'string' && !ids.has(id)) {
           ids.set(id, urlPath)
         }
       }
@@ -432,7 +432,7 @@ export class Conventions {
   skips(urlPath: string, kind: string): boolean {
     return this.layered(urlPath).health.some(
       ({ definition, from }) =>
-        (definition.skip === "all" || definition.skip.includes(kind)) &&
+        (definition.skip === 'all' || definition.skip.includes(kind)) &&
         within(definition.where, from.folder, urlPath),
     )
   }
@@ -440,7 +440,7 @@ export class Conventions {
   skipsAll(urlPath: string): boolean {
     return this.layered(urlPath).health.some(
       ({ definition, from }) =>
-        definition.skip === "all" && within(definition.where, from.folder, urlPath),
+        definition.skip === 'all' && within(definition.where, from.folder, urlPath),
     )
   }
 
@@ -448,14 +448,14 @@ export class Conventions {
   errs(urlPath: string, kind: string): boolean {
     return this.layered(urlPath).health.some(
       ({ definition, from }) =>
-        (definition.error === "all" || definition.error.includes(kind)) &&
+        (definition.error === 'all' || definition.error.includes(kind)) &&
         within(definition.where, from.folder, urlPath),
     )
   }
 
   /** Whether a declaration asks Folio to write the views marked in a document into it. */
   saves(urlPath: string): boolean {
-    return this.applying(urlPath).some((declaration) =>
+    return this.applying(urlPath).some(declaration =>
       declaration.save.some(({ where }) => within(where, declaration.folder, urlPath)),
     )
   }
@@ -466,26 +466,26 @@ export class Conventions {
 
   relatedBy(urlPath: string): string[] {
     return this.applying(urlPath)
-      .filter((declaration) =>
+      .filter(declaration =>
         declaration.related.some(({ where }) => within(where, declaration.folder, urlPath)),
       )
-      .map((declaration) => declaration.path)
+      .map(declaration => declaration.path)
   }
 
   /** Every digest the folder's declarations ask for. */
   digests(): Digest[] {
-    return this.all().flatMap((declaration) => declaration.digests)
+    return this.all().flatMap(declaration => declaration.digests)
   }
 
   /** Every declaration in the folder, the served folder's first. */
   all(): Declaration[] {
-    return this.#declarationPaths().flatMap((held) => this.declaration(held) ?? [])
+    return this.#declarationPaths().flatMap(held => this.declaration(held) ?? [])
   }
 
   /** Every declaration applying to a path, the served folder's first and the nearest last. */
   applying(urlPath: string): Declaration[] {
     return this.all().filter(
-      (declaration) => !declaration.folder || urlPath.startsWith(`${declaration.folder}/`),
+      declaration => !declaration.folder || urlPath.startsWith(`${declaration.folder}/`),
     )
   }
 
@@ -494,8 +494,8 @@ export class Conventions {
       this.#paths ??
       this.#model
         .paths()
-        .filter((held) => path.posix.basename(held) === DECLARATION)
-        .sort((a, b) => a.split("/").length - b.split("/").length || a.localeCompare(b))
+        .filter(held => path.posix.basename(held) === DECLARATION)
+        .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))
 
     // An unchanged declaration the first walk reaches later tells no change, so nothing is kept before it ends.
     if (this.#model.ready) {
@@ -511,7 +511,7 @@ function read(urlPath: string, model: Model): Declaration {
   const folder = path.posix.dirname(urlPath)
   const declaration: Declaration = {
     path: urlPath,
-    folder: folder === "." ? "" : folder,
+    folder: folder === '.' ? '' : folder,
     kinds: {},
     rules: {},
     health: [],
@@ -523,205 +523,223 @@ function read(urlPath: string, model: Model): Declaration {
   }
 
   for (const block of model.held(urlPath) ?? []) {
-    const lines = block.text.split("\n")
-
-    if (block.kind !== "code" || !FENCE.test(lines[0])) {
-      continue
-    }
-
-    const body = lines.slice(1, CLOSE.test(lines.at(-1) ?? "") ? -1 : undefined).join("\n")
-    const at = (line: number, what: string) =>
-      declaration.problems.push({ line: block.lines[0] + line, block: block.id, what })
-    const parsed = parseDocument(body)
-
-    if (parsed.errors.length > 0) {
-      const [error] = parsed.errors
-      at(error.linePos?.[0].line ?? 1, `The declaration cannot be read: ${yamlReason(error)}`)
-      continue
-    }
-
-    if (parsed.contents === null) {
-      continue
-    }
-
-    if (!isMap(parsed.contents)) {
-      at(1, `A declaration is a map of sections: ${NAMED}.`)
-      continue
-    }
-
-    let value: Record<string, unknown>
-
-    // An alias whose anchor is never set parses without an error and fails only here.
-    try {
-      value = parsed.toJS() as Record<string, unknown>
-    } catch (error) {
-      at(aliasLine(parsed, body), `The declaration cannot be read: ${(error as Error).message}`)
-      continue
-    }
-
-    const wrong = Object.keys(value).find((key) => !Object.hasOwn(SECTIONS, key))
-
-    if (wrong !== undefined) {
-      at(
-        fenceLineOf(parsed, body, [wrong]),
-        `No section is named ${wrong}: a declaration holds ${NAMED}.`,
-      )
-      continue
-    }
-
-    const misshapen = Object.keys(value).find((key) =>
-      SECTIONS[key] === "list" ? !isSeq(parsed.get(key)) : !isMap(parsed.get(key)),
-    )
-
-    if (misshapen !== undefined) {
-      at(
-        fenceLineOf(parsed, body, [misshapen]),
-        `${misshapen} is a ${SECTIONS[misshapen] === "list" ? "list" : "map of names"}.`,
-      )
-      continue
-    }
-
-    for (const [name, definition] of Object.entries(value.kinds ?? {})) {
-      const kind = kindDefinition(name, definition)
-
-      if (typeof kind === "string") {
-        at(fenceLineOf(parsed, body, ["kinds", name]), kind)
-      } else {
-        declaration.kinds[name] = kind
-
-        for (const folder of bareFolders(model.root, declaration.folder, definition)) {
-          at(
-            fenceLineOf(parsed, body, ["kinds", name, "where"]),
-            `The kind ${name} places nothing at ${folder}, a folder: ${folder}/** places every document in it.`,
-          )
-        }
-      }
-    }
-
-    for (const [name, definition] of Object.entries(value.rules ?? {})) {
-      const line = block.lines[0] + fenceLineOf(parsed, body, ["rules", name])
-      const rule = ruleDefinition(name, definition, line, block.id)
-
-      if (typeof rule === "string") {
-        at(line - block.lines[0], rule)
-      } else {
-        declaration.rules[name] = rule
-      }
-    }
-    for (const [index, entry] of ((value.health as unknown[] | undefined) ?? []).entries()) {
-      const scope = healthScope(entry)
-
-      if (typeof scope === "string") {
-        at(fenceLineOf(parsed, body, ["health", String(index)]), scope)
-      } else {
-        declaration.health.push(scope)
-
-        for (const folder of bareFolders(model.root, declaration.folder, entry)) {
-          at(
-            fenceLineOf(parsed, body, ["health", String(index), "where"]),
-            `This entry skips nothing at ${folder}, a folder: ${folder}/** skips every document in it.`,
-          )
-        }
-      }
-    }
-
-    for (const [index, entry] of ((value.save as unknown[] | undefined) ?? []).entries()) {
-      const { where, ...rest } = (entry ?? {}) as Record<string, unknown>
-      const places = patternsOf(where)
-
-      if (!places || Object.keys(rest).length > 0 || typeof entry !== "object") {
-        at(
-          fenceLineOf(parsed, body, ["save", String(index)]),
-          "A save entry is a map with where: the documents whose marked views Folio writes.",
-        )
-      } else {
-        declaration.save.push({ where: places })
-      }
-    }
-
-    for (const [index, entry] of ((value.related as unknown[] | undefined) ?? []).entries()) {
-      const { where, ...rest } = (entry ?? {}) as Record<string, unknown>
-      const places = patternsOf(where)
-
-      if (!places || Object.keys(rest).length > 0 || typeof entry !== "object") {
-        at(
-          fenceLineOf(parsed, body, ["related", String(index)]),
-          "A related entry is a map with where: the documents whose blocks Folio relates by meaning.",
-        )
-      } else {
-        declaration.related.push({ where: places })
-      }
-    }
-
-    for (const [name, definition] of Object.entries(value.attention ?? {})) {
-      const { query, message = name, ...rest } = (definition ?? {}) as Record<string, unknown>
-
-      if (
-        typeof query !== "string" ||
-        !query.trim() ||
-        typeof message !== "string" ||
-        Object.keys(rest).length > 0
-      ) {
-        at(
-          fenceLineOf(parsed, body, ["attention", name]),
-          `The attention query ${name} is a map with query and message.`,
-        )
-      } else {
-        declaration.attention[name] = { query, message }
-      }
-    }
-
-    if (value.stale !== undefined) {
-      const { query, ...rest } = value.stale as Record<string, unknown>
-
-      if (typeof query !== "string" || !query.trim() || Object.keys(rest).length > 0) {
-        at(
-          fenceLineOf(parsed, body, ["stale"]),
-          "stale is a map with a query naming, by path, the documents that have outlived their use.",
-        )
-      } else {
-        declaration.stale = query
-      }
-    }
-
-    for (const [index, entry] of ((value.digests as unknown[] | undefined) ?? []).entries()) {
-      const digest = digestOf(declaration.folder, entry)
-      const line = fenceLineOf(parsed, body, ["digests", String(index)])
-
-      if (typeof digest === "string") {
-        at(line, digest)
-      } else {
-        declaration.digests.push({ ...digest, declaredIn: urlPath, line: block.lines[0] + line })
-      }
-    }
+    readFence(block, declaration, model, urlPath)
   }
 
   return declaration
 }
 
+/** One fence's sections into the declaration, or the problem that stops it. */
+function readFence(block: Block, declaration: Declaration, model: Model, urlPath: string): void {
+  const lines = block.text.split('\n')
+
+  if (block.kind !== 'code' || !FENCE.test(lines[0])) {
+    return
+  }
+
+  const body = lines.slice(1, CLOSE.test(lines.at(-1) ?? '') ? -1 : undefined).join('\n')
+  const at = (line: number, what: string) =>
+    declaration.problems.push({ line: block.lines[0] + line, block: block.id, what })
+  const fence = fenceValue(body, at)
+
+  if (!fence) {
+    return
+  }
+
+  const { parsed, value } = fence
+
+  for (const [name, definition] of Object.entries(value.kinds ?? {})) {
+    const kind = kindDefinition(name, definition)
+
+    if (typeof kind === 'string') {
+      at(fenceLineOf(parsed, body, ['kinds', name]), kind)
+    } else {
+      declaration.kinds[name] = kind
+
+      for (const folder of bareFolders(model.root, declaration.folder, definition)) {
+        at(
+          fenceLineOf(parsed, body, ['kinds', name, 'where']),
+          `The kind ${name} places nothing at ${folder}, a folder: ${folder}/** places every document in it.`,
+        )
+      }
+    }
+  }
+
+  for (const [name, definition] of Object.entries(value.rules ?? {})) {
+    const line = block.lines[0] + fenceLineOf(parsed, body, ['rules', name])
+    const rule = ruleDefinition(name, definition, line, block.id)
+
+    if (typeof rule === 'string') {
+      at(line - block.lines[0], rule)
+    } else {
+      declaration.rules[name] = rule
+    }
+  }
+  for (const [index, entry] of ((value.health as unknown[] | undefined) ?? []).entries()) {
+    const scope = healthScope(entry)
+
+    if (typeof scope === 'string') {
+      at(fenceLineOf(parsed, body, ['health', String(index)]), scope)
+    } else {
+      declaration.health.push(scope)
+
+      for (const folder of bareFolders(model.root, declaration.folder, entry)) {
+        at(
+          fenceLineOf(parsed, body, ['health', String(index), 'where']),
+          `This entry skips nothing at ${folder}, a folder: ${folder}/** skips every document in it.`,
+        )
+      }
+    }
+  }
+
+  for (const [index, entry] of ((value.save as unknown[] | undefined) ?? []).entries()) {
+    const { where, ...rest } = (entry ?? {}) as Record<string, unknown>
+    const places = patternsOf(where)
+
+    if (!places || Object.keys(rest).length > 0 || typeof entry !== 'object') {
+      at(
+        fenceLineOf(parsed, body, ['save', String(index)]),
+        'A save entry is a map with where: the documents whose marked views Folio writes.',
+      )
+    } else {
+      declaration.save.push({ where: places })
+    }
+  }
+
+  for (const [index, entry] of ((value.related as unknown[] | undefined) ?? []).entries()) {
+    const { where, ...rest } = (entry ?? {}) as Record<string, unknown>
+    const places = patternsOf(where)
+
+    if (!places || Object.keys(rest).length > 0 || typeof entry !== 'object') {
+      at(
+        fenceLineOf(parsed, body, ['related', String(index)]),
+        'A related entry is a map with where: the documents whose blocks Folio relates by meaning.',
+      )
+    } else {
+      declaration.related.push({ where: places })
+    }
+  }
+
+  for (const [name, definition] of Object.entries(value.attention ?? {})) {
+    const { query, message = name, ...rest } = (definition ?? {}) as Record<string, unknown>
+
+    if (
+      typeof query !== 'string' ||
+      !query.trim() ||
+      typeof message !== 'string' ||
+      Object.keys(rest).length > 0
+    ) {
+      at(
+        fenceLineOf(parsed, body, ['attention', name]),
+        `The attention query ${name} is a map with query and message.`,
+      )
+    } else {
+      declaration.attention[name] = { query, message }
+    }
+  }
+
+  if (value.stale !== undefined) {
+    const { query, ...rest } = value.stale as Record<string, unknown>
+
+    if (typeof query !== 'string' || !query.trim() || Object.keys(rest).length > 0) {
+      at(
+        fenceLineOf(parsed, body, ['stale']),
+        'stale is a map with a query naming, by path, the documents that have outlived their use.',
+      )
+    } else {
+      declaration.stale = query
+    }
+  }
+
+  for (const [index, entry] of ((value.digests as unknown[] | undefined) ?? []).entries()) {
+    const digest = digestOf(declaration.folder, entry)
+    const line = fenceLineOf(parsed, body, ['digests', String(index)])
+
+    if (typeof digest === 'string') {
+      at(line, digest)
+    } else {
+      declaration.digests.push({ ...digest, declaredIn: urlPath, line: block.lines[0] + line })
+    }
+  }
+}
+
+/** A fence's YAML as a value, or undefined once the problem that stops it is listed. */
+function fenceValue(body: string, at: (line: number, what: string) => void) {
+  const parsed = parseDocument(body)
+
+  if (parsed.errors.length > 0) {
+    const [error] = parsed.errors
+    at(error.linePos?.[0].line ?? 1, `The declaration cannot be read: ${yamlReason(error)}`)
+    return
+  }
+
+  if (parsed.contents === null) {
+    return
+  }
+
+  if (!isMap(parsed.contents)) {
+    at(1, `A declaration is a map of sections: ${NAMED}.`)
+    return
+  }
+
+  let value: Record<string, unknown>
+
+  // An alias whose anchor is never set parses without an error and fails only here.
+  try {
+    value = parsed.toJS() as Record<string, unknown>
+  } catch (error) {
+    at(aliasLine(parsed, body), `The declaration cannot be read: ${(error as Error).message}`)
+    return
+  }
+
+  const wrong = Object.keys(value).find(key => !Object.hasOwn(SECTIONS, key))
+
+  if (wrong !== undefined) {
+    at(
+      fenceLineOf(parsed, body, [wrong]),
+      `No section is named ${wrong}: a declaration holds ${NAMED}.`,
+    )
+    return
+  }
+
+  const misshapen = Object.keys(value).find(key =>
+    SECTIONS[key] === 'list' ? !isSeq(parsed.get(key)) : !isMap(parsed.get(key)),
+  )
+
+  if (misshapen !== undefined) {
+    at(
+      fenceLineOf(parsed, body, [misshapen]),
+      `${misshapen} is a ${SECTIONS[misshapen] === 'list' ? 'list' : 'map of names'}.`,
+    )
+    return
+  }
+
+  return { parsed, value }
+}
+
 function digestOf(
   folder: string,
   entry: unknown,
-): { path: string; period: "day" | "week" } | string {
+): { path: string; period: 'day' | 'week' } | string {
   const { path: at, period, ...rest } = (entry ?? {}) as Record<string, unknown>
   const placed =
-    typeof at !== "string"
+    typeof at !== 'string'
       ? undefined
-      : path.posix.normalize(at.startsWith("/") ? at.slice(1) : path.posix.join(folder, at))
+      : path.posix.normalize(at.startsWith('/') ? at.slice(1) : path.posix.join(folder, at))
 
-  if (typeof entry !== "object" || Object.keys(rest).length > 0 || typeof at !== "string") {
-    return "A digest is a map with path and period."
+  if (typeof entry !== 'object' || Object.keys(rest).length > 0 || typeof at !== 'string') {
+    return 'A digest is a map with path and period.'
   }
 
-  if (period !== "day" && period !== "week") {
+  if (period !== 'day' && period !== 'week') {
     return "A digest's period is day or week."
   }
 
-  if (!placed || placed.startsWith("../") || !/\.md$/i.test(placed)) {
+  if (!placed || placed.startsWith('../') || !/\.md$/i.test(placed)) {
     return `A digest's path is a markdown file inside the folder, not ${at}.`
   }
 
-  if (placed.split("/").some(isPruned)) {
+  if (placed.split('/').some(isPruned)) {
     return `A digest is written where the folder lists it, never under a dot-name or node_modules: ${at}.`
   }
 
@@ -734,9 +752,9 @@ function bareFolders(root: string, folder: string, definition: unknown): string[
 
   return [where]
     .flat()
-    .filter((pattern): pattern is string => typeof pattern === "string" && !/[*?[{]/.test(pattern))
-    .map((pattern) => pattern.replace(/(?<!\/)\/+$/, ""))
-    .filter((pattern) => {
+    .filter((pattern): pattern is string => typeof pattern === 'string' && !/[*?[{]/.test(pattern))
+    .map(pattern => pattern.replace(/(?<!\/)\/+$/, ''))
+    .filter(pattern => {
       try {
         return fs.statSync(path.join(root, folder, pattern)).isDirectory()
       } catch {
@@ -761,13 +779,13 @@ function fenceLineOf(
     }
 
     const pair = isMap(node)
-      ? node.items.find((item) => String((item.key as { value?: unknown })?.value) === key)
+      ? node.items.find(item => String((item.key as { value?: unknown })?.value) === key)
       : undefined
     offset = (pair?.key as { range?: [number, number] } | undefined)?.range?.[0] ?? offset
     node = pair?.value
   }
 
-  return body.slice(0, offset).split("\n").length
+  return body.slice(0, offset).split('\n').length
 }
 
 function ruleDefinition(
@@ -776,26 +794,26 @@ function ruleDefinition(
   line: number,
   block: string,
 ): RuleDefinition | string {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return `The rule ${name} is a map with query, message and severity.`
   }
 
-  const { query, message = name, severity = "error", ...rest } = value as Record<string, unknown>
+  const { query, message = name, severity = 'error', ...rest } = value as Record<string, unknown>
   const unknown = Object.keys(rest)[0]
 
   if (unknown !== undefined) {
     return `The rule ${name} has no ${unknown}: a rule has query, message and severity.`
   }
 
-  if (typeof query !== "string" || !query.trim()) {
+  if (typeof query !== 'string' || !query.trim()) {
     return `The rule ${name} needs a query, which returns a row for each violation.`
   }
 
-  if (typeof message !== "string") {
+  if (typeof message !== 'string') {
     return `The message of ${name} is a text.`
   }
 
-  if (severity !== "error" && severity !== "warning") {
+  if (severity !== 'error' && severity !== 'warning') {
     return `The severity of ${name} is error or warning.`
   }
 
@@ -804,26 +822,26 @@ function ruleDefinition(
 
 /** Every kind of check health makes, in the order it lists them. */
 export const CHECKS = [
-  "figure",
-  "link",
-  "include",
-  "loop",
-  "diagram",
-  "chart",
-  "component",
-  "query",
-  "data",
-  "declaration",
-  "frontmatter",
-  "field",
-  "rule",
-  "view",
+  'figure',
+  'link',
+  'include',
+  'loop',
+  'diagram',
+  'chart',
+  'component',
+  'query',
+  'data',
+  'declaration',
+  'frontmatter',
+  'field',
+  'rule',
+  'view',
 ] as const
 
 function healthScope(value: unknown): HealthScope | string {
-  const shape = "A health entry is a map with where, and skip or error."
+  const shape = 'A health entry is a map with where, and skip or error.'
 
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return shape
   }
 
@@ -835,15 +853,15 @@ function healthScope(value: unknown): HealthScope | string {
   }
 
   if (!places) {
-    return "A health entry names where it applies: a path pattern, or a list of them."
+    return 'A health entry names where it applies: a path pattern, or a list of them.'
   }
 
-  const skipped = checksOf(skip, "skips")
-  const errors = checksOf(error, "counts as errors")
+  const skipped = checksOf(skip, 'skips')
+  const errors = checksOf(error, 'counts as errors')
 
-  return "wrong" in skipped
+  return 'wrong' in skipped
     ? skipped.wrong
-    : "wrong" in errors
+    : 'wrong' in errors
       ? errors.wrong
       : {
           where: places,
@@ -853,19 +871,19 @@ function healthScope(value: unknown): HealthScope | string {
         }
 }
 
-function checksOf(value: unknown, verb: string): { kinds: "all" | string[] } | { wrong: string } {
-  const kinds = typeof value === "string" && value !== "all" ? [value] : (value ?? [])
+function checksOf(value: unknown, verb: string): { kinds: 'all' | string[] } | { wrong: string } {
+  const kinds = typeof value === 'string' && value !== 'all' ? [value] : (value ?? [])
 
-  if (kinds === "all") {
+  if (kinds === 'all') {
     return { kinds }
   }
 
   const wrong =
-    Array.isArray(kinds) && kinds.every((kind) => typeof kind === "string")
-      ? kinds.find((kind) => !(CHECKS as readonly string[]).includes(kind))
+    Array.isArray(kinds) && kinds.every(kind => typeof kind === 'string')
+      ? kinds.find(kind => !(CHECKS as readonly string[]).includes(kind))
       : String(value)
 
   return wrong === undefined
     ? { kinds: kinds as string[] }
-    : { wrong: `Health ${verb} all, or kinds of check among ${CHECKS.join(", ")}; not ${wrong}.` }
+    : { wrong: `Health ${verb} all, or kinds of check among ${CHECKS.join(', ')}; not ${wrong}.` }
 }

@@ -3,14 +3,14 @@
 /** Past this many cells the comparison runs line by line, then gives up and shows both texts whole. */
 const MAX_CELLS = 4_000_000
 
-type Run = { kind: "same" | "del" | "ins"; text: string }
+type Run = { kind: 'same' | 'del' | 'ins'; text: string }
 
 export function drawDiff(before: string, after: string): DocumentFragment {
   const fragment = document.createDocumentFragment()
 
   for (const { kind, text } of diffRuns(before, after)) {
     fragment.append(
-      kind === "same"
+      kind === 'same'
         ? document.createTextNode(text)
         : Object.assign(document.createElement(kind), { textContent: text }),
     )
@@ -30,8 +30,8 @@ export function diffRuns(before: string, after: string): Run[] {
   }
 
   return [
-    { kind: "del", text: before },
-    { kind: "ins", text: after },
+    { kind: 'del', text: before },
+    { kind: 'ins', text: after },
   ]
 }
 
@@ -58,7 +58,7 @@ function runs(left: string[], right: string[]): Run[] {
   }
 
   const found: Run[] = []
-  const push = (kind: Run["kind"], text: string) => {
+  const push = (kind: Run['kind'], text: string) => {
     const last = found.at(-1)
 
     if (last?.kind === kind) {
@@ -72,15 +72,15 @@ function runs(left: string[], right: string[]): Run[] {
 
   while (i < left.length || j < right.length) {
     if (i < left.length && j < right.length && left[i] === right[j]) {
-      push("same", left[i++])
+      push('same', left[i++])
       j++
     } else if (
       j >= right.length ||
       (i < left.length && table[(i + 1) * width + j] >= table[i * width + j + 1])
     ) {
-      push("del", left[i++])
+      push('del', left[i++])
     } else {
-      push("ins", right[j++])
+      push('ins', right[j++])
     }
   }
 

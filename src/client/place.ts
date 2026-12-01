@@ -25,11 +25,11 @@ interface Neighboured {
   after: string | undefined
 }
 
-const UNITS = new Set(["P", "TR", "PRE", "IMG", "HR", "SUMMARY", "DT", "DD", "FIGCAPTION", "A"])
+const UNITS = new Set(['P', 'TR', 'PRE', 'IMG', 'HR', 'SUMMARY', 'DT', 'DD', 'FIGCAPTION', 'A'])
 /** A long table's header is pinned below the toolbar, so it stands at the line whatever is read. */
-const PINNED = new Set(["THEAD", "CAPTION"])
+const PINNED = new Set(['THEAD', 'CAPTION'])
 const HEADING = /^H[1-6]$/
-const HTML = "http://www.w3.org/1999/xhtml"
+const HTML = 'http://www.w3.org/1999/xhtml'
 const AROUND = 4
 const TEXT = 2000
 
@@ -39,7 +39,7 @@ export function hold(article: HTMLElement, line: number): Place {
 
   for (let parent: Element = article; ; ) {
     const child = [...parent.children].find(
-      (found) =>
+      found =>
         !PINNED.has(found.tagName) &&
         found.checkVisibility() &&
         found.getBoundingClientRect().bottom > line,
@@ -62,9 +62,9 @@ export function hold(article: HTMLElement, line: number): Place {
     return { spots: [] }
   }
 
-  const spots = path.toReversed().map((element) => spotOf(article, element))
+  const spots = path.toReversed().map(element => spotOf(article, element))
   const unit = path.at(-1) as Element
-  const code = unit.tagName === "PRE" ? unit.querySelector(":scope > code") : null
+  const code = unit.tagName === 'PRE' ? unit.querySelector(':scope > code') : null
   const at = code ? lineAt(code, line) : undefined
 
   if (code && at !== undefined) {
@@ -73,17 +73,15 @@ export function hold(article: HTMLElement, line: number): Place {
   }
 
   const block = path[0]
-  const siblings = [...article.children].filter(
-    (found) => found !== block && found.checkVisibility(),
-  )
+  const siblings = [...article.children].filter(found => found !== block && found.checkVisibility())
   const index = siblings.findIndex(
-    (found) => block.compareDocumentPosition(found) & Node.DOCUMENT_POSITION_FOLLOWING,
+    found => block.compareDocumentPosition(found) & Node.DOCUMENT_POSITION_FOLLOWING,
   )
   const near = (index < 0 ? siblings.slice(-AROUND) : siblings.slice(Math.max(0, index - AROUND)))
     .slice(0, AROUND * 2)
     .sort((a, b) => distance(a, line) - distance(b, line))
 
-  return { spots: [...spots, ...near.map((element) => spotOf(article, element))] }
+  return { spots: [...spots, ...near.map(element => spotOf(article, element))] }
 }
 
 export function keep(place: Place, article: HTMLElement): void {
@@ -95,7 +93,7 @@ export function keep(place: Place, article: HTMLElement): void {
     }
 
     const code =
-      spot.codeLine && found.tagName === "PRE" ? found.querySelector(":scope > code") : null
+      spot.codeLine && found.tagName === 'PRE' ? found.querySelector(':scope > code') : null
     const at = code && spot.codeLine ? matching(linesOf(code), spot.codeLine) : undefined
     const top =
       (code && at !== undefined ? lineTop(code, at) : undefined) ??
@@ -111,7 +109,7 @@ function isUnit(element: Element): boolean {
     element.namespaceURI !== HTML ||
     UNITS.has(element.tagName) ||
     HEADING.test(element.tagName) ||
-    (element.tagName === "LI" && !element.querySelector(":scope > :is(ul, ol)")) ||
+    (element.tagName === 'LI' && !element.querySelector(':scope > :is(ul, ol)')) ||
     element.childElementCount === 0
   )
 }
@@ -122,14 +120,14 @@ function spotOf(article: HTMLElement, element: Element): Spot {
   for (let node: Element = element; node !== article && node.parentElement; ) {
     const parent: Element = node.parentElement
     const tag = node.tagName
-    const alike = [...parent.children].filter((child) => child.tagName === tag)
+    const alike = [...parent.children].filter(child => child.tagName === tag)
     const key = keyOf(node)
 
     path.unshift({
       tag,
       id: identityOf(node),
       key,
-      sole: key !== "" && alike.filter((child) => keyOf(child) === key).length === 1,
+      sole: key !== '' && alike.filter(child => keyOf(child) === key).length === 1,
       ...neighboured(alike.map(textOf), alike.indexOf(node)),
     })
     node = parent
@@ -147,14 +145,14 @@ function follow(article: HTMLElement, path: Step[]): Element | undefined {
   let node: Element = article
 
   for (const step of path) {
-    const alike = [...node.children].filter((child) => child.tagName === step.tag)
+    const alike = [...node.children].filter(child => child.tagName === step.tag)
     const texts = alike.map(textOf)
     const unparsed =
       alike[step.at] && identityOf(alike[step.at]) === null ? alike[step.at] : undefined
     const found =
       step.id !== null
-        ? (alike.find((child) => identityOf(child) === step.id) ??
-          alike.find((child) => identityOf(child) === null && textOf(child) === step.text) ??
+        ? (alike.find(child => identityOf(child) === step.id) ??
+          alike.find(child => identityOf(child) === null && textOf(child) === step.text) ??
           unparsed ??
           alike[rewritten(texts, step) ?? -1])
         : alike[(step.key ? keyed(alike, texts, step) : matching(texts, step)) ?? -1]
@@ -180,7 +178,7 @@ function matching(
 ): number | undefined {
   const near = nearest(texts, unit.at, fits)
   const same = texts.flatMap((text, at) => (text === unit.text ? [at] : []))
-  const framed = same.filter((at) => texts[at - 1] === unit.before && texts[at + 1] === unit.after)
+  const framed = same.filter(at => texts[at - 1] === unit.before && texts[at + 1] === unit.after)
   const { before, after } = neighbours(texts, unit, fits)
 
   return (
@@ -190,7 +188,7 @@ function matching(
 
 function keyed(alike: Element[], texts: string[], step: Step): number | undefined {
   const holders = alike.flatMap((child, at) => (keyOf(child) === step.key ? [at] : []))
-  const held = matching(texts, step, (at) => holders.includes(at))
+  const held = matching(texts, step, at => holders.includes(at))
 
   return step.sole
     ? (held ?? (holders.length === 1 ? holders[0] : undefined))
@@ -234,9 +232,9 @@ function nearest(
   to: number,
   fits: (at: number) => boolean,
 ): (found: number[]) => number | undefined {
-  return (found) =>
+  return found =>
     found
-      .filter((at) => at >= 0 && at < texts.length && fits(at))
+      .filter(at => at >= 0 && at < texts.length && fits(at))
       .sort((a, b) => Math.abs(a - to) - Math.abs(b - to))[0]
 }
 
@@ -248,12 +246,12 @@ function neighboured(texts: string[], at: number): Neighboured {
 function keyOf(element: Element): string {
   const link = !isUnit(element)
     ? null
-    : element.matches("a[href]")
+    : element.matches('a[href]')
       ? element
-      : element.querySelector("a[href]")
+      : element.querySelector('a[href]')
   const { kind, folder } = (element as HTMLElement).dataset ?? {}
 
-  return element.id || kind || folder || link?.getAttribute("href") || ""
+  return element.id || kind || folder || link?.getAttribute('href') || ''
 }
 
 function hasOwnText(parent: Element, child: Element): boolean {
@@ -271,12 +269,12 @@ function hasOwnText(parent: Element, child: Element): boolean {
 }
 
 function identityOf(element: Element): string | null {
-  const id = element.getAttribute("data-folio-id")
-  return id === null ? null : `${element.getAttribute("data-folio-source")}\0${id}`
+  const id = element.getAttribute('data-folio-id')
+  return id === null ? null : `${element.getAttribute('data-folio-source')}\0${id}`
 }
 
 function textOf(element: Element): string {
-  return (element.textContent ?? "").slice(0, TEXT)
+  return (element.textContent ?? '').slice(0, TEXT)
 }
 
 function distance(element: Element, line: number): number {
@@ -285,7 +283,7 @@ function distance(element: Element, line: number): number {
 }
 
 function linesOf(code: Element): string[] {
-  return (code.textContent ?? "").replace(/\n$/, "").split("\n")
+  return (code.textContent ?? '').replace(/\n$/, '').split('\n')
 }
 
 function lineAt(code: Element, line: number): number | undefined {
@@ -303,10 +301,7 @@ function lineAt(code: Element, line: number): number | undefined {
 }
 
 function lineTop(code: Element, at: number): number | undefined {
-  const starts = [
-    0,
-    ...[...(code.textContent ?? "").matchAll(/\n/g)].map((found) => found.index + 1),
-  ]
+  const starts = [0, ...[...(code.textContent ?? '').matchAll(/\n/g)].map(found => found.index + 1)]
 
   if (at >= starts.length) {
     return undefined

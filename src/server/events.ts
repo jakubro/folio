@@ -1,46 +1,49 @@
 /** Per-tab update sockets: each tab subscribes to what it shows and hears only when that changes. */
 
-import type http from "node:http"
-import path from "node:path"
-import type { Duplex } from "node:stream"
-import { type WebSocket, WebSocketServer } from "ws"
-import { componentsOf } from "./components.ts"
-import { type Data, urgently } from "./data.ts"
-import { confine, isDocument, isInside, lstatOf, renderable, subfolders } from "./files.ts"
-import { healthOf } from "./health.ts"
-import { isLocal, type Log } from "./http.ts"
-import { impactOf } from "./impact.ts"
-import type { Model } from "./model.ts"
-import { presenceOf } from "./presence.ts"
-import type { Seen } from "./reads.ts"
-import { relatedOf } from "./related.ts"
-import { savedOf } from "./saved.ts"
-import { shownChanges, shownHealth, shownNeeds, shownOf } from "./shown.ts"
-import { staleOf } from "./stale.ts"
+import type http from 'node:http'
+import path from 'node:path'
+import type { Duplex } from 'node:stream'
+import { type WebSocket, WebSocketServer } from 'ws'
+import { componentsOf } from './components.ts'
+import { type Data, urgently } from './data.ts'
+import { confine, isDocument, isInside, lstatOf, renderable, subfolders } from './files.ts'
+import { healthOf } from './health.ts'
+import { isLocal, type Log } from './http.ts'
+import { impactOf } from './impact.ts'
+import type { Model } from './model.ts'
+import { presenceOf } from './presence.ts'
+import type { Seen } from './reads.ts'
+import { relatedOf } from './related.ts'
+import { savedOf } from './saved.ts'
+import { sharedOf } from './shared.ts'
+import { shownChanges, shownHealth, shownNeeds, shownOf } from './shown.ts'
+import { staleOf } from './stale.ts'
 import {
+  changesFiles,
   fileVersion,
   folderState,
   linksState,
   pageState,
   readState,
+  revision,
   settledPage,
-} from "./versions.ts"
-import { WatchRegistry } from "./watch.ts"
+} from './versions.ts'
+import { WatchRegistry } from './watch.ts'
 
 type Kind =
-  | "page"
-  | "image"
-  | "folder"
-  | "links"
-  | "data"
-  | "embed"
-  | "component"
-  | "reads"
-  | "changes"
-  | "health"
-  | "needs"
-  | "stale"
-  | "related"
+  | 'page'
+  | 'image'
+  | 'folder'
+  | 'links'
+  | 'data'
+  | 'embed'
+  | 'component'
+  | 'reads'
+  | 'changes'
+  | 'health'
+  | 'needs'
+  | 'stale'
+  | 'related'
 
 /** What a tab shows, each item keyed by its URL path and mapped to the version the tab holds. */
 export interface Subscription {
@@ -64,6 +67,8 @@ export interface Subscription {
   /** The scripts of the components a page draws, keyed by name rather than path. */
   components?: Record<string, string | null>
   withData?: boolean
+  /** How many changes the tab had received when it sent this: later ones are still on their way. */
+  seen?: number
 }
 
 interface Item {
@@ -84,12 +89,13 @@ interface Item {
   again?: boolean
   /** Its last refresh failed, so a subscription naming it again works it out again. */
   failed?: boolean
+  seq?: number
 }
 
 interface State {
   version: string | null
   dirs: string[]
-  tables?: Item["tables"]
+  tables?: Item['tables']
   /** Where it reads, as written: a folder above one of these going or coming moves it too. */
   paths?: string[]
   moved?: string
@@ -100,24 +106,25 @@ interface Tab {
   socket: WebSocket
   items: Map<string, Item>
   pending: Set<string>
+  sent: number
   alive: boolean
   timer?: NodeJS.Timeout
 }
 
-const KINDS: Record<Exclude<keyof Subscription, "withData">, Kind> = {
-  page: "page",
-  images: "image",
-  folders: "folder",
-  links: "links",
-  reads: "reads",
-  changes: "changes",
-  health: "health",
-  needs: "needs",
-  stale: "stale",
-  related: "related",
-  data: "data",
-  embeds: "embed",
-  components: "component",
+const KINDS: Record<Exclude<keyof Subscription, 'withData' | 'seen'>, Kind> = {
+  page: 'page',
+  images: 'image',
+  folders: 'folder',
+  links: 'links',
+  reads: 'reads',
+  changes: 'changes',
+  health: 'health',
+  needs: 'needs',
+  stale: 'stale',
+  related: 'related',
+  data: 'data',
+  embeds: 'embed',
+  components: 'component',
 }
 const DEBOUNCE_MS = 50
 const MAX_MESSAGE = 1 << 20
@@ -154,15 +161,15 @@ export class Hub {
   follow(model: Model): void {
     this.#model = model
     model.listen(() =>
-      this.#refreshKinds(["links", "reads", "changes", "health", "needs", "stale"], true),
+      this.#refreshKinds(['links', 'reads', 'changes', 'health', 'needs', 'stale'], true),
     )
-    model.reads.listen(() => this.#refreshKinds(["reads", "changes", "needs", "stale"]))
+    model.reads.listen(() => this.#refreshKinds(['reads', 'changes', 'needs', 'stale']))
     // An item worked out between a change and the model hearing it read the walk before the change.
-    model.listenFolders((dir) => this.#touched(dir))
-    relatedOf(model).listen(() => this.#refreshKinds(["related"]))
-    presenceOf(model).listen((paused) => {
+    model.listenFolders(dir => this.#touched(dir))
+    relatedOf(model).listen(() => this.#refreshKinds(['related']))
+    presenceOf(model).listen(paused => {
       for (const tab of this.#tabs) {
-        this.#emit(tab, { type: "sharing", paused })
+        this.#emit(tab, { type: 'sharing', paused })
       }
     })
   }
@@ -172,13 +179,13 @@ export class Hub {
     this.#data = data
 
     if (this.#model) {
-      healthOf(this.#model, data).listen(() => this.#refreshKinds(["health", "needs"]))
-      shownOf(this.#model).listen((part) =>
+      healthOf(this.#model, data).listen(() => this.#refreshKinds(['health', 'needs']))
+      shownOf(this.#model).listen(part =>
         this.#refreshKinds([
-          part === "health" ? "health" : part === "changes" ? "changes" : "needs",
+          part === 'health' ? 'health' : part === 'changes' ? 'changes' : 'needs',
         ]),
       )
-      savedOf(this.#model, data).listenWrites((file) => this.#written(path.dirname(file)))
+      savedOf(this.#model, data).listenWrites(file => this.#written(path.dirname(file)))
     }
   }
 
@@ -195,9 +202,9 @@ export class Hub {
       for (const [key, item] of tab.items) {
         if (
           kinds.includes(item.kind) ||
-          item.version?.endsWith("-partial") ||
+          item.version?.endsWith('-partial') ||
           moved(item) ||
-          (documents && item.kind === "page" && item.version === null)
+          (documents && item.kind === 'page' && item.version === null)
         ) {
           tab.pending.add(key)
         }
@@ -208,22 +215,20 @@ export class Hub {
   }
 
   attach(server: http.Server): void {
-    server.on("upgrade", (request: http.IncomingMessage, socket: Duplex, head: Buffer) => {
-      const query = new URL(request.url ?? "/", "http://localhost").searchParams
+    server.on('upgrade', (request: http.IncomingMessage, socket: Duplex, head: Buffer) => {
+      const query = new URL(request.url ?? '/', 'http://localhost').searchParams
 
       // Any web page can open a WebSocket to localhost; only Folio's own pages may open this one.
       if (
-        !query.has("events") ||
-        !isLocal(request.headers.host) ||
-        !isLocal(request.headers.origin)
+        !(query.has('events') && isLocal(request.headers.host) && isLocal(request.headers.origin))
       ) {
-        this.#log(`GET ${request.url} 403`, "warning")
-        socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+        this.#log(`GET ${request.url} 403`, 'warning')
+        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
         return
       }
 
-      this.#server.handleUpgrade(request, socket, head, (ws) => {
-        this.#log(`GET ${request.url} 101`, "request")
+      this.#server.handleUpgrade(request, socket, head, ws => {
+        this.#log(`GET ${request.url} 101`, 'request')
         this.#open(ws)
       })
     })
@@ -235,20 +240,21 @@ export class Hub {
       socket,
       items: new Map(),
       pending: new Set(),
+      sent: 0,
       alive: true,
     }
 
     this.#tabs.add(tab)
-    socket.on("pong", () => {
+    socket.on('pong', () => {
       tab.alive = true
     })
-    socket.on("message", (data) => this.#message(tab, String(data)))
-    socket.on("close", () => this.#close(tab))
-    socket.on("error", () => socket.terminate())
-    this.#emit(tab, { type: "hello", build: this.#build })
+    socket.on('message', data => this.#message(tab, String(data)))
+    socket.on('close', () => this.#close(tab))
+    socket.on('error', () => socket.terminate())
+    this.#emit(tab, { type: 'hello', build: this.#build })
 
     if (this.#model) {
-      this.#emit(tab, { type: "sharing", paused: presenceOf(this.#model).paused })
+      this.#emit(tab, { type: 'sharing', paused: presenceOf(this.#model).paused })
     }
   }
 
@@ -271,22 +277,22 @@ export class Hub {
     try {
       message = JSON.parse(data)
     } catch {
-      tab.socket.close(1003, "Bad subscription")
+      tab.socket.close(1003, 'Bad subscription')
       return
     }
 
-    if (message.type === "subscribe") {
+    if (message.type === 'subscribe') {
       this.#replace(tab, message)
-    } else if (message.type === "read") {
+    } else if (message.type === 'read') {
       const { blocks, page } = message as { blocks?: unknown; page?: unknown }
       this.#read(blocks, page)
-    } else if (message.type === "digested") {
+    } else if (message.type === 'digested') {
       const { to } = message as { to?: unknown }
 
-      if (typeof to === "number" && Number.isFinite(to)) {
+      if (typeof to === 'number' && Number.isFinite(to)) {
         void this.#model?.history.markDigest(to)
       }
-    } else if (message.type === "presence" && this.#model) {
+    } else if (message.type === 'presence' && this.#model) {
       const {
         page,
         source,
@@ -301,37 +307,37 @@ export class Hub {
         tab?: unknown
       }
 
-      if (typeof page === "string") {
+      if (typeof page === 'string') {
         this.#opened(
-          typeof from === "string" ? from : `#${tab.id}`,
-          `/${page}${typeof view === "string" ? `?${view}` : ""}`,
+          typeof from === 'string' ? from : `#${tab.id}`,
+          `/${page}${typeof view === 'string' ? `?${view}` : ''}`,
         )
       }
 
       presenceOf(this.#model).look(
         tab.id,
-        typeof page === "string"
+        typeof page === 'string'
           ? {
               page,
-              ...(typeof source === "string" &&
-                typeof id === "string" && { block: { source, id } }),
+              ...(typeof source === 'string' &&
+                typeof id === 'string' && { block: { source, id } }),
               at: new Date().toISOString(),
             }
           : undefined,
       )
-    } else if (message.type === "share" && this.#model) {
+    } else if (message.type === 'share' && this.#model) {
       const { paused } = message as { paused?: unknown }
 
-      if (typeof paused === "boolean") {
+      if (typeof paused === 'boolean') {
         presenceOf(this.#model).pause(paused)
       }
-    } else if (message.type === "forget") {
+    } else if (message.type === 'forget') {
       const { source, ids } = message as { source?: unknown; ids?: unknown }
 
-      if (typeof source === "string" && Array.isArray(ids)) {
+      if (typeof source === 'string' && Array.isArray(ids)) {
         void this.#model?.reads.forget(
           source,
-          ids.filter((id) => typeof id === "string"),
+          ids.filter(id => typeof id === 'string'),
         )
       }
     }
@@ -341,7 +347,7 @@ export class Hub {
     if (this.#shown.get(tab) !== address) {
       this.#shown.delete(tab)
       this.#shown.set(tab, address)
-      this.#log(`opened ${address}`, "opened")
+      this.#log(`opened ${address}`, 'opened')
 
       if (this.#shown.size > REMEMBERED_TABS) {
         this.#shown.delete(this.#shown.keys().next().value as string)
@@ -353,22 +359,22 @@ export class Hub {
     const reads = this.#model?.reads
     const bySource = new Map<string, Seen[]>()
 
-    if (!reads || !Array.isArray(blocks)) {
+    if (!(reads && Array.isArray(blocks))) {
       return
     }
 
     for (const block of blocks.slice(0, MAX_READ)) {
       const { source, id, version, embeds, parts, gone } = (block ?? {}) as Record<string, unknown>
 
-      if (typeof source === "string" && typeof id === "string" && typeof version === "string") {
+      if (typeof source === 'string' && typeof id === 'string' && typeof version === 'string') {
         const seen: Seen = {
           id,
           version,
           ...(isVersions(embeds) && { embeds }),
           ...(Array.isArray(parts) && {
-            parts: parts.filter((at) => Number.isInteger(at) && at >= 0),
+            parts: parts.filter(at => Number.isInteger(at) && at >= 0),
           }),
-          ...(Array.isArray(gone) && { gone: gone.filter((key) => typeof key === "string") }),
+          ...(Array.isArray(gone) && { gone: gone.filter(key => typeof key === 'string') }),
         }
         bySource.set(source, [...(bySource.get(source) ?? []), seen])
       }
@@ -378,7 +384,7 @@ export class Hub {
       const at = Date.now()
 
       reads
-        .read(source, seen, at, typeof page === "string" ? page : undefined)
+        .read(source, seen, at, typeof page === 'string' ? page : undefined)
         .then(async () => {
           if (this.#model && this.#data) {
             const impact = impactOf(this.#model, this.#data)
@@ -399,7 +405,7 @@ export class Hub {
 
       tab.alive = false
       tab.socket.ping()
-      this.#emit(tab, { type: "ping" })
+      this.#emit(tab, { type: 'ping' })
     }
   }
 
@@ -416,10 +422,18 @@ export class Hub {
       for (const [urlPath, version] of Object.entries(subscription[field] ?? {})) {
         const key = `${kind}:${urlPath}`
         const held = previous.get(key)
-        const withData = kind === "folder" && subscription.withData === true
+        const withData = kind === 'folder' && subscription.withData === true
 
-        // Named again at the version last sent, it is current: its watches and any refresh under way carry on.
-        if (held && !held.failed && held.version === version && held.withData === withData) {
+        // Named at the version last sent, or before the tab received it, it is current: not resent.
+        const onItsWay =
+          held?.seq !== undefined && held.seq > (subscription.seen ?? Number.POSITIVE_INFINITY)
+
+        if (
+          held &&
+          !held.failed &&
+          (held.version === version || onItsWay) &&
+          held.withData === withData
+        ) {
           previous.delete(key)
           tab.items.set(key, held)
           continue
@@ -481,6 +495,10 @@ export class Hub {
   #heard(dir: string): void {
     this.#data?.heard(dir)
 
+    if (this.#model) {
+      sharedOf(this.#model).moved()
+    }
+
     if (this.#model && this.#data) {
       healthOf(this.#model, this.#data).heard(dir)
     }
@@ -517,16 +535,16 @@ export class Hub {
 
   /** A turn per item, not a microtask: its change goes out in a promise reaction, first. */
   async #refreshInTurn(tab: Tab, keys: string[]): Promise<void> {
-    const shown = (key: string) => key.startsWith("page:") || key.startsWith("data:")
+    const shown = (key: string) => key.startsWith('page:') || key.startsWith('data:')
 
-    for (const key of [...keys.filter(shown), ...keys.filter((key) => !shown(key))]) {
+    for (const key of [...keys.filter(shown), ...keys.filter(key => !shown(key))]) {
       const item = tab.items.get(key)
 
       if (item && this.#tabs.has(tab)) {
         this.#refresh(tab, item)
       }
 
-      await new Promise((resolve) => setImmediate(resolve))
+      await new Promise(resolve => setImmediate(resolve))
     }
   }
 
@@ -541,7 +559,7 @@ export class Hub {
     item.running = true
 
     this.#state(item)
-      .then((landed) => {
+      .then(landed => {
         item.failed = false
 
         if (refresh === item.refreshes && this.#tabs.has(tab)) {
@@ -580,14 +598,16 @@ export class Hub {
     if (version !== item.version || moved !== item.moved) {
       item.version = version
       item.moved = moved
+      item.seq = ++tab.sent
       this.#emit(tab, {
-        type: "change",
+        type: 'change',
         kind: item.kind,
         path: item.urlPath,
         version,
+        revision: revision(),
         ...(moved && { moved }),
       })
-      this.#log(`update ${item.kind} /${item.urlPath} -> tab ${tab.id}`, "update")
+      this.#log(`update ${item.kind} /${item.urlPath} -> tab ${tab.id}`, 'update')
     }
   }
 
@@ -595,53 +615,44 @@ export class Hub {
     const root = this.#root
     const lexicalDir = path.dirname(path.join(root, item.urlPath))
 
-    if (item.kind === "related") {
-      return {
-        version: this.#model ? relatedOf(this.#model).version(item.urlPath) : null,
-        dirs: [],
-      }
-    }
+    // Related lists and links are refused for a path that is no document, so a tab hears of none.
+    if (item.kind === 'related' || item.kind === 'links') {
+      const model = this.#model
+      const page = model && renderable(root, item.urlPath)
 
-    if (item.kind === "links") {
-      const page = this.#model && renderable(root, item.urlPath)
-      const blocks =
-        page && isDocument(page.kind) ? pageState(root, page.file, this.#model).blocks : []
+      if (!(model && page && isDocument(page.kind))) {
+        return { version: null, dirs: [] }
+      }
+
       return {
-        version: this.#model ? linksState(this.#model, item.urlPath, blocks).version : null,
+        version:
+          item.kind === 'related'
+            ? relatedOf(model).version(item.urlPath)
+            : linksState(model, item.urlPath, pageState(root, page.file, model).blocks).version,
         dirs: [],
       }
     }
 
     // The list changes with the data a read embed shows, so the folders of that data are watched.
-    if (item.kind === "changes") {
+    if (item.kind === 'changes') {
       const model = this.#model
       const data = this.#data
 
-      if (!model || !data) {
+      if (!(model && data)) {
         return { version: null, dirs: [] }
       }
 
       const { version } = await shownChanges(model, data)
-      const files = await Promise.all(
-        model.reads.embedKeys().map(async (key) => {
-          const [from, reference] = key.split("\n")
-          const document = renderable(root, from)
-          return document && isDocument(document.kind) && reference !== undefined
-            ? (await data.reads(document.file, reference)).files
-            : []
-        }),
-      )
+      const files = await changesFiles(model, data)
 
       return {
         version,
-        dirs: [
-          ...new Set(files.flat().map((file) => watchable(root, path.dirname(file), this.#model))),
-        ],
+        dirs: [...new Set(files.map(file => watchable(root, path.dirname(file), this.#model)))],
       }
     }
 
-    if (item.kind === "health") {
-      if (!this.#model || !this.#data) {
+    if (item.kind === 'health') {
+      if (!(this.#model && this.#data)) {
         return { version: null, dirs: [] }
       }
 
@@ -652,36 +663,36 @@ export class Hub {
       const { dirs } = health
 
       // Worked out again only when health reaches other folders or the model watches others.
-      const reached = dirs.join("\0")
+      const reached = dirs.join('\0')
 
       if (this.#unwatched?.dirs !== reached || this.#unwatched.watches !== model.watchesVersion) {
-        const unwatched = dirs.filter((dir) => !model.watches(dir))
+        const unwatched = dirs.filter(dir => !model.watches(dir))
         this.#unwatched = {
           dirs: reached,
           watches: model.watchesVersion,
-          found: [...new Set(unwatched.map((dir) => watchable(root, dir)))],
+          found: [...new Set(unwatched.map(dir => watchable(root, dir)))],
         }
       }
 
       return { version, dirs: this.#unwatched.found }
     }
 
-    if (item.kind === "needs" || item.kind === "stale") {
-      if (!this.#model || !this.#data) {
+    if (item.kind === 'needs' || item.kind === 'stale') {
+      if (!(this.#model && this.#data)) {
         return { version: null, dirs: [] }
       }
 
-      const { version, watched } = await (item.kind === "needs" ? shownNeeds : staleOf)(
+      const { version, watched } = await (item.kind === 'needs' ? shownNeeds : staleOf)(
         this.#model,
         this.#data,
       )
-      return { version, dirs: [...new Set(watched.map((dir) => watchable(root, dir)))] }
+      return { version, dirs: [...new Set(watched.map(dir => watchable(root, dir)))] }
     }
 
-    if (item.kind === "reads") {
+    if (item.kind === 'reads') {
       const page = this.#model && renderable(root, item.urlPath)
 
-      if (!this.#model || !page || !isDocument(page.kind)) {
+      if (!(this.#model && page && isDocument(page.kind))) {
         return { version: null, dirs: [] }
       }
 
@@ -691,23 +702,23 @@ export class Hub {
       return { version: state.version, dirs: [] }
     }
 
-    if (item.kind === "embed") {
+    if (item.kind === 'embed') {
       return this.#embedState(item.urlPath)
     }
 
-    if (item.kind === "component") {
+    if (item.kind === 'component') {
       const components = this.#model && componentsOf(this.#model)
       const watched = components?.watched(item.urlPath) ?? []
       return {
         version: components?.version(item.urlPath) ?? null,
-        dirs: [...new Set(watched.map((dir) => watchable(root, dir)))],
+        dirs: [...new Set(watched.map(dir => watchable(root, dir)))],
         paths: components?.through(item.urlPath) ?? [],
       }
     }
 
     // A folder lists a subfolder only while it holds something renderable, so its subfolders are watched too.
     // The first file saved into a new subfolder then shows in the listing.
-    if (item.kind === "folder") {
+    if (item.kind === 'folder') {
       const dir = confine(root, item.urlPath)
       const dirs = dir
         ? [dir, ...subfolders(dir)]
@@ -720,18 +731,18 @@ export class Hub {
     }
 
     const target = renderable(root, item.urlPath)
-    const fits = item.kind === "page" ? isDocument(target?.kind) : target?.kind === item.kind
+    const fits = item.kind === 'page' ? isDocument(target?.kind) : target?.kind === item.kind
 
-    if (!target || !fits) {
+    if (!(target && fits)) {
       return {
         version: null,
         dirs: [watchable(root, lexicalDir)],
         paths: [lexicalDir],
-        moved: item.kind === "page" ? this.#model?.movedTo(item.urlPath) : undefined,
+        moved: item.kind === 'page' ? this.#model?.movedTo(item.urlPath) : undefined,
       }
     }
 
-    if (item.kind === "image" || item.kind === "data") {
+    if (item.kind === 'image' || item.kind === 'data') {
       return {
         version: fileVersion(target.file) ?? null,
         dirs: [path.dirname(target.file)],
@@ -744,13 +755,13 @@ export class Hub {
     const { page } = settled instanceof Promise ? await settled : settled
     const dirs = new Set([
       lexicalDir,
-      ...page.files.map((file) => path.dirname(file)),
+      ...page.files.map(file => path.dirname(file)),
       ...linkHolders(root, lexicalDir),
     ])
     return {
       version: page.version,
-      dirs: [...dirs].map((dir) => watchable(root, dir, this.#model)),
-      paths: [...dirs, ...page.through.map((file) => path.dirname(file))],
+      dirs: [...dirs].map(dir => watchable(root, dir, this.#model)),
+      paths: [...dirs, ...page.through.map(file => path.dirname(file))],
     }
   }
 
@@ -758,10 +769,10 @@ export class Hub {
   async #embedState(key: string): Promise<State> {
     const root = this.#root
     const data = this.#data
-    const [from, reference] = key.split("\n")
+    const [from, reference] = key.split('\n')
     const document = renderable(root, from)
 
-    if (!document || !isDocument(document.kind) || reference === undefined || !data) {
+    if (!(document && isDocument(document.kind)) || reference === undefined || !data) {
       return { version: null, dirs: [watchable(root, path.dirname(path.join(root, from)))] }
     }
 
@@ -774,11 +785,11 @@ export class Hub {
       dirs: matched = [],
     } = await urgently(() => data.reads(document.file, reference))
     const dirs = new Set([
-      ...files.map((file) => watchable(root, path.dirname(file), this.#model)),
-      ...matched.map((dir) => watchable(root, dir, this.#model)),
+      ...files.map(file => watchable(root, path.dirname(file), this.#model)),
+      ...matched.map(dir => watchable(root, dir, this.#model)),
       ...(missing && isInside(root, missing) ? [watchable(root, path.dirname(missing))] : []),
       // One of the document's own queries moves with the document's text, as nothing else it reads does.
-      ...((files.length === 0 && !missing) || reference.startsWith("#")
+      ...((files.length === 0 && !missing) || reference.startsWith('#')
         ? [watchable(root, path.dirname(document.file))]
         : []),
     ])
@@ -788,7 +799,7 @@ export class Hub {
       dirs: [...dirs],
       paths: [
         path.dirname(document.file),
-        ...[...files, ...(written ?? []), ...(missing ? [missing] : [])].map((file) =>
+        ...[...files, ...(written ?? []), ...(missing ? [missing] : [])].map(file =>
           path.dirname(file),
         ),
       ],
@@ -816,8 +827,8 @@ export class Hub {
 function isVersions(value: unknown): value is Record<string, string> {
   return (
     value !== null &&
-    typeof value === "object" &&
-    Object.values(value).every((version) => typeof version === "string")
+    typeof value === 'object' &&
+    Object.values(value).every(version => typeof version === 'string')
   )
 }
 
@@ -854,7 +865,7 @@ function foldersAbove(root: string, dirs: string[]): string[] {
 }
 
 function watchedBy(item: Item): string[] {
-  return [...item.dirs, ...item.above.map((dir) => path.dirname(dir))]
+  return [...item.dirs, ...item.above.map(dir => path.dirname(dir))]
 }
 
 /** The folder holding each link on the way to a folder: pointing a link elsewhere is heard there. */

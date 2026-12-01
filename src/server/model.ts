@@ -1,13 +1,13 @@
 /** The folder model: every document as its blocks, kept current by watching the folder, stored outside it. */
 
-import { createHash } from "node:crypto"
-import fs from "node:fs"
-import os from "node:os"
-import path from "node:path"
-import GithubSlugger from "github-slugger"
-import { type Block, titleOf, versionOf } from "./blocks.ts"
-import { DECLARATION } from "./conventions.ts"
-import { guarded } from "./failures.ts"
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import GithubSlugger from 'github-slugger'
+import { type Block, titleOf, versionOf } from './blocks.ts'
+import { DECLARATION } from './conventions.ts'
+import { guarded } from './failures.ts'
 import {
   isDocument,
   isPruned,
@@ -17,18 +17,18 @@ import {
   renderableFiles,
   statOf,
   subfolders,
-} from "./files.ts"
-import { History } from "./history.ts"
-import type { Log } from "./http.ts"
-import type { Instance } from "./includes.ts"
-import { type Indexer, IndexerDown } from "./indexer.ts"
-import { Reads } from "./reads.ts"
-import { storeFailed, storeWrote } from "./store.ts"
-import { readTime, writers } from "./writers.ts"
+} from './files.ts'
+import { History } from './history.ts'
+import type { Log } from './http.ts'
+import type { Instance } from './includes.ts'
+import { type Indexer, IndexerDown } from './indexer.ts'
+import { Reads } from './reads.ts'
+import { storeFailed, storeWrote } from './store.ts'
+import { readTime, writers } from './writers.ts'
 
 interface Document {
   path: string
-  kind: "markdown" | "mermaid"
+  kind: 'markdown' | 'mermaid'
   hash: string
   blocks: Block[]
   /** When each block that has gone went, by id; the latest few hundred. */
@@ -74,8 +74,8 @@ const MOVE_MS = 10_000
 /** Name the folder that keeps a served folder's model, under the user's state directory. */
 export function modelStore(root: string, env: NodeJS.ProcessEnv = process.env): string {
   const xdg = env.XDG_STATE_HOME
-  const state = xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), ".local", "state")
-  return path.join(state, "folio", hash(root))
+  const state = xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), '.local', 'state')
+  return path.join(state, 'folio', hash(root))
 }
 
 export class Model {
@@ -110,14 +110,13 @@ export class Model {
   /** The version of each document its last parse failed on, so that text is not parsed again. */
   readonly #failed = new Map<string, string>()
   readonly #parsing = new Map<string, Promise<void>>()
-  readonly #unindexed = new Map<string, Document["kind"]>()
+  readonly #unindexed = new Map<string, Document['kind']>()
   readonly #byHash = new Map<string, Set<string>>()
   readonly #removed = new Map<string, { document: Document; at: number }>()
   #forgetting: NodeJS.Timeout | undefined
   #kept = new Map<string, Document>()
   #unreached: Map<string, Document> | undefined
-  readonly #moves = new Map<string, { to: string; at: number }>()
-  readonly #madeAt = new Map<string, number>()
+  readonly #moves = new Map<string, string>()
   readonly #retryMs: number
   #downUntil = 0
   #timer: NodeJS.Timeout | undefined
@@ -135,15 +134,15 @@ export class Model {
     this.root = root
     this.store = store
     this.reads = guarded(
-      "read record",
+      'read record',
       new Reads(
         store,
-        (urlPath) => this.#documents.get(urlPath)?.blocks,
+        urlPath => this.#documents.get(urlPath)?.blocks,
         log,
         (urlPath, id) => this.#documents.get(urlPath)?.gone?.[id],
       ),
     )
-    this.history = guarded("history", new History(root, store, log, indexer.beside))
+    this.history = guarded('history', new History(root, store, log, indexer.beside))
   }
 
   /** Index the whole folder, reusing what the store holds for files unchanged since, then follow it. */
@@ -152,7 +151,7 @@ export class Model {
       const started = Date.now()
       const stored = await this.#load()
       await this.reads.load()
-      this.#kept = new Map([...stored.values()].map((document) => [document.hash, document]))
+      this.#kept = new Map([...stored.values()].map(document => [document.hash, document]))
       this.#unreached = stored.size > 0 ? stored : undefined
       await this.#scan(this.#root, stored)
       this.#kept.clear()
@@ -166,7 +165,7 @@ export class Model {
       this.#notify()
       this.#sweep()
       const seconds = ((Date.now() - started) / 1000).toFixed(1)
-      this.log(`read ${this.#documents.size} documents in ${seconds} s`, "info")
+      this.log(`read ${this.#documents.size} documents in ${seconds} s`, 'info')
     })
   }
 
@@ -197,7 +196,7 @@ export class Model {
     const blocks = document?.blocks
     const kind = document?.kind
 
-    if (!blocks || !isDocument(kind)) {
+    if (!(blocks && isDocument(kind))) {
       return undefined
     }
 
@@ -215,9 +214,9 @@ export class Model {
 
   /** Parse a document of a dot-folder or `node_modules` now, never into the model; `apart` then answers it. */
   async readApart(urlPath: string): Promise<void> {
-    const target = urlPath.split("/").some(isPruned) ? renderable(this.#root, urlPath) : undefined
+    const target = urlPath.split('/').some(isPruned) ? renderable(this.#root, urlPath) : undefined
 
-    if (!target || !isDocument(target.kind)) {
+    if (!(target && isDocument(target.kind))) {
       this.#apart.delete(urlPath)
       return
     }
@@ -251,7 +250,7 @@ export class Model {
 
   /** The other documents linking to a document. */
   linkedFrom(urlPath: string): string[] {
-    return [...(this.#incoming.get(urlPath) ?? [])].filter((source) => source !== urlPath)
+    return [...(this.#incoming.get(urlPath) ?? [])].filter(source => source !== urlPath)
   }
 
   /** Place the blocks of every file an expansion read onto its page; partial while some still parse. */
@@ -262,7 +261,7 @@ export class Model {
     for (const { file, text, first, last, starts, ends } of instances) {
       const source = this.#urlPath(file)
       const kind = renderable(this.#root, source)?.kind
-      const found = kind === "markdown" || kind === "mermaid" ? this.blocksReady(file, text) : []
+      const found = kind === 'markdown' || kind === 'mermaid' ? this.blocksReady(file, text) : []
 
       partial ||= !found
 
@@ -338,7 +337,7 @@ export class Model {
     }
 
     // An empty text may be a rewrite caught midway, so only indexing, which waits writes out, records one.
-    if (text === "") {
+    if (text === '') {
       return []
     }
 
@@ -356,28 +355,10 @@ export class Model {
     return held?.hash === hash(text) ? held.blocks : undefined
   }
 
-  /** Where a document seen moving since Folio started is held now, after every later move. */
+  /** Where a document seen moving since Folio started went, if a document is held there now. */
   movedTo(urlPath: string): string | undefined {
-    const first = this.#moves.get(urlPath)
-
-    // A document made at the address since then is another's; each later step is a move made after arriving.
-    if (!first || first.at <= (this.#madeAt.get(urlPath) ?? Number.NEGATIVE_INFINITY)) {
-      return undefined
-    }
-
-    const passed = new Set([urlPath])
-    let step = first
-
-    for (let next = this.#moves.get(step.to); next !== undefined; next = this.#moves.get(step.to)) {
-      if (next.at < step.at || passed.has(step.to)) {
-        break
-      }
-
-      passed.add(step.to)
-      step = next
-    }
-
-    return this.#documents.has(step.to) ? step.to : undefined
+    const to = this.#moves.get(urlPath)
+    return to !== undefined && this.#documents.has(to) ? to : undefined
   }
 
   /** Read a document's folder again now, for a change landing where no watch of the model hears it. */
@@ -424,7 +405,7 @@ export class Model {
   async settled(): Promise<void> {
     // A change already reported is heard at the loop's next poll, which only a second turn reaches.
     for (let turn = 0; turn < 2; turn++) {
-      await new Promise((resolve) => setImmediate(resolve))
+      await new Promise(resolve => setImmediate(resolve))
     }
     await (this.#timer ? this.#gathering : this.#work)
   }
@@ -441,11 +422,11 @@ export class Model {
 
   /** How far the model has got, counting the documents under one folder. */
   status(folder: string): object {
-    const prefix = folder ? `${folder.replace(/\/$/, "")}/` : ""
+    const prefix = folder ? `${folder.replace(/\/$/, '')}/` : ''
 
     return {
       ready: this.#ready,
-      documents: [...this.#documents.keys()].filter((key) => key.startsWith(prefix)).length,
+      documents: [...this.#documents.keys()].filter(key => key.startsWith(prefix)).length,
       folders: this.#watches.size,
       store: this.#store,
     }
@@ -532,8 +513,8 @@ export class Model {
 
     return [
       ...forgotten,
-      ...[...this.#watches.keys()].filter((watched) =>
-        replaced.some((sub) => watched === sub || watched.startsWith(sub + path.sep)),
+      ...[...this.#watches.keys()].filter(watched =>
+        replaced.some(sub => watched === sub || watched.startsWith(sub + path.sep)),
       ),
     ]
   }
@@ -561,7 +542,7 @@ export class Model {
   }
 
   /** Read inside the document's turn, so a page's parse of newer text never runs between read and put. */
-  #index(urlPath: string, kind: Document["kind"], previous?: Document): Promise<void> {
+  #index(urlPath: string, kind: Document['kind'], previous?: Document): Promise<void> {
     return this.#serially(urlPath, async () => {
       const read = await writers.settled(path.join(this.#root, urlPath))
 
@@ -619,11 +600,11 @@ export class Model {
    * A page asks for the text it was served, which the folder's watch may not have reached yet; a
    * document not indexed yet this run starts from what the store kept, so its ids match the store's.
    */
-  #blocksFor(urlPath: string, kind: Document["kind"], text: string): Promise<Block[]> {
+  #blocksFor(urlPath: string, kind: Document['kind'], text: string): Promise<Block[]> {
     const version = hash(text)
 
     return this.#serially(urlPath, async () => {
-      const apart = urlPath.split("/").some(isPruned)
+      const apart = urlPath.split('/').some(isPruned)
       const held = this.#documents.get(urlPath)
       // A moved document asked for before its new place is indexed keeps its ids; indexing moves the rest.
       const known =
@@ -679,7 +660,7 @@ export class Model {
    * A text that failed stays failed until it changes; a downed worker may come back, so that file is
    * indexed again after a pause.
    */
-  #failedIndex(urlPath: string, kind: Document["kind"], version: string, error: Error): void {
+  #failedIndex(urlPath: string, kind: Document['kind'], version: string, error: Error): void {
     if (!(error instanceof IndexerDown)) {
       this.#failed.set(urlPath, version)
       return
@@ -701,7 +682,7 @@ export class Model {
 
   #prepare(urlPath: string, text: string, version: string): void {
     const key = `${urlPath}\0${version}`
-    const kind = renderable(this.#root, urlPath)?.kind === "mermaid" ? "mermaid" : "markdown"
+    const kind = renderable(this.#root, urlPath)?.kind === 'mermaid' ? 'mermaid' : 'markdown'
 
     if (this.#preparing.has(key) || Date.now() < this.#downUntil) {
       return
@@ -710,7 +691,7 @@ export class Model {
     this.#preparing.add(key)
     this.#blocksFor(urlPath, kind, text)
       .then(
-        (blocks) => {
+        blocks => {
           if (this.#documents.get(urlPath)?.hash !== version) {
             this.#prepared.set(urlPath, { hash: version, blocks })
           }
@@ -736,8 +717,8 @@ export class Model {
 
   async #stored(urlPath: string): Promise<Document | undefined> {
     this.#marker ??= readJson<{ format: number; root: string }>(
-      path.join(this.#store, "folder.json"),
-    ).then((held) => held?.root === this.#root)
+      path.join(this.#store, 'folder.json'),
+    ).then(held => held?.root === this.#root)
 
     return (await this.#marker) ? current(await readJson<Stored>(this.#file(urlPath))) : undefined
   }
@@ -745,8 +726,8 @@ export class Model {
   /** A block keeps the time it took its current text; one new or changed takes the file's time. */
   #dated(document: Document, previous: Document | undefined): Document {
     const at = mtimeOf(path.join(this.#root, document.path))
-    const before = new Map(previous?.blocks.map((block) => [block.id, block]))
-    const kept = new Set(document.blocks.map((block) => block.id))
+    const before = new Map(previous?.blocks.map(block => [block.id, block]))
+    const kept = new Set(document.blocks.map(block => block.id))
     const gone = { ...previous?.gone }
 
     for (const block of document.blocks) {
@@ -781,10 +762,6 @@ export class Model {
   }
 
   #put(document: Document): void {
-    if (this.#moves.has(document.path)) {
-      this.#madeAt.set(document.path, Date.now())
-    }
-
     this.#drop(document.path)
     this.#prepared.delete(document.path)
     this.#documents.set(document.path, document)
@@ -795,8 +772,8 @@ export class Model {
       (this.#byHash.get(document.hash) ?? new Set()).add(document.path),
     )
     const targets = new Set(
-      document.blocks.flatMap((block) =>
-        (block.links ?? []).flatMap((link) => linkTarget(document.path, link.url)?.path ?? []),
+      document.blocks.flatMap(block =>
+        (block.links ?? []).flatMap(link => linkTarget(document.path, link.url)?.path ?? []),
       ),
     )
     this.#outgoing.set(document.path, targets)
@@ -848,7 +825,7 @@ export class Model {
     for (const { id, source } of page) {
       const held =
         this.#documents.get(source) ?? this.#apart.get(source) ?? this.#prepared.get(source)
-      const block = held?.blocks.find((found) => found.id === id)
+      const block = held?.blocks.find(found => found.id === id)
 
       if (block) {
         parts.set(`^${id}`, excerpt(block.title ?? block.text))
@@ -913,8 +890,7 @@ export class Model {
     await this.reads.rename(moved.path, to)
     await this.history.rename(moved.path, to)
     this.#moves.delete(moved.path)
-    this.#moves.set(moved.path, { to, at: Date.now() })
-    this.#madeAt.delete(moved.path)
+    this.#moves.set(moved.path, to)
 
     for (const old of this.#moves.keys()) {
       if (this.#moves.size <= MOVES_KEPT) {
@@ -922,7 +898,6 @@ export class Model {
       }
 
       this.#moves.delete(old)
-      this.#madeAt.delete(old)
     }
   }
 
@@ -970,7 +945,7 @@ export class Model {
 
   /** A save is kept from the moment Folio first knew the document; the first walk knows them all. */
   #saved(urlPath: string, text: string, known: Document | undefined, at: number): void {
-    if (known ? known.hash !== "" : this.#ready) {
+    if (known ? known.hash !== '' : this.#ready) {
       void this.history.saved(
         urlPath,
         text,
@@ -993,7 +968,7 @@ export class Model {
 
         this.#heard(dir)
       })
-      watcher.on("error", () => {
+      watcher.on('error', () => {
         watcher.close()
         this.#watches.delete(dir)
         this.#watchesMoved++
@@ -1002,7 +977,7 @@ export class Model {
       this.#identities.set(dir, identityOf(dir))
       this.#watchesMoved++
     } catch (error) {
-      this.log(`model: cannot watch ${dir}: ${(error as NodeJS.ErrnoException).code}`, "warning")
+      this.log(`model: cannot watch ${dir}: ${(error as NodeJS.ErrnoException).code}`, 'warning')
     }
   }
 
@@ -1015,7 +990,7 @@ export class Model {
     }
 
     let taken = () => {}
-    this.#gathering = new Promise((resolve) => {
+    this.#gathering = new Promise(resolve => {
       taken = resolve
     })
     this.#timer = setTimeout(() => {
@@ -1039,19 +1014,19 @@ export class Model {
   }
 
   #urlPath(file: string): string {
-    return path.relative(this.#root, file).split(path.sep).join("/")
+    return path.relative(this.#root, file).split(path.sep).join('/')
   }
 
   async #load(): Promise<Map<string, Document>> {
-    const documents = path.join(this.#store, "documents")
-    const marker = path.join(this.#store, "folder.json")
+    const documents = path.join(this.#store, 'documents')
+    const marker = path.join(this.#store, 'folder.json')
     const found = new Map<string, Document>()
     const held = await readJson<{ format: number; root: string }>(marker)
 
     if (held?.root !== this.#root) {
       await fs.promises
         .rm(documents, { recursive: true, force: true })
-        .catch((error) => storeFailed(this.log, this.#store, "model", error))
+        .catch(error => storeFailed(this.log, this.#store, 'model', error))
     }
 
     // A store of an older format is parsed again, its blocks lending their ids to the new ones.
@@ -1059,7 +1034,7 @@ export class Model {
       const document = current(await readJson<Stored>(path.join(documents, name)))
 
       if (document) {
-        found.set(document.path, held?.format === FORMAT ? document : { ...document, hash: "" })
+        found.set(document.path, held?.format === FORMAT ? document : { ...document, hash: '' })
       }
     }
 
@@ -1069,7 +1044,7 @@ export class Model {
         .then(() =>
           fs.promises.writeFile(marker, JSON.stringify({ format: FORMAT, root: this.#root })),
         )
-        .catch((error) => storeFailed(this.log, this.#store, "model", error))
+        .catch(error => storeFailed(this.log, this.#store, 'model', error))
     }
 
     return found
@@ -1090,7 +1065,7 @@ export class Model {
           )
           await fs.promises.rename(`${file}.tmp`, file)
           // A store deleted while Folio runs loses its marker too, and a start without one keeps nothing.
-          const marker = path.join(this.#store, "folder.json")
+          const marker = path.join(this.#store, 'folder.json')
 
           if (!fs.existsSync(marker)) {
             await fs.promises.writeFile(
@@ -1099,19 +1074,19 @@ export class Model {
             )
           }
 
-          storeWrote(this.log, this.#store, "model")
+          storeWrote(this.log, this.#store, 'model')
         } else {
           await fs.promises.rm(file, { force: true })
         }
       } catch (error) {
-        storeFailed(this.log, this.#store, "model", error)
+        storeFailed(this.log, this.#store, 'model', error)
       }
     })
     return this.#writes
   }
 
   #file(urlPath: string): string {
-    return path.join(this.#store, "documents", `${hash(urlPath)}.json`)
+    return path.join(this.#store, 'documents', `${hash(urlPath)}.json`)
   }
 }
 
@@ -1120,26 +1095,26 @@ export class Model {
  * ids but is parsed again.
  */
 function current(stored: Stored | undefined): Document | undefined {
-  return stored && (stored.format === FORMAT ? stored : { ...stored, hash: "" })
+  return stored && (stored.format === FORMAT ? stored : { ...stored, hash: '' })
 }
 
 function partOf(parts: Map<string, string>, fragment: string): string {
   return (
     parts.get(fragment) ??
     parts.get(`user-content-${fragment}`) ??
-    parts.get(fragment.replace(/^user-content-(?=.)/, "")) ??
-    (fragment.startsWith("^") ? "a block no longer on this page" : `#${fragment}`)
+    parts.get(fragment.replace(/^user-content-(?=.)/, '')) ??
+    (fragment.startsWith('^') ? 'a block no longer on this page' : `#${fragment}`)
   )
 }
 
 /** A folder holding no document never awaits, so a walk would otherwise hold every request until it ends. */
 function turn(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve))
+  return new Promise(resolve => setImmediate(resolve))
 }
 
 async function readJson<T>(file: string): Promise<T | undefined> {
   try {
-    return JSON.parse(await fs.promises.readFile(file, "utf8"))
+    return JSON.parse(await fs.promises.readFile(file, 'utf8'))
   } catch {
     return undefined
   }
@@ -1150,12 +1125,12 @@ function mtimeOf(file: string): number {
 }
 
 function excerpt(text: string): string {
-  const line = text.replace(/\s+/g, " ").trim()
+  const line = text.replace(/\s+/g, ' ').trim()
   return line.length > EXCERPT ? `${line.slice(0, EXCERPT)}...` : line
 }
 
 function hash(text: string): string {
-  return createHash("sha1").update(text).digest("hex").slice(0, 16)
+  return createHash('sha1').update(text).digest('hex').slice(0, 16)
 }
 
 function identityOf(dir: string): string | undefined {

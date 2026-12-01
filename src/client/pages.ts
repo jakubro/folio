@@ -3,16 +3,18 @@
  * pointer rests on the link, so following it swaps the content without waiting for the render.
  */
 
-import type { Backlink, PageBlock } from "../server/model.ts"
-import type { PageLayout } from "../server/versions.ts"
-import type { Marked } from "./marks.ts"
-import { render, type Theme } from "./render.ts"
+import type { Backlink, PageBlock } from '../server/model.ts'
+import type { PageLayout } from '../server/versions.ts'
+import { revisionOf } from './live.ts'
+import type { Marked } from './marks.ts'
+import { render, type Theme } from './render.ts'
 
-export type Kind = "folder" | "markdown" | "mermaid" | "data"
+export type Kind = 'folder' | 'markdown' | 'mermaid' | 'data'
 
 export interface LinksState {
   links: Backlink[]
   version: string
+  revision?: number
 }
 
 export interface Content {
@@ -23,6 +25,7 @@ export interface Content {
   layout: PageLayout
   links?: LinksState
   read?: Marked
+  revision?: number
 }
 
 interface Prepared {
@@ -36,29 +39,44 @@ const HOVER_MS = 65
  * Nothing in this document loads: a page rendered before its address takes over fetches its images
  * only once it joins the page, so relative paths resolve against the new address.
  */
-const DETACHED = document.implementation.createHTMLDocument("")
+const DETACHED = document.implementation.createHTMLDocument('')
 
 /** Tell what an address shows from its form alone, without asking the server. */
 export function kindOf(urlPath: string): Kind | undefined {
-  if (urlPath === "" || urlPath.endsWith("/")) {
-    return "folder"
+  if (urlPath === '' || urlPath.endsWith('/')) {
+    return 'folder'
   }
 
   if (/\.(mermaid|mmd)$/i.test(urlPath)) {
-    return "mermaid"
+    return 'mermaid'
   }
 
   if (/\.(csv|tsv|jsonl|ndjson|parquet|json|ya?ml|sqlite3?|db|duckdb|sql)$/i.test(urlPath)) {
-    return "data"
+    return 'data'
   }
 
-  return /\.(md|markdown)$/i.test(urlPath) ? "markdown" : undefined
+  return /\.(md|markdown)$/i.test(urlPath) ? 'markdown' : undefined
 }
 
 /** `ahead` for a page not yet opened: Folio then works nothing out ahead, its blocks' past included. */
 export async function fetchPage(pathname: string, ahead = false): Promise<Content | undefined> {
-  const response = await fetch(`${pathname}?page${ahead ? "&ahead" : ""}`)
-  return response.ok ? response.json() : undefined
+  return contentOf(await fetch(`${pathname}?page${ahead ? '&ahead' : ''}`))
+}
+
+export async function contentOf(response: Response): Promise<Content | undefined> {
+  if (!response.ok) {
+    return undefined
+  }
+
+  const content: Content = await response.json()
+  const revision = revisionOf(response)
+
+  return {
+    ...content,
+    revision,
+    ...(content.links && { links: { ...content.links, revision } }),
+    ...(content.read && { read: { ...content.read, revision } }),
+  }
 }
 
 export class Prerender {
@@ -68,7 +86,7 @@ export class Prerender {
 
   constructor(theme: () => Theme) {
     this.#theme = theme
-    document.addEventListener("pointerover", (event) => {
+    document.addEventListener('pointerover', event => {
       const link = pageLink(event.target)
       clearTimeout(this.#timer)
 
@@ -76,7 +94,7 @@ export class Prerender {
         this.#timer = setTimeout(() => this.#prepare(link), HOVER_MS)
       }
     })
-    document.addEventListener("pointerdown", (event) => {
+    document.addEventListener('pointerdown', event => {
       const link = pageLink(event.target)
 
       if (link) {
@@ -88,7 +106,7 @@ export class Prerender {
   async take(
     pathname: string,
     content: Content,
-    kind: "markdown" | "mermaid",
+    kind: 'markdown' | 'mermaid',
   ): Promise<HTMLElement> {
     const prepared = this.#prepared.get(pathname)
     const ready = prepared?.theme === this.#theme() ? await prepared.page : undefined
@@ -117,15 +135,15 @@ export class Prerender {
 
     if (
       kind === undefined ||
-      kind === "folder" ||
-      kind === "data" ||
+      kind === 'folder' ||
+      kind === 'data' ||
       this.#prepared.get(pathname)?.theme === theme
     ) {
       return
     }
 
     const page = fetchPage(pathname, true)
-      .then(async (content) =>
+      .then(async content =>
         content
           ? {
               version: content.version,
@@ -139,7 +157,7 @@ export class Prerender {
 }
 
 function pageLink(target: EventTarget | null): HTMLAnchorElement | undefined {
-  const link = (target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null
+  const link = (target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
 
   const url = link && URL.canParse(link.href) && new URL(link.href)
 

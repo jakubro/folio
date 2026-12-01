@@ -22,26 +22,34 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           registry-url: https://registry.npmjs.org
 
-      - name: Fail if the tag and the declared version disagree
+      - name: Fail if the tag and a file stating the version disagree
         run: |
+          version=${GITHUB_REF_NAME#v}
           declared=$(node -p 'require("./package.json").version')
-          if [ "$declared" != "${GITHUB_REF_NAME#v}" ]; then
+          if [ "$declared" != "$version" ]; then
             echo "tag $GITHUB_REF_NAME, package.json declares $declared"
             exit 1
           fi
+          for file in plugin/.claude-plugin/plugin.json server.json; do
+            [ -f "$file" ] || continue
+            jq -e --arg v "$version" '[.version, (.packages[0].version // empty)] | all(. == $v)' "$file" > /dev/null \
+              || { echo "tag $GITHUB_REF_NAME, $file states another version"; exit 1; }
+          done
 
       - name: Build
+        shell: bash
         run: |
-          npm ci
-          npm run build
+          npm ci 2>&1 | python3 -I harness/warnings.py
+          npm run build 2>&1 | python3 -I harness/warnings.py
 
       - name: Publish
         run: npm publish --access public
 
       - name: Install mcp-publisher
+        if: ${{ hashFiles('server.json') != '' }}
         run: |
           curl -fsSLo mcp-publisher.tar.gz \
             https://github.com/modelcontextprotocol/registry/releases/download/v1.8.6/mcp-publisher_linux_amd64.tar.gz
@@ -49,24 +57,20 @@ jobs:
             | sha256sum -c -
           tar xzf mcp-publisher.tar.gz mcp-publisher
 
-      - name: Stamp the tagged version into server.json
-        run: |
-          version=${GITHUB_REF_NAME#v}
-          jq --arg v "$version" '.version = $v | .packages[0].version = $v' \
-            server.json > server.json.tmp
-          mv server.json.tmp server.json
-
-      # The registry reads mcpName from the version npm serves, and npm serves a just-published
-      # version only once it has processed it, minutes later.
+      # The registry reads mcpName from the version npm serves.
+      # npm serves a just-published version only once it has processed it, minutes later.
       - name: Wait until npm serves the tagged version
+        if: ${{ hashFiles('server.json') != '' }}
         run: |
+          name=$(node -p 'require("./package.json").name')
           for _ in $(seq 60); do
-            curl -fsSo /dev/null "https://registry.npmjs.org/@jakubro/folio/${GITHUB_REF_NAME#v}" && exit 0
+            curl -fsSo /dev/null "https://registry.npmjs.org/${name}/${GITHUB_REF_NAME#v}" && exit 0
             sleep 30
           done
           exit 1
 
       - name: Publish to the MCP Registry
+        if: ${{ hashFiles('server.json') != '' }}
         run: |
           ./mcp-publisher login github-oidc
           ./mcp-publisher publish

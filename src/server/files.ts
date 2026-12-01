@@ -1,75 +1,75 @@
 /** The served folder's rules: which paths resolve inside it, which files render, and what a folder lists. */
 
-import fs from "node:fs"
-import path from "node:path"
+import fs from 'node:fs'
+import path from 'node:path'
 
-export type Kind = "markdown" | "mermaid" | "image" | "data"
+export type Kind = 'markdown' | 'mermaid' | 'image' | 'data'
 
 export type Format =
-  | "csv"
-  | "tsv"
-  | "jsonl"
-  | "parquet"
-  | "json"
-  | "yaml"
-  | "sqlite"
-  | "duckdb"
-  | "sql"
+  | 'csv'
+  | 'tsv'
+  | 'jsonl'
+  | 'parquet'
+  | 'json'
+  | 'yaml'
+  | 'sqlite'
+  | 'duckdb'
+  | 'sql'
 
 export interface Glob {
   test(path: string): boolean
 }
 
 /** `folders` and `folder` are the two halves of `**` + `/`: nothing, or anything ending in a slash. */
-type Step = "folders" | "folder" | "any" | "name" | "one" | { literal: string }
+type Step = 'folders' | 'folder' | 'any' | 'name' | 'one' | { literal: string }
 
 export interface Entry {
   name: string
-  kind: Kind | "folder"
+  kind: Kind | 'folder'
 }
 
 const KINDS: Record<string, Kind> = {
-  ".md": "markdown",
-  ".markdown": "markdown",
-  ".mermaid": "mermaid",
-  ".mmd": "mermaid",
-  ".png": "image",
-  ".jpg": "image",
-  ".jpeg": "image",
-  ".gif": "image",
-  ".svg": "image",
-  ".webp": "image",
-  ".avif": "image",
-  ".bmp": "image",
-  ".ico": "image",
+  '.md': 'markdown',
+  '.markdown': 'markdown',
+  '.mermaid': 'mermaid',
+  '.mmd': 'mermaid',
+  '.png': 'image',
+  '.jpg': 'image',
+  '.jpeg': 'image',
+  '.gif': 'image',
+  '.svg': 'image',
+  '.webp': 'image',
+  '.avif': 'image',
+  '.bmp': 'image',
+  '.ico': 'image',
 }
 const FORMATS: Record<string, Format> = {
-  ".csv": "csv",
-  ".tsv": "tsv",
-  ".jsonl": "jsonl",
-  ".ndjson": "jsonl",
-  ".parquet": "parquet",
-  ".json": "json",
-  ".yaml": "yaml",
-  ".yml": "yaml",
-  ".sqlite": "sqlite",
-  ".sqlite3": "sqlite",
-  ".db": "sqlite",
-  ".duckdb": "duckdb",
-  ".sql": "sql",
+  '.csv': 'csv',
+  '.tsv': 'tsv',
+  '.jsonl': 'jsonl',
+  '.ndjson': 'jsonl',
+  '.parquet': 'parquet',
+  '.json': 'json',
+  '.yaml': 'yaml',
+  '.yml': 'yaml',
+  '.sqlite': 'sqlite',
+  '.sqlite3': 'sqlite',
+  '.db': 'sqlite',
+  '.duckdb': 'duckdb',
+  '.sql': 'sql',
 }
-const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
+const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 const WALKED = new Map<string, { file: string } | { folders: [string, number | undefined][] }>()
 const SETTLED_MS = 1000
 const REGULAR = fs.constants.O_RDONLY | fs.constants.O_NONBLOCK
 
 function kindOf(name: string): Kind | undefined {
-  return KINDS[path.extname(name).toLowerCase()] ?? (formatOf(name) && "data")
+  return KINDS[path.extname(name).toLowerCase()] ?? (formatOf(name) && 'data')
 }
 
 /** Whether a kind of file is a document: a page with text, blocks and includes. */
-export function isDocument(kind: Kind | undefined): kind is "markdown" | "mermaid" {
-  return kind === "markdown" || kind === "mermaid"
+export function isDocument(kind: Kind | undefined): kind is 'markdown' | 'mermaid' {
+  return kind === 'markdown' || kind === 'mermaid'
 }
 
 export function formatOf(name: string): Format | undefined {
@@ -84,22 +84,22 @@ export function globOf(glob: string): Glob {
   const steps: Step[] = []
 
   for (let at = 0; at < glob.length; at++) {
-    if (glob.startsWith("**/", at)) {
-      steps.push("folders", "folder")
+    if (glob.startsWith('**/', at)) {
+      steps.push('folders', 'folder')
       at += 2
-    } else if (glob.startsWith("**", at)) {
-      steps.push("any")
+    } else if (glob.startsWith('**', at)) {
+      steps.push('any')
       at += 1
-    } else if (glob[at] === "*") {
-      steps.push("name")
-    } else if (glob[at] === "?") {
-      steps.push("one")
+    } else if (glob[at] === '*') {
+      steps.push('name')
+    } else if (glob[at] === '?') {
+      steps.push('one')
     } else {
       steps.push({ literal: glob[at] })
     }
   }
 
-  return { test: (text) => globbed(steps, text) }
+  return { test: text => globbed(steps, text) }
 }
 
 /** A digest path whose `{day}` and `{week}` each stand for one or more name characters, matched as globOf does. */
@@ -108,7 +108,7 @@ export function templateOf(template: string): Glob {
 
   for (const [index, part] of template.split(/\{(?:day|week)\}/).entries()) {
     if (index > 0) {
-      steps.push("one", "name")
+      steps.push('one', 'name')
     }
 
     for (let at = 0; at < part.length; at++) {
@@ -116,11 +116,11 @@ export function templateOf(template: string): Glob {
     }
   }
 
-  return { test: (text) => globbed(steps, text) }
+  return { test: text => globbed(steps, text) }
 }
 
 export function isPruned(name: string): boolean {
-  return name.startsWith(".") || name === "node_modules"
+  return name.startsWith('.') || name === 'node_modules'
 }
 
 export function isInside(root: string, target: string): boolean {
@@ -128,10 +128,10 @@ export function isInside(root: string, target: string): boolean {
 }
 
 export function belowRoot(root: string, written: string): string | undefined {
-  const prefix = root.endsWith("/") ? root : `${root}/`
+  const prefix = root.endsWith('/') ? root : `${root}/`
 
   return written === root
-    ? ""
+    ? ''
     : written.startsWith(prefix)
       ? written.slice(prefix.length)
       : undefined
@@ -139,7 +139,7 @@ export function belowRoot(root: string, written: string): string | undefined {
 
 /** Resolve a URL path through symlinks to an existing path inside root, which must itself be real. */
 export function confine(root: string, urlPath: string): string | undefined {
-  if (urlPath.includes("\0")) {
+  if (urlPath.includes('\0')) {
     return undefined
   }
 
@@ -184,7 +184,7 @@ export function readRegular(file: string): Buffer {
 }
 
 export function readRegularText(file: string): string {
-  return readRegular(file).toString("utf8")
+  return readRegular(file).toString('utf8')
 }
 
 export async function readRegularOff(file: string): Promise<string> {
@@ -199,7 +199,7 @@ export async function readRegularOff(file: string): Promise<string> {
       throw irregular(file)
     }
 
-    return await handle.readFile("utf8")
+    return await handle.readFile('utf8')
   } finally {
     await handle.close()
   }
@@ -235,14 +235,14 @@ export function unseenWhy(file: string): string | undefined {
     return undefined
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException
-    return code === "ELOOP"
-      ? "whose links loop"
-      : code === "ENAMETOOLONG"
-        ? "whose name is too long for a file"
-        : code === "EACCES" || code === "EPERM"
-          ? "where Folio may not look"
-          : file.includes("\0")
-            ? "a path no file can have"
+    return code === 'ELOOP'
+      ? 'whose links loop'
+      : code === 'ENAMETOOLONG'
+        ? 'whose name is too long for a file'
+        : code === 'EACCES' || code === 'EPERM'
+          ? 'where Folio may not look'
+          : file.includes('\0')
+            ? 'a path no file can have'
             : undefined
   }
 }
@@ -255,7 +255,7 @@ export function renderable(
   const file = confine(root, urlPath)
   const kind = file && kindOf(file)
 
-  if (!file || !kind || !fs.statSync(file).isFile()) {
+  if (!(file && kind && fs.statSync(file).isFile())) {
     return undefined
   }
 
@@ -266,7 +266,7 @@ export function renderable(
 export function listing(root: string, urlPath: string, data = false): Entry[] | undefined {
   const dir = confine(root, urlPath)
 
-  if (!dir || !fs.statSync(dir).isDirectory()) {
+  if (!(dir && fs.statSync(dir).isDirectory())) {
     return undefined
   }
 
@@ -277,12 +277,12 @@ export function listing(root: string, urlPath: string, data = false): Entry[] | 
 
     if (dirent.isDirectory()) {
       if (hasRenderable(root, full, data)) {
-        entries.push({ name: dirent.name, kind: "folder" })
+        entries.push({ name: dirent.name, kind: 'folder' })
       }
     } else {
       const kind = fileKind(root, full, dirent)
 
-      if (kind && (data || kind !== "data")) {
+      if (kind && (data || kind !== 'data')) {
         entries.push({ name: dirent.name, kind })
       }
     }
@@ -290,8 +290,8 @@ export function listing(root: string, urlPath: string, data = false): Entry[] | 
 
   return entries.sort(
     (a, b) =>
-      Number(b.kind === "folder") - Number(a.kind === "folder") ||
-      (a.kind === "folder" ? COLLATOR.compare(a.name, b.name) : byStem(a.name, b.name)),
+      Number(b.kind === 'folder') - Number(a.kind === 'folder') ||
+      (a.kind === 'folder' ? COLLATOR.compare(a.name, b.name) : byStem(a.name, b.name)),
   )
 }
 
@@ -311,9 +311,9 @@ function step(root: string, urlPath: string, direction: 1 | -1): string | null {
   let child = urlPath
 
   while (child) {
-    const folder = path.posix.dirname(child).replace(/^\.$/, "")
+    const folder = path.posix.dirname(child).replace(/^\.$/, '')
     const walk = ordered(listing(root, folder) ?? [], direction)
-    const index = walk.findIndex((entry) => join(folder, entry.name) === child)
+    const index = walk.findIndex(entry => join(folder, entry.name) === child)
 
     if (index < 0) {
       return null
@@ -335,7 +335,7 @@ function firstPage(root: string, folder: string, walk: Entry[], direction: 1 | -
   for (const entry of walk) {
     const entryPath = join(folder, entry.name)
     const found =
-      entry.kind === "folder"
+      entry.kind === 'folder'
         ? firstPage(root, entryPath, ordered(listing(root, entryPath) ?? [], direction), direction)
         : isDocument(entry.kind)
           ? entryPath
@@ -373,11 +373,11 @@ function hasRenderable(root: string, dir: string, data: boolean): boolean {
 
   if (
     held &&
-    ("file" in held
+    ('file' in held
       ? stillServed(root, dir, held.file, data)
       : held.folders.every(([folder, changed]) => changedAt(folder) === changed))
   ) {
-    return "file" in held
+    return 'file' in held
   }
 
   const pending = [dir]
@@ -397,7 +397,7 @@ function hasRenderable(root: string, dir: string, data: boolean): boolean {
       } else {
         const kind = fileKind(root, full, dirent)
 
-        if (kind && (data || kind !== "data")) {
+        if (kind && (data || kind !== 'data')) {
           WALKED.set(key, { file: full })
           return true
         }
@@ -428,7 +428,7 @@ function stillServed(root: string, dir: string, file: string, data: boolean): bo
 
     const real = fs.realpathSync(file)
     const kind = isInside(root, real) && fs.statSync(real).isFile() ? kindOf(real) : undefined
-    return kind !== undefined && (data || kind !== "data")
+    return kind !== undefined && (data || kind !== 'data')
   } catch {
     return false
   }
@@ -444,7 +444,7 @@ function changedAt(folder: string): number | undefined {
 
 /** The renderable files directly inside a real folder, judged as listings judge them. */
 export function renderableFiles(root: string, dir: string): { name: string; kind: Kind }[] {
-  return readdir(dir).flatMap((dirent) => {
+  return readdir(dir).flatMap(dirent => {
     const kind = dirent.isDirectory()
       ? undefined
       : fileKind(root, path.join(dir, dirent.name), dirent)
@@ -455,8 +455,8 @@ export function renderableFiles(root: string, dir: string): { name: string; kind
 /** The unpruned folders directly inside a real folder, symlinks excluded. */
 export function subfolders(dir: string): string[] {
   return readdir(dir)
-    .filter((dirent) => dirent.isDirectory())
-    .map((dirent) => path.join(dir, dirent.name))
+    .filter(dirent => dirent.isDirectory())
+    .map(dirent => path.join(dir, dirent.name))
 }
 
 /** Only links within the folder count: a scheme or a host leads outside it. */
@@ -468,9 +468,9 @@ export function linkTarget(
     return undefined
   }
 
-  const hash = url.indexOf("#")
+  const hash = url.indexOf('#')
   const unhashed = hash < 0 ? url : url.slice(0, hash)
-  const query = unhashed.indexOf("?")
+  const query = unhashed.indexOf('?')
   const address = query < 0 ? unhashed : unhashed.slice(0, query)
   let decoded: string
 
@@ -482,12 +482,12 @@ export function linkTarget(
 
   const target = !decoded
     ? from
-    : decoded.startsWith("/")
+    : decoded.startsWith('/')
       ? path.posix.normalize(decoded.slice(1))
       : path.posix.join(path.posix.dirname(from), decoded)
 
   try {
-    return { path: target, fragment: hash < 0 ? "" : decodeURIComponent(url.slice(hash + 1)) }
+    return { path: target, fragment: hash < 0 ? '' : decodeURIComponent(url.slice(hash + 1)) }
   } catch {
     return undefined
   }
@@ -499,7 +499,7 @@ function fileKind(root: string, full: string, dirent: fs.Dirent): Kind | undefin
     return kindOf(dirent.name)
   }
 
-  if (!dirent.isSymbolicLink() || !kindOf(dirent.name)) {
+  if (!(dirent.isSymbolicLink() && kindOf(dirent.name))) {
     return undefined
   }
 
@@ -514,7 +514,7 @@ function fileKind(root: string, full: string, dirent: fs.Dirent): Kind | undefin
 /** An unreadable folder holds nothing Folio can serve, so it lists as empty rather than failing the walk. */
 function readdir(dir: string): fs.Dirent[] {
   try {
-    return fs.readdirSync(dir, { withFileTypes: true }).filter((dirent) => !isPruned(dirent.name))
+    return fs.readdirSync(dir, { withFileTypes: true }).filter(dirent => !isPruned(dirent.name))
   } catch {
     return []
   }
@@ -531,24 +531,24 @@ function globbed(steps: Step[], text: string): boolean {
       const step = steps[place]
 
       // `**` crosses folders but not a line break.
-      if (step === "folders" || step === "folder") {
-        if (character !== "\n") {
-          next.push(step === "folders" ? place + 1 : place)
+      if (step === 'folders' || step === 'folder') {
+        if (character !== '\n') {
+          next.push(step === 'folders' ? place + 1 : place)
         }
 
-        if (character === "/") {
-          next.push(step === "folders" ? place + 2 : place + 1)
+        if (character === '/') {
+          next.push(step === 'folders' ? place + 2 : place + 1)
         }
-      } else if (step === "any") {
-        if (character !== "\n") {
+      } else if (step === 'any') {
+        if (character !== '\n') {
           next.push(place)
         }
-      } else if (step === "name") {
-        if (character !== "/") {
+      } else if (step === 'name') {
+        if (character !== '/') {
           next.push(place)
         }
-      } else if (step === "one") {
-        if (character !== "/") {
+      } else if (step === 'one') {
+        if (character !== '/') {
           next.push(place + 1)
         }
       } else if (step !== undefined && step.literal === character) {
@@ -576,9 +576,9 @@ function reached(steps: Step[], from: number[]): Set<number> {
     places.add(place)
     const step = steps[place]
 
-    if (step === "folders") {
+    if (step === 'folders') {
       queue.push(place + 2)
-    } else if (step === "any" || step === "name") {
+    } else if (step === 'any' || step === 'name') {
       queue.push(place + 1)
     }
   }
@@ -587,5 +587,5 @@ function reached(steps: Step[], from: number[]): Set<number> {
 }
 
 function irregular(file: string): Error {
-  return Object.assign(new Error(`${file} is not a regular file`), { code: "ENOTREG" })
+  return Object.assign(new Error(`${file} is not a regular file`), { code: 'ENOTREG' })
 }

@@ -5,11 +5,11 @@
  */
 
 const NOT_TARGET = /[[\]{"',]/
-const OPEN = "\uE000"
+const OPEN = '\uE000'
 /** Present in any text holding a marked include. */
 export const MARKED = OPEN
-const SPLIT = "\uE001"
-const CLOSE = "\uE002"
+const SPLIT = '\uE001'
+const CLOSE = '\uE002'
 const DIGIT = 0xe010
 const SPELLED = /\uE000([\uE010-\uE01F]*)\uE001([\uE010-\uE01F]*)\uE002/g
 const SHOWN = /\uE000([\uE010-\uE01F]*)\uE001([^\uE000-\uE002]*)\uE002/g
@@ -35,7 +35,7 @@ export function unmarked(text: string): string {
  * path rather than a scheme and the address survives sanitizing.
  */
 export function unmarkedAddress(text: string): string {
-  return text.replace(SPELLED, (_, __, written: string) => read(written).replaceAll(":", "%3A"))
+  return text.replace(SPELLED, (_, __, written: string) => read(written).replaceAll(':', '%3A'))
 }
 
 /** Text the page has spelled back, with every marker dropped and only the literals left. */
@@ -58,8 +58,8 @@ export function spelledIn(text: string): string[] {
 export function markers(
   text: string,
 ): { at: number; length: number; written: string; where: Unresolved }[] {
-  return [...text.matchAll(SHOWN)].map((match) => {
-    const [why, line, column, file] = read(match[1]).split("\n")
+  return [...text.matchAll(SHOWN)].map(match => {
+    const [why, line, column, file] = read(match[1]).split('\n')
     return {
       at: match.index,
       length: match[0].length,
@@ -70,7 +70,7 @@ export function markers(
 }
 
 function spell(text: string): string {
-  let spelled = ""
+  let spelled = ''
 
   for (let at = 0; at < text.length; at++) {
     const code = text.charCodeAt(at)
@@ -84,7 +84,7 @@ function spell(text: string): string {
 }
 
 function read(spelled: string): string {
-  let text = ""
+  let text = ''
 
   for (let at = 0; at + 4 <= spelled.length; at += 4) {
     let code = 0
@@ -108,23 +108,23 @@ export function includesIn(text: string): RegExpExecArray[] {
   const found: RegExpExecArray[] = []
   let from = 0
 
-  for (let brace = text.indexOf("{include:"); brace >= 0; brace = text.indexOf("{include:", from)) {
-    const start = brace > from && text[brace - 1] === "\\" ? brace - 1 : brace
+  for (let brace = text.indexOf('{include:'); brace >= 0; brace = text.indexOf('{include:', from)) {
+    const start = brace > from && text[brace - 1] === '\\' ? brace - 1 : brace
     let end = brace + 9
 
-    while (end < text.length && text[end] !== "}" && !NOT_TARGET.test(text[end])) {
+    while (end < text.length && text[end] !== '}' && !NOT_TARGET.test(text[end])) {
       end++
     }
 
     const target = text.slice(brace + 9, end).trim()
 
-    if (text[end] !== "}" || target.includes("\n")) {
+    if (text[end] !== '}' || target.includes('\n')) {
       from = brace + 1
       continue
     }
 
     found.push(
-      Object.assign([text.slice(start, end + 1), start < brace ? "\\" : "", target], {
+      Object.assign([text.slice(start, end + 1), start < brace ? '\\' : '', target], {
         index: start,
         input: text,
       }) as unknown as RegExpExecArray,

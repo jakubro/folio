@@ -3,21 +3,21 @@
 set -euo pipefail
 
 # Bash cannot call prctl, so python sets the child-subreaper attribute and execs bash again; it survives execve.
-# Python and a python shim change signals and environment; bash saves its own first and python restores them.
+# Python ignores SIGPIPE and SIGXFSZ, so python resets both to default for the command.
+# A python shim changes the environment, so bash saves its own first and python restores it.
 if [[ -z ${RUN_CAPPED_REAPER:-} ]]; then
-  ignored=$(awk '/^SigIgn:/ {print $2}' /proc/$$/status)
   saved=$(mktemp)
-  cat /proc/$$/environ > "$saved"
-  RUN_CAPPED_REAPER=0x${ignored:-0}:$saved exec python3 -I -c '
+  cat /proc/$$/environ >"$saved"
+  RUN_CAPPED_REAPER=$saved exec python3 -I -c '
 import ctypes, os, signal, sys
-mask, saved = os.environ["RUN_CAPPED_REAPER"].split(":", 1)
+saved = os.environ["RUN_CAPPED_REAPER"]
 with open(saved, "rb") as f:
     env = dict(e.split(b"=", 1) for e in f.read().split(b"\0") if b"=" in e)
 os.unlink(saved)
 if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):
     sys.exit("run-capped: cannot become a child subreaper, so no cap can be enforced")
 for sig in (signal.SIGPIPE, signal.SIGXFSZ):
-    signal.signal(sig, signal.SIG_IGN if int(mask, 16) >> (sig - 1) & 1 else signal.SIG_DFL)
+    signal.signal(sig, signal.SIG_DFL)
 env[b"RUN_CAPPED_REAPER"] = b"1"
 os.execve("/bin/bash", ["bash", *sys.argv[1:]], env)
 ' "$0" "$@"
@@ -34,16 +34,12 @@ shift 3
 
 POLL_SECONDS=0.5
 
-if ! ps -o pid= -p $$ > /dev/null 2>&1; then
-  echo "run-capped: ps cannot read this process table, so no cap can be enforced" >&2
-  exit 1
-fi
-
 OWN_GROUP=$(ps -o pgid= -p $$ | tr -d ' ')
 
-# The backstops hold if this monitor dies: timeout keeps its own clock a minute past the time cap, and
-# the kernel enforces the address-space limit on every process the command starts. That limit is per
-# process, never a total - a JVM reserves address space it never touches - so as_mb sits far above mem_mb.
+# The backstops hold if this monitor dies: timeout keeps its own clock a minute past the time cap.
+# The kernel enforces the address-space limit on every process the command starts.
+# That limit is per process, never a total - a JVM reserves address space it never touches.
+# So as_mb sits far above mem_mb.
 timeout --kill-after=10s "$(((CAP_MINUTES + 1) * 60))" prlimit --as="$((AS_MB * 1024 * 1024))" -- "$@" &
 ROOT=$!
 trap 'halt; exit 130' INT TERM
@@ -75,7 +71,7 @@ main() {
   left=$(tree)
 
   if [[ -n $left ]]; then
-    echo "run-capped: the command exited leaving $(wc -w <<< "$left") process(es) running, killing them" >&2
+    echo "run-capped: the command exited leaving $(wc -w <<<"$left") process(es) running, killing them" >&2
     halt
   fi
 
@@ -141,13 +137,16 @@ tree() {
 pss_kb() {
   local pid pids files=()
 
-  read -ra pids <<< "$1"
+  read -ra pids <<<"$1"
 
   for pid in "${pids[@]}"; do
     files+=("/proc/$pid/smaps_rollup")
   done
 
-  ((${#files[@]})) || { echo 0; return; }
+  ((${#files[@]})) || {
+    echo 0
+    return
+  }
   {
     grep -H '^Pss:' "${files[@]}" 2>/dev/null || true
     ps -o pid=,rss= -p "${1// /,}" 2>/dev/null | sed 's/^ */rss /' || true

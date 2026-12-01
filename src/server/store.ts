@@ -1,6 +1,6 @@
 /** Failed writes into Folio's store, which the folder can rebuild: logged once a reason, never a stop. */
 
-import type { Log } from "./http.ts"
+import type { Log } from './http.ts'
 
 const FAILING = new Map<string, string>()
 
@@ -12,13 +12,13 @@ export function storeFailed(log: Log, store: string, part: string, error: unknow
 
   if (FAILING.get(key) !== reason) {
     FAILING.set(key, reason)
-    log(`${part}: cannot write Folio's store, kept in memory instead: ${message}`, "warning")
+    log(`${part}: cannot write Folio's store, kept in memory instead: ${message}`, 'warning')
   }
 }
 
 /** Note that a part's write landed, logging that it writes again after a failure. */
 export function storeWrote(log: Log, store: string, part: string): void {
   if (FAILING.delete(`${store}\0${part}`)) {
-    log(`${part}: writing Folio's store again`, "info")
+    log(`${part}: writing Folio's store again`, 'info')
   }
 }

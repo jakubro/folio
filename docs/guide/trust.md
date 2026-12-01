@@ -26,6 +26,6 @@ rules:
 ```
 ````
 
-A kind places documents by where they live and reads typed fields from their labelled lines, frontmatter, sections, folder or file name; it becomes a table, here `kind.station`, that any query can read. A rule is a query that should return nothing, and each row it does return is listed in health. Further sections feed *Needing attention* on the front page, decide what counts as outlived, and choose what health checks and what fails `folio check`.
+A kind places documents by where they live and reads typed fields from their labelled lines, frontmatter, sections, folder, file name or title; it becomes a table, here `kind.station`, that any query can read. A rule is a query that should return nothing, and each row it does return is listed in health. Further sections feed *Needing attention* on the front page, decide what counts as outlived, and choose what health checks and what fails `folio check`.
 
 **Views saved into the markdown** - where a declaration's `save` allows it, Folio writes a query's result as plain markdown between `<!-- folio view: #name -->` and `<!-- /folio view -->` in a document and keeps it current, so a board or a summary reads the same on GitHub. A declaration's `digests` keeps a digest of each day or week as a document of the folder.

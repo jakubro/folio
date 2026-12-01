@@ -4,12 +4,12 @@
  * removed, and the earlier text on demand.
  */
 
-import type { Upstream } from "../server/impact.ts"
-import type { PartMark } from "../server/parts.ts"
-import type { LinkMark, Mark, Removed } from "../server/reads.ts"
-import { drawDiff } from "./diff.ts"
-import { embedVersions } from "./embeds.ts"
-import { foldedUnder } from "./folds.ts"
+import type { Upstream } from '../server/impact.ts'
+import type { PartMark } from '../server/parts.ts'
+import type { LinkMark, Mark, Removed } from '../server/reads.ts'
+import { drawDiff } from './diff.ts'
+import { embedVersions } from './embeds.ts'
+import { foldedUnder } from './folds.ts'
 
 export interface Marked {
   marks: Mark[]
@@ -17,6 +17,7 @@ export interface Marked {
   links: LinkMark[]
   upstream: Upstream[]
   version: string
+  revision?: number
 }
 
 interface Units {
@@ -41,17 +42,17 @@ const SHOWN_MS = 5000
 const TICK_MS = 100
 const SHOWN = 0.5
 const LABELS = {
-  new: "New since you last read this page",
-  changed: "Changed since you read it - show what it said",
-  removed: "Removed since you read it - show what it said",
-  folded: "Changed inside since you read it - unfold to see",
+  new: 'New since you last read this page',
+  changed: 'Changed since you read it - show what it said',
+  removed: 'Removed since you read it - show what it said',
+  folded: 'Changed inside since you read it - unfold to see',
 }
 
 export class Marks {
   writtenRows: (table: HTMLTableElement) => HTMLTableRowElement[] | undefined = () => undefined
-  readonly #layer = document.createElement("div")
-  readonly #panel = document.createElement("div")
-  readonly #upstream = document.createElement("p")
+  readonly #layer = document.createElement('div')
+  readonly #panel = document.createElement('div')
+  readonly #upstream = document.createElement('p')
   #article: HTMLElement | undefined
   #marked: Marked | undefined
   #placed: Placed[] = []
@@ -63,7 +64,7 @@ export class Marks {
   readonly #parted = new Set<HTMLElement>()
   readonly #subjects = new Map<HTMLElement, { unit?: HTMLElement; cells: Element[] }>()
   readonly #rows = new Set<HTMLElement>()
-  #lingering: Pick<Marked, "marks" | "removed"> = { marks: [], removed: [] }
+  #lingering: Pick<Marked, 'marks' | 'removed'> = { marks: [], removed: [] }
   readonly #readKeys = new Set<string>()
   readonly #seenMs = new Map<string, number>()
   readonly #onSince = new Map<string, number>()
@@ -71,19 +72,19 @@ export class Marks {
 
   /** The note on what changed upstream sits beside the page, so its coming and going moves no text. */
   constructor(main: HTMLElement, beside: HTMLElement) {
-    this.#layer.className = "read-marks"
-    this.#panel.className = "mark-panel"
+    this.#layer.className = 'read-marks'
+    this.#panel.className = 'mark-panel'
     this.#panel.hidden = true
-    this.#upstream.className = "upstream-note"
+    this.#upstream.className = 'upstream-note'
     this.#upstream.hidden = true
     beside.append(this.#upstream)
     main.append(this.#layer, this.#panel)
     new ResizeObserver(() => this.#schedule()).observe(document.body)
-    addEventListener("resize", () => this.#schedule())
-    document.addEventListener("folio:folds", () => this.#schedule())
-    document.addEventListener("toggle", () => this.#schedule(), true)
-    addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !this.#panel.hidden) {
+    addEventListener('resize', () => this.#schedule())
+    document.addEventListener('folio:folds', () => this.#schedule())
+    document.addEventListener('toggle', () => this.#schedule(), true)
+    addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !this.#panel.hidden) {
         this.#close()
       }
     })
@@ -91,6 +92,10 @@ export class Marks {
 
   get version(): string | null {
     return this.#marked?.version ?? null
+  }
+
+  get revision(): number | undefined {
+    return this.#marked?.revision
   }
 
   show(article: HTMLElement, marked: Marked | undefined): void {
@@ -113,7 +118,7 @@ export class Marks {
 
   /** The marks read on their own rather than with a block: removed ticks and the bars of parts. */
   ownReads(): HTMLElement[] {
-    return [...this.#layer.querySelectorAll<HTMLElement>(".mark-removed, [data-folio-part]")]
+    return [...this.#layer.querySelectorAll<HTMLElement>('.mark-removed, [data-folio-part]')]
   }
 
   /** Tell whether a block or a part is not to be counted as read: its earlier text is open, or its parts are. */
@@ -137,8 +142,8 @@ export class Marks {
   /** Where in a changed block, as fractions of its lines, its text differs from the text read. */
   changedSpan(block: HTMLElement): [number, number] | undefined {
     const mark = this.#marked?.marks.find(
-      (found) =>
-        found.mark === "changed" &&
+      found =>
+        found.mark === 'changed' &&
         found.source === block.dataset.folioSource &&
         found.id === block.dataset.folioId,
     )
@@ -161,9 +166,9 @@ export class Marks {
     const parts = read.flatMap(({ part, ...block }) =>
       part === undefined ? [] : [{ ...block, part }],
     )
-    const gone = (item: { source: string; id: string }) => whole.some((block) => same(block, item))
+    const gone = (item: { source: string; id: string }) => whole.some(block => same(block, item))
     const partsRead = (mark: Mark) =>
-      parts.filter((block) => same(block, mark)).map(({ part }) => part)
+      parts.filter(block => same(block, mark)).map(({ part }) => part)
 
     for (const mark of this.#marked.marks) {
       const left = partsRead(mark)
@@ -175,7 +180,7 @@ export class Marks {
           ...mark,
           parts: {
             ...mark.parts,
-            marked: mark.parts.marked.filter((shown) => left.includes(partKey(shown))),
+            marked: mark.parts.marked.filter(shown => left.includes(partKey(shown))),
             gone: mark.parts.gone.filter(({ key }) => left.includes(`gone:${key}`)),
           },
         })
@@ -186,21 +191,21 @@ export class Marks {
     this.#marked = {
       ...this.#marked,
       marks: this.#marked.marks
-        .filter((mark) => !gone(mark))
-        .map((mark) => {
+        .filter(mark => !gone(mark))
+        .map(mark => {
           const left = partsRead(mark)
           return mark.parts && left.length > 0
             ? {
                 ...mark,
                 parts: {
                   ...mark.parts,
-                  marked: mark.parts.marked.filter((shown) => !left.includes(partKey(shown))),
+                  marked: mark.parts.marked.filter(shown => !left.includes(partKey(shown))),
                   gone: mark.parts.gone.filter(({ key }) => !left.includes(`gone:${key}`)),
                 },
               }
             : mark
         }),
-      removed: this.#marked.removed.filter((removed) => !gone(removed)),
+      removed: this.#marked.removed.filter(removed => !gone(removed)),
     }
 
     for (const { source, id, part } of read) {
@@ -224,11 +229,11 @@ export class Marks {
 
     for (const heading of folded) {
       if (!this.#folded.has(heading)) {
-        const bar = Object.assign(document.createElement("span"), {
-          className: "read-mark mark-folded",
+        const bar = Object.assign(document.createElement('span'), {
+          className: 'read-mark mark-folded',
           title: LABELS.folded,
         })
-        bar.setAttribute("aria-label", LABELS.folded)
+        bar.setAttribute('aria-label', LABELS.folded)
         // Beneath every other mark, so a folded heading's own bar stays the one clicked.
         this.#layer.prepend(bar)
         this.#folded.set(heading, bar)
@@ -276,26 +281,26 @@ export class Marks {
     this.#parted.clear()
     this.#showUpstream(marked?.upstream ?? [])
 
-    for (const link of document.querySelectorAll<HTMLElement>(".link-changed, .link-gone")) {
-      link.classList.remove("link-changed", "link-gone")
-      link.title = link.dataset.folioTitle ?? ""
+    for (const link of document.querySelectorAll<HTMLElement>('.link-changed, .link-gone')) {
+      link.classList.remove('link-changed', 'link-gone')
+      link.title = link.dataset.folioTitle ?? ''
       delete link.dataset.folioTitle
     }
 
-    if (!article || !marked) {
+    if (!(article && marked)) {
       return
     }
 
     for (const { source, id, url, state } of marked.links) {
       for (const block of this.#find(source, id)) {
-        for (const link of block.querySelectorAll<HTMLAnchorElement>("a[href]")) {
-          if (sameAddress(link.getAttribute("href") ?? "", url)) {
+        for (const link of block.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+          if (sameAddress(link.getAttribute('href') ?? '', url)) {
             link.dataset.folioTitle ??= link.title
             link.classList.add(`link-${state}`)
             link.title =
-              state === "gone"
-                ? "What this link points at is gone since you read it"
-                : "What this link points at changed since you read it"
+              state === 'gone'
+                ? 'What this link points at is gone since you read it'
+                : 'What this link points at changed since you read it'
           }
         }
       }
@@ -306,15 +311,15 @@ export class Marks {
 
     for (const mark of marks) {
       for (const block of this.#find(mark.source, mark.id)) {
-        if (mark.mark === "changed" && this.#drawParts(block, mark)) {
+        if (mark.mark === 'changed' && this.#drawParts(block, mark)) {
           continue
         }
 
         const bar = this.#bar(mark.mark, mark.source, mark.id)
 
-        if (mark.mark === "changed") {
-          bar.addEventListener("click", () =>
-            this.#toggle(mark, block, "What it said when you read it", () =>
+        if (mark.mark === 'changed') {
+          bar.addEventListener('click', () =>
+            this.#toggle(mark, block, 'What it said when you read it', () =>
               earlier(mark.before, mark.after, mark.data),
             ),
           )
@@ -336,11 +341,11 @@ export class Marks {
         found && next && found.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_PRECEDING
           ? undefined
           : found
-      const tick = this.#bar("removed", source, id)
+      const tick = this.#bar('removed', source, id)
 
-      tick.dataset.folioVersion = "removed"
-      tick.addEventListener("click", () =>
-        this.#toggle({ source, id }, tick, "Removed since you read it", () => struck(text)),
+      tick.dataset.folioVersion = 'removed'
+      tick.addEventListener('click', () =>
+        this.#toggle({ source, id }, tick, 'Removed since you read it', () => struck(text)),
       )
       this.#put(
         tick,
@@ -360,24 +365,24 @@ export class Marks {
     this.#ticking = this.#placed.length > 0 ? setInterval(() => this.#tick(), TICK_MS) : undefined
   }
 
-  #stillLingering(marked: Marked): Pick<Marked, "marks" | "removed"> {
+  #stillLingering(marked: Marked): Pick<Marked, 'marks' | 'removed'> {
     const again = new Set([
-      ...marked.marks.flatMap((mark) => [
+      ...marked.marks.flatMap(mark => [
         keyOf(mark.source, mark.id),
-        ...(mark.parts?.marked ?? []).map((part) => keyOf(mark.source, mark.id, partKey(part))),
+        ...(mark.parts?.marked ?? []).map(part => keyOf(mark.source, mark.id, partKey(part))),
         ...(mark.parts?.gone ?? []).map(({ key }) => keyOf(mark.source, mark.id, `gone:${key}`)),
       ]),
       ...marked.removed.map(({ source, id }) => keyOf(source, id)),
     ])
 
     return {
-      marks: this.#lingering.marks.flatMap((mark) => {
+      marks: this.#lingering.marks.flatMap(mark => {
         if (!mark.parts) {
           return again.has(keyOf(mark.source, mark.id)) ? [] : [mark]
         }
 
         const marked = mark.parts.marked.filter(
-          (part) => !again.has(keyOf(mark.source, mark.id, partKey(part))),
+          part => !again.has(keyOf(mark.source, mark.id, partKey(part))),
         )
         const gone = mark.parts.gone.filter(
           ({ key }) => !again.has(keyOf(mark.source, mark.id, `gone:${key}`)),
@@ -394,16 +399,16 @@ export class Marks {
   /** On screen as reading counts it: half the marked block or half the window, the tab shown. */
   #tick(): void {
     const now = performance.now()
-    const shown = document.visibilityState === "visible"
+    const shown = document.visibilityState === 'visible'
 
     for (const { element, target } of this.#placed) {
       const key = keyOf(
-        element.dataset.folioSource ?? "",
-        element.dataset.folioId ?? "",
+        element.dataset.folioSource ?? '',
+        element.dataset.folioId ?? '',
         element.dataset.folioPart,
       )
       const rect =
-        element.isConnected && !element.classList.contains("clearing") ? target() : undefined
+        element.isConnected && !element.classList.contains('clearing') ? target() : undefined
       const visible = rect ? Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0) : 0
       const on =
         shown &&
@@ -426,7 +431,7 @@ export class Marks {
         this.#readKeys.has(key) &&
         (this.#seenMs.get(key) ?? 0) >= SHOWN_MS &&
         !this.holding(element) &&
-        !element.classList.contains("clearing")
+        !element.classList.contains('clearing')
       ) {
         this.#fade(element, key)
       }
@@ -437,10 +442,10 @@ export class Marks {
     const cells = this.#subjects.get(element)?.cells ?? []
 
     for (const cell of cells) {
-      cell.classList.add("cell-clearing")
+      cell.classList.add('cell-clearing')
     }
 
-    element.classList.add("clearing")
+    element.classList.add('clearing')
     this.#readKeys.delete(key)
     this.#seenMs.delete(key)
     this.#onSince.delete(key)
@@ -449,32 +454,32 @@ export class Marks {
       this.#unmark(element)
 
       for (const cell of cells) {
-        cell.classList.remove("cell-clearing")
+        cell.classList.remove('cell-clearing')
       }
 
       element.remove()
-      this.#placed = this.#placed.filter((placed) => placed.element !== element)
+      this.#placed = this.#placed.filter(placed => placed.element !== element)
       this.#schedule()
     }, CLEAR_MS)
   }
 
   #forget(element: HTMLElement): void {
-    const { folioSource: source = "", folioId: id = "", folioPart: part } = element.dataset
+    const { folioSource: source = '', folioId: id = '', folioPart: part } = element.dataset
     const isIt = (item: { source: string; id: string }) => item.source === source && item.id === id
 
     if (part === undefined) {
-      this.#lingering.marks = this.#lingering.marks.filter((mark) => !isIt(mark))
-      this.#lingering.removed = this.#lingering.removed.filter((removed) => !isIt(removed))
+      this.#lingering.marks = this.#lingering.marks.filter(mark => !isIt(mark))
+      this.#lingering.removed = this.#lingering.removed.filter(removed => !isIt(removed))
       return
     }
 
-    this.#lingering.marks = this.#lingering.marks.map((mark) =>
+    this.#lingering.marks = this.#lingering.marks.map(mark =>
       isIt(mark) && mark.parts
         ? {
             ...mark,
             parts: {
               ...mark.parts,
-              marked: mark.parts.marked.filter((shown) => partKey(shown) !== part),
+              marked: mark.parts.marked.filter(shown => partKey(shown) !== part),
               gone: mark.parts.gone.filter(({ key }) => `gone:${key}` !== part),
             },
           }
@@ -487,12 +492,12 @@ export class Marks {
     const units = standsAlone(block, this.#article) ? unitsIn(block, this.writtenRows) : undefined
     const shown = units && partsShown(block, mark, units)
 
-    if (!units || !shown) {
+    if (!(units && shown)) {
       return false
     }
 
     const { source, id } = mark
-    const version = block.dataset.folioVersion ?? ""
+    const version = block.dataset.folioVersion ?? ''
 
     for (const part of shown) {
       const key = partKey(part)
@@ -500,7 +505,7 @@ export class Marks {
       const unit = part.count === 1 ? units.element(part.at) : undefined
       const cells =
         unit instanceof HTMLTableRowElement
-          ? (part.changedCells ?? []).flatMap((index) => unit.cells[index] ?? [])
+          ? (part.changedCells ?? []).flatMap(index => unit.cells[index] ?? [])
           : []
 
       bar.dataset.folioPart = key
@@ -508,16 +513,16 @@ export class Marks {
       this.#subjects.set(bar, { unit, cells })
 
       for (const cell of cells) {
-        cell.classList.add("cell-changed")
+        cell.classList.add('cell-changed')
       }
 
       if (unit instanceof HTMLTableRowElement) {
         this.#rows.add(unit)
       }
 
-      if (part.mark === "changed") {
-        bar.addEventListener("click", () =>
-          this.#toggle({ source, id, part: key }, bar, "What it said when you read it", () =>
+      if (part.mark === 'changed') {
+        bar.addEventListener('click', () =>
+          this.#toggle({ source, id, part: key }, bar, 'What it said when you read it', () =>
             earlier(part.before, part.after, part.data),
           ),
         )
@@ -531,13 +536,13 @@ export class Marks {
     }
 
     for (const { key, text, after, before } of mark.parts?.gone ?? []) {
-      const tick = this.#bar("removed", source, id)
+      const tick = this.#bar('removed', source, id)
       const part = `gone:${key}`
 
       tick.dataset.folioPart = part
       tick.dataset.folioVersion = version
-      tick.addEventListener("click", () =>
-        this.#toggle({ source, id, part }, tick, "Removed since you read it", () => struck(text)),
+      tick.addEventListener('click', () =>
+        this.#toggle({ source, id, part }, tick, 'Removed since you read it', () => struck(text)),
       )
       this.#put(
         tick,
@@ -578,7 +583,7 @@ export class Marks {
     const subject = this.#subjects.get(bar)
 
     for (const cell of subject?.cells ?? []) {
-      cell.classList.remove("cell-changed")
+      cell.classList.remove('cell-changed')
     }
 
     if (subject?.unit) {
@@ -596,33 +601,33 @@ export class Marks {
       return
     }
 
-    this.#upstream.append("Changed since you last read this page: ")
+    this.#upstream.append('Changed since you last read this page: ')
 
     for (const [index, { path, how, at }] of upstream.entries()) {
-      const link = Object.assign(document.createElement("a"), {
-        href: `/${path.split("/").map(encodeURIComponent).join("/")}`,
+      const link = Object.assign(document.createElement('a'), {
+        href: `/${path.split('/').map(encodeURIComponent).join('/')}`,
         textContent: path,
         title: new Date(at).toLocaleString(),
       })
       this.#upstream.append(
-        index > 0 ? "; " : "",
+        index > 0 ? '; ' : '',
         link,
-        ` (${how === "includes" ? "included" : "embedded data"}, ${new Date(at).toLocaleString()})`,
+        ` (${how === 'includes' ? 'included' : 'embedded data'}, ${new Date(at).toLocaleString()})`,
       )
     }
   }
 
   #bar(mark: keyof typeof LABELS, source: string, id: string): HTMLElement {
-    const bar = document.createElement(mark === "new" ? "span" : "button")
+    const bar = document.createElement(mark === 'new' ? 'span' : 'button')
 
     bar.className = `read-mark mark-${mark}`
     bar.title = LABELS[mark]
-    bar.setAttribute("aria-label", LABELS[mark])
+    bar.setAttribute('aria-label', LABELS[mark])
     bar.dataset.folioSource = source
     bar.dataset.folioId = id
 
     if (bar instanceof HTMLButtonElement) {
-      bar.type = "button"
+      bar.type = 'button'
     }
 
     return bar
@@ -639,18 +644,18 @@ export class Marks {
       return
     }
 
-    const heading = Object.assign(document.createElement("p"), {
-      className: "mark-panel-title",
+    const heading = Object.assign(document.createElement('p'), {
+      className: 'mark-panel-title',
       textContent: title,
     })
-    const close = Object.assign(document.createElement("button"), {
-      className: "mark-panel-close",
-      type: "button",
-      textContent: "Close",
+    const close = Object.assign(document.createElement('button'), {
+      className: 'mark-panel-close',
+      type: 'button',
+      textContent: 'Close',
     })
-    const text = Object.assign(document.createElement("pre"), { className: "mark-panel-text" })
+    const text = Object.assign(document.createElement('pre'), { className: 'mark-panel-text' })
 
-    close.addEventListener("click", () => this.#close())
+    close.addEventListener('click', () => this.#close())
     text.append(body())
     this.#panel.replaceChildren(heading, close, text)
     this.#panel.hidden = false
@@ -689,8 +694,8 @@ export class Marks {
  * differs to the last; undefined when every line is the same.
  */
 export function changedShare(read: string, now: string): [number, number] | undefined {
-  const before = read.split("\n")
-  const after = now.split("\n")
+  const before = read.split('\n')
+  const after = now.split('\n')
   let first = 0
   let last = 0
 
@@ -725,7 +730,7 @@ function partsShown(block: HTMLElement, mark: Mark, units: Units): Shown[] | und
     return undefined
   }
 
-  const shown: Shown[] = parts.marked.map((part) => ({ ...part }))
+  const shown: Shown[] = parts.marked.map(part => ({ ...part }))
   const data = dataIn(block, units, mark.data ?? [])
 
   if (!data) {
@@ -733,12 +738,12 @@ function partsShown(block: HTMLElement, mark: Mark, units: Units): Shown[] | und
   }
 
   for (const [at, references] of data) {
-    const holding = shown.find((part) => part.at <= at && at < part.at + part.count)
+    const holding = shown.find(part => part.at <= at && at < part.at + part.count)
 
     if (holding) {
       holding.data = references
     } else {
-      shown.push({ at, count: 1, mark: "changed", data: references })
+      shown.push({ at, count: 1, mark: 'changed', data: references })
     }
   }
 
@@ -753,10 +758,10 @@ function dataIn(
   const found = new Map<number, string[]>()
   const placed = new Set<string>()
 
-  for (const embed of block.querySelectorAll<HTMLElement>("[data-embed]")) {
+  for (const embed of block.querySelectorAll<HTMLElement>('[data-embed]')) {
     const references = Object.keys(embedVersions(embed))
-      .map((key) => key.slice(key.indexOf("\n") + 1))
-      .filter((reference) => data.includes(reference))
+      .map(key => key.slice(key.indexOf('\n') + 1))
+      .filter(reference => data.includes(reference))
     const at = references.length > 0 ? units.indexOf(embed) : -1
 
     if (at >= 0) {
@@ -768,7 +773,7 @@ function dataIn(
     }
   }
 
-  return data.every((reference) => placed.has(reference)) ? found : undefined
+  return data.every(reference => placed.has(reference)) ? found : undefined
 }
 
 /** A table's rows - header first, body as written - a list's items in order, or a code block's lines. */
@@ -778,14 +783,14 @@ function unitsIn(
 ): Units | undefined {
   if (block instanceof HTMLTableElement) {
     const body = writtenRows(block) ?? [...(block.tBodies[0]?.rows ?? [])]
-    return elementUnits([...(block.tHead?.rows ?? []), ...body], "tr", rectOf)
+    return elementUnits([...(block.tHead?.rows ?? []), ...body], 'tr', rectOf)
   }
 
   if (block instanceof HTMLUListElement || block instanceof HTMLOListElement) {
-    return elementUnits([...block.querySelectorAll<HTMLElement>("li")], "li", ownRect)
+    return elementUnits([...block.querySelectorAll<HTMLElement>('li')], 'li', ownRect)
   }
 
-  const code = block.matches("pre") ? block.querySelector<HTMLElement>(":scope > code") : null
+  const code = block.matches('pre') ? block.querySelector<HTMLElement>(':scope > code') : null
   return code ? lineUnits(code) : undefined
 }
 
@@ -796,8 +801,8 @@ function elementUnits(
 ): Units {
   return {
     count: elements.length,
-    element: (at) => elements[at],
-    indexOf: (node) => elements.indexOf(node.closest<HTMLElement>(selector) as HTMLElement),
+    element: at => elements[at],
+    indexOf: node => elements.indexOf(node.closest<HTMLElement>(selector) as HTMLElement),
     rect: (at, count) => union(elements.slice(at, at + count).map(rect)),
   }
 }
@@ -805,9 +810,9 @@ function elementUnits(
 /** A list item's own lines: a nested list below them is its own items'. */
 function ownRect(item: HTMLElement): DOMRect | undefined {
   const whole = rectOf(item)
-  const nested = item.querySelector(":scope > ul, :scope > ol")
+  const nested = item.querySelector(':scope > ul, :scope > ol')
 
-  if (!whole || !nested) {
+  if (!(whole && nested)) {
     return whole
   }
 
@@ -821,9 +826,9 @@ function ownRect(item: HTMLElement): DOMRect | undefined {
 
 /** A run of lines is measured with its line breaks, so an empty line has a height too. */
 function lineUnits(code: HTMLElement): Units {
-  const text = code.textContent ?? ""
-  const starts = [0, ...[...text.matchAll(/\n/g)].map((found) => found.index + 1)]
-  const count = text === "" ? 0 : text.replace(/\n$/, "").split("\n").length
+  const text = code.textContent ?? ''
+  const starts = [0, ...[...text.matchAll(/\n/g)].map(found => found.index + 1)]
+  const count = text === '' ? 0 : text.replace(/\n$/, '').split('\n').length
   const nodes: Text[] = []
   const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT)
 
@@ -863,16 +868,16 @@ function lineUnits(code: HTMLElement): Units {
 }
 
 function union(rects: (DOMRect | undefined)[]): DOMRect | undefined {
-  const shown = rects.filter((rect) => rect !== undefined)
+  const shown = rects.filter(rect => rect !== undefined)
 
   if (shown.length === 0) {
     return undefined
   }
 
-  const top = Math.min(...shown.map((rect) => rect.top))
-  const bottom = Math.max(...shown.map((rect) => rect.bottom))
-  const left = Math.min(...shown.map((rect) => rect.left))
-  const right = Math.max(...shown.map((rect) => rect.right))
+  const top = Math.min(...shown.map(rect => rect.top))
+  const bottom = Math.max(...shown.map(rect => rect.bottom))
+  const left = Math.min(...shown.map(rect => rect.left))
+  const right = Math.max(...shown.map(rect => rect.right))
 
   return new DOMRect(left, top, right - left, bottom - top)
 }
@@ -886,12 +891,12 @@ function tickFolded(
   next: HTMLElement | undefined,
   closedAfter: boolean,
 ): HTMLElement | undefined {
-  const opening = previous?.matches(".folded")
+  const opening = previous?.matches('.folded')
     ? previous
     : previous instanceof HTMLDetailsElement && closedAfter
       ? previous.open
-        ? (previous.querySelector<HTMLElement>(":scope > summary .folded") ?? undefined)
-        : (previous.querySelector<HTMLElement>(":scope > summary") ?? previous)
+        ? (previous.querySelector<HTMLElement>(':scope > summary .folded') ?? undefined)
+        : (previous.querySelector<HTMLElement>(':scope > summary') ?? previous)
       : undefined
 
   return (next && foldedUnder(next)) ?? (previous && foldedUnder(previous)) ?? opening
@@ -904,7 +909,7 @@ function standsAlone(block: HTMLElement, article: HTMLElement | undefined): bool
       return true
     }
 
-    if (!(node instanceof HTMLDetailsElement || node.classList.contains("fold"))) {
+    if (!(node instanceof HTMLDetailsElement || node.classList.contains('fold'))) {
       return false
     }
   }
@@ -924,14 +929,14 @@ function earlier(
   const shown = document.createDocumentFragment()
 
   if (before !== undefined) {
-    shown.append(drawDiff(before, after ?? ""))
+    shown.append(drawDiff(before, after ?? ''))
   }
 
   if (data) {
     shown.append(
-      Object.assign(document.createElement("span"), {
-        className: "mark-data",
-        textContent: `${before === undefined ? "" : "\n\n"}Its data changed since you read it: ${data.join(", ")}`,
+      Object.assign(document.createElement('span'), {
+        className: 'mark-data',
+        textContent: `${before === undefined ? '' : '\n\n'}Its data changed since you read it: ${data.join(', ')}`,
       }),
     )
   }
@@ -940,15 +945,15 @@ function earlier(
 }
 
 function struck(text: string): Node {
-  return Object.assign(document.createElement("del"), { textContent: text })
+  return Object.assign(document.createElement('del'), { textContent: text })
 }
 
 function keyOf(source: string, id: string, part?: string): string {
-  return `${source}\0${id}\0${part ?? ""}`
+  return `${source}\0${id}\0${part ?? ''}`
 }
 
 function partKey(part: { at: number; count: number }): string {
-  return Array.from({ length: part.count }, (_, k) => part.at + k).join(",")
+  return Array.from({ length: part.count }, (_, k) => part.at + k).join(',')
 }
 
 function rectOf(element: Element): DOMRect | undefined {

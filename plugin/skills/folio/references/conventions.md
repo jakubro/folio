@@ -63,6 +63,7 @@ kinds:
     where: stations/*.md
     fields:
       id: {from: name}
+      title: {from: title}
       status: {from: label}
       owner: {from: label}
       calibrated: {from: label, type: date}
@@ -82,7 +83,7 @@ kinds:
 
 | Field option | Values |
 |---|---|
-| `from` | `frontmatter`, `label`, `section`, `folder` or `name` |
+| `from` | `frontmatter`, `label`, `section`, `folder`, `name` or `title` |
 | `key` | The frontmatter key, label or heading to read; the field's name by default |
 | `type` | `text` (the default), `number`, `date`, `link` or `list` |
 | `of` | A list's item type: `text` (the default), `number`, `date` or `link` |
@@ -93,7 +94,7 @@ kinds:
 
 - **label** - a line `**Label:** value`, `**Label**: value` or `Label: value` starting any line of a paragraph or a list item, matched ignoring case. Labels stack line under line in one paragraph.
 - **section** - the text under the heading named by `key`, matched ignoring case, up to the next heading of its level or above.
-- **frontmatter** - a key of the YAML frontmatter. **folder** - the name of the folder holding the document. **name** - the file's name without its extension.
+- **frontmatter** - a key of the YAML frontmatter. **folder** - the name of the folder holding the document. **name** - the file's name without its extension. **title** - the text of the document's one h1 outside `<details>`, empty with none or several; read it here rather than joining `folio.documents`, so a query over the kind moves only when the kind's own documents do.
 - **text** is the plain text a reader sees, without markup. **date** is an ISO date or time. A **list** is written as list items, or set apart by commas.
 - **link** with `to` - a markdown link to a document of that kind, or an id written anywhere in the line, so notes beside the links stay notes. A link to the web is taken as written.
 - A value that does not fit its field, or a list item naming nothing, is listed in health under *Values that do not fit their field*, at its line.

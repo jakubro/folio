@@ -1,9 +1,9 @@
 /** Whether another program holds a file open for writing, told on a worker thread so no request waits on it. */
 
-import { createHash } from "node:crypto"
-import fs from "node:fs"
-import { Worker } from "node:worker_threads"
-import { readRegularOff, readRegularText } from "./files.ts"
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import { Worker } from 'node:worker_threads'
+import { readRegularOff, readRegularText } from './files.ts'
 
 interface Waiting {
   resolve: (held: boolean) => void
@@ -17,7 +17,7 @@ const READS = 5
 const TIMES_KEPT = 1000
 const TIMES = new Map<string, number>()
 const WORKER = new URL(
-  import.meta.url.endsWith(".ts") ? "./writers-worker.ts" : "./writers-worker.js",
+  import.meta.url.endsWith('.ts') ? './writers-worker.ts' : './writers-worker.js',
   import.meta.url,
 )
 
@@ -44,7 +44,7 @@ export class Writers {
     this.#worker ??= this.#start()
     clearTimeout(this.#idle)
 
-    return new Promise((resolve) => {
+    return new Promise(resolve => {
       this.#waiting.set(id, { resolve })
       this.#worker?.postMessage({ id, file, dev, ino })
     })
@@ -60,26 +60,26 @@ export class Writers {
     for (;;) {
       const read = await steadyReadOff(file)
 
-      if (read?.text !== "" || Date.now() >= until) {
+      if (read?.text !== '' || Date.now() >= until) {
         return read && { text: read.text, at: read.at }
       }
 
       if (!(await this.held(file, read.stat))) {
         const again = await steadyReadOff(file)
 
-        if (again?.text !== "" || unmoved(read.stat, again.stat)) {
+        if (again?.text !== '' || unmoved(read.stat, again.stat)) {
           return again && { text: again.text, at: again.at }
         }
       }
 
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+      await new Promise(resolve => setTimeout(resolve, POLL_MS))
     }
   }
 
   #start(): Worker {
     const worker = new Worker(this.#script)
     worker.unref()
-    worker.on("message", ({ id, held }: { id: number; held: boolean }) => {
+    worker.on('message', ({ id, held }: { id: number; held: boolean }) => {
       this.#waiting.get(id)?.resolve(held)
       this.#waiting.delete(id)
 
@@ -93,8 +93,8 @@ export class Writers {
         this.#idle.unref()
       }
     })
-    worker.on("error", () => this.#died(worker))
-    worker.on("exit", () => this.#died(worker))
+    worker.on('error', () => this.#died(worker))
+    worker.on('exit', () => this.#died(worker))
     return worker
   }
 
@@ -126,7 +126,7 @@ export function heldForWriting(file: string, { dev, ino }: { dev: number; ino: n
   let pids: string[]
 
   try {
-    pids = fs.readdirSync("/proc").filter((pid) => /^\d+$/.test(pid) && Number(pid) !== process.pid)
+    pids = fs.readdirSync('/proc').filter(pid => /^\d+$/.test(pid) && Number(pid) !== process.pid)
   } catch {
     return false
   }
@@ -151,8 +151,8 @@ export function heldForWriting(file: string, { dev, ino }: { dev: number; ino: n
           continue
         }
 
-        const info = fs.readFileSync(`/proc/${pid}/fdinfo/${descriptor}`, "utf8")
-        const flags = Number.parseInt(/^flags:\s*(\d+)/m.exec(info)?.[1] ?? "0", 8)
+        const info = fs.readFileSync(`/proc/${pid}/fdinfo/${descriptor}`, 'utf8')
+        const flags = Number.parseInt(/^flags:\s*(\d+)/m.exec(info)?.[1] ?? '0', 8)
         const held = /^ino:\s*(\d+)/m.exec(info)?.[1]
 
         // The access mode's two bits: write only or read and write.
@@ -245,7 +245,7 @@ function noted(
 }
 
 function hashOf(text: string): string {
-  return createHash("sha1").update(text).digest("hex")
+  return createHash('sha1').update(text).digest('hex')
 }
 
 function unmoved(before: fs.Stats, after: fs.Stats): boolean {
@@ -254,7 +254,7 @@ function unmoved(before: fs.Stats, after: fs.Stats): boolean {
 
 /** Sockets, pipes and anonymous inodes link to `kind:[...]`, and a memory file to `/memfd:`. */
 function onFile(target: string): boolean {
-  return target.startsWith("/") && !target.startsWith("/memfd:")
+  return target.startsWith('/') && !target.startsWith('/memfd:')
 }
 
 /** Read from the mount table as another program's descriptor is, not from stat, whose device can differ. */
@@ -262,8 +262,8 @@ function ownDevice(file: string, mounts: Map<string, string>): string | undefine
   let handle: number | undefined
 
   try {
-    handle = fs.openSync(file, "r")
-    return deviceOf("self", fs.readFileSync(`/proc/self/fdinfo/${handle}`, "utf8"), mounts)
+    handle = fs.openSync(file, 'r')
+    return deviceOf('self', fs.readFileSync(`/proc/self/fdinfo/${handle}`, 'utf8'), mounts)
   } catch {
     return undefined
   } finally {
@@ -277,11 +277,11 @@ function deviceOf(pid: string, info: string, mounts: Map<string, string>): strin
   const mount = /^mnt_id:\s*(\d+)/m.exec(info)?.[1]
 
   if (!mounts.has(pid)) {
-    mounts.set(pid, fs.readFileSync(`/proc/${pid}/mountinfo`, "utf8"))
+    mounts.set(pid, fs.readFileSync(`/proc/${pid}/mountinfo`, 'utf8'))
   }
 
   return (mounts.get(pid) as string)
-    .split("\n")
-    .find((line) => line.startsWith(`${mount} `))
-    ?.split(" ")[2]
+    .split('\n')
+    .find(line => line.startsWith(`${mount} `))
+    ?.split(' ')[2]
 }

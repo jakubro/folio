@@ -1,19 +1,19 @@
 /** Views Folio builds itself, each named by a query on an address rather than by a file. */
 
-import type { Need, NeedsState } from "../server/needs.ts"
-import type { StaleState } from "../server/stale.ts"
-import type { ChangedDocument } from "../server/versions.ts"
-import type { Theme } from "./render.ts"
-import { href } from "./tree.ts"
+import type { Need, NeedsState } from '../server/needs.ts'
+import type { StaleState } from '../server/stale.ts'
+import type { ChangedDocument } from '../server/versions.ts'
+import type { Theme } from './render.ts'
+import { href } from './tree.ts'
 
 export type ViewName =
-  | "catch-up"
-  | "history"
-  | "digest"
-  | "health"
-  | "needs"
-  | "stale"
-  | "not-found"
+  | 'catch-up'
+  | 'history'
+  | 'digest'
+  | 'health'
+  | 'needs'
+  | 'stale'
+  | 'not-found'
 
 export interface Changes {
   documents: ChangedDocument[]
@@ -33,37 +33,35 @@ export interface ViewPage {
   article: () => HTMLElement | Promise<HTMLElement>
 }
 
-const NAMES: ViewName[] = ["catch-up", "history", "digest", "health", "stale"]
+const NAMES: ViewName[] = ['catch-up', 'history', 'digest', 'health', 'stale']
 
 /** Whether agents are told what the reader reads and looks at, and the switch the page wires up. */
 export const sharing = { paused: false, toggle: (_paused: boolean) => {} }
-const RELATIVE = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
+const RELATIVE = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
 const DAY_MS = 86_400_000
 const RETRY_MS = 2000
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
-  ["day", DAY_MS],
-  ["hour", 3_600_000],
-  ["minute", 60_000],
+  ['day', DAY_MS],
+  ['hour', 3_600_000],
+  ['minute', 60_000],
 ]
-const SINCE_YESTERDAY = "Since yesterday"
-const OLDER = "Older"
+const SINCE_YESTERDAY = 'Since yesterday'
+const OLDER = 'Older'
 const WITHIN_DAYS: [string, number][] = [
-  ["Past week", 7],
-  ["Past month", 30],
-  ["Past quarter", 90],
-  ["Past year", 365],
+  ['Past week', 7],
+  ['Past month', 30],
+  ['Past quarter', 90],
+  ['Past year', 365],
 ]
 
 /** The view an address names; the served folder's own address, with no query, is what needs you. */
 export function viewOf(search: string, pathname: string): ViewName | undefined {
   const query = new URLSearchParams(search)
-  return (
-    NAMES.find((name) => query.has(name)) ?? (pathname === "/" && !search ? "needs" : undefined)
-  )
+  return NAMES.find(name => query.has(name)) ?? (pathname === '/' && !search ? 'needs' : undefined)
 }
 
 export async function fetchChanges(): Promise<Changes | undefined> {
-  const response = await fetch("/?changed")
+  const response = await fetch('/?changed')
   return response.ok ? response.json() : undefined
 }
 
@@ -73,64 +71,64 @@ export async function loadView(
   search: string,
   theme: Theme,
 ): Promise<ViewPage | undefined> {
-  if (name === "history") {
-    const { historyPage } = await import("./history.ts")
+  if (name === 'history') {
+    const { historyPage } = await import('./history.ts')
     const article = await historyPage(urlPath, new URLSearchParams(search), theme)
     return (
       article && {
-        title: article.querySelector("h1")?.textContent ?? urlPath,
+        title: article.querySelector('h1')?.textContent ?? urlPath,
         version: null,
         article: () => article,
       }
     )
   }
 
-  if (name === "digest") {
-    const { digestPage } = await import("./digest.ts")
+  if (name === 'digest') {
+    const { digestPage } = await import('./digest.ts')
     const article = await digestPage(new URLSearchParams(search))
-    return { title: "Digest", version: null, article: () => article }
+    return { title: 'Digest', version: null, article: () => article }
   }
 
-  if (name === "health") {
-    const { healthPage } = await import("./health.ts")
+  if (name === 'health') {
+    const { healthPage } = await import('./health.ts')
     const page = await healthPage()
-    return page && { title: "Health", version: page.version, article: () => page.article }
+    return page && { title: 'Health', version: page.version, article: () => page.article }
   }
 
-  if (name === "stale") {
-    const response = await fetch("/?stale-data")
+  if (name === 'stale') {
+    const response = await fetch('/?stale-data')
     const state: StaleState | undefined = response.ok ? await response.json() : undefined
     return (
       state && {
-        title: "Outlived documents",
+        title: 'Outlived documents',
         version: state.version,
         article: () => staleArticle(state),
       }
     )
   }
 
-  if (name === "needs") {
-    const response = await fetch("/?needs-data")
+  if (name === 'needs') {
+    const response = await fetch('/?needs-data')
     const state: NeedsState | undefined = response.ok ? await response.json() : undefined
     return (
       state && {
-        title: "What needs you",
+        title: 'What needs you',
         version: state.version,
         article: () => needsArticle(state),
       }
     )
   }
 
-  if (name === "not-found") {
+  if (name === 'not-found') {
     const known = (await notFoundOf(urlPath)) ?? { history: false, named: [], ready: true }
-    return { title: "Not found", version: null, article: () => notFoundArticle(urlPath, known) }
+    return { title: 'Not found', version: null, article: () => notFoundArticle(urlPath, known) }
   }
 
-  if (name === "catch-up") {
+  if (name === 'catch-up') {
     const changes = await fetchChanges()
     return (
       changes && {
-        title: "Catch up",
+        title: 'Catch up',
         version: changes.version,
         article: () => catchUp(changes),
       }
@@ -142,14 +140,14 @@ export async function loadView(
 
 function ago(at: string, now = Date.now()): string {
   const elapsed = new Date(at).getTime() - now
-  const [unit, size] = UNITS.find(([, ms]) => Math.abs(elapsed) >= ms) ?? ["second", 1000]
+  const [unit, size] = UNITS.find(([, ms]) => Math.abs(elapsed) >= ms) ?? ['second', 1000]
   return RELATIVE.format(Math.round(elapsed / size), unit)
 }
 
 function byPeriod<T extends { at?: string }>(items: T[], now = new Date()): [string, T[]][] {
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime()
   const groups = new Map<string, T[]>(
-    [SINCE_YESTERDAY, ...WITHIN_DAYS.map(([name]) => name), OLDER].map((name) => [name, []]),
+    [SINCE_YESTERDAY, ...WITHIN_DAYS.map(([name]) => name), OLDER].map(name => [name, []]),
   )
 
   for (const item of items) {
@@ -167,29 +165,29 @@ function byPeriod<T extends { at?: string }>(items: T[], now = new Date()): [str
 }
 
 function catchUp({ documents }: Changes): HTMLElement {
-  const element = viewArticle("Catch up")
-  const digests = Object.assign(document.createElement("p"), { className: "history-of" })
+  const element = viewArticle('Catch up')
+  const digests = Object.assign(document.createElement('p'), { className: 'history-of' })
 
   digests.append(
-    "Digest of ",
-    Object.assign(document.createElement("a"), { href: "/?digest", textContent: "today" }),
-    ", ",
-    Object.assign(document.createElement("a"), {
-      href: "/?digest&period=week",
-      textContent: "this week",
+    'Digest of ',
+    Object.assign(document.createElement('a'), { href: '/?digest', textContent: 'today' }),
+    ', ',
+    Object.assign(document.createElement('a'), {
+      href: '/?digest&period=week',
+      textContent: 'this week',
     }),
-    " or any period",
+    ' or any period',
   )
   element.append(digests)
 
   for (const [period, held] of byPeriod(documents)) {
-    element.append(section("h2", period), catchUpList(held))
+    element.append(section('h2', period), catchUpList(held))
   }
 
   if (documents.length === 0) {
     element.append(
-      Object.assign(document.createElement("p"), {
-        textContent: "Nothing you have read has changed since.",
+      Object.assign(document.createElement('p'), {
+        textContent: 'Nothing you have read has changed since.',
       }),
     )
   }
@@ -198,25 +196,25 @@ function catchUp({ documents }: Changes): HTMLElement {
 }
 
 function catchUpList(documents: ChangedDocument[]): HTMLElement {
-  const list = document.createElement("ul")
+  const list = document.createElement('ul')
 
-  list.className = "catch-up"
+  list.className = 'catch-up'
   list.append(
     ...documents.map(({ path, blocks, at }) => {
-      const item = document.createElement("li")
-      const link = Object.assign(document.createElement("a"), {
+      const item = document.createElement('li')
+      const link = Object.assign(document.createElement('a'), {
         href: href(path),
         textContent: path,
       })
-      const time = Object.assign(document.createElement("time"), {
+      const time = Object.assign(document.createElement('time'), {
         dateTime: at,
         textContent: ago(at),
         title: new Date(at).toLocaleString(),
       })
-      const detail = document.createElement("span")
+      const detail = document.createElement('span')
 
-      detail.className = "catch-up-detail"
-      detail.append(`${blocks} ${blocks === 1 ? "block" : "blocks"} changed, `, time)
+      detail.className = 'catch-up-detail'
+      detail.append(`${blocks} ${blocks === 1 ? 'block' : 'blocks'} changed, `, time)
 
       item.append(link, detail)
       return item
@@ -225,52 +223,52 @@ function catchUpList(documents: ChangedDocument[]): HTMLElement {
   return list
 }
 
-const SOURCES: Record<Need["source"], string> = {
-  error: "Errors",
-  problem: "Problems in documents you read",
-  attention: "Needing attention",
-  changed: "Changed since you read it",
+const SOURCES: Record<Need['source'], string> = {
+  error: 'Errors',
+  problem: 'Problems in documents you read',
+  attention: 'Needing attention',
+  changed: 'Changed since you read it',
 }
 
 function needsArticle({ ready, needs }: NeedsState): HTMLElement {
-  const element = viewArticle("What needs you")
-  const files = Object.assign(document.createElement("p"), { className: "history-of" })
+  const element = viewArticle('What needs you')
+  const files = Object.assign(document.createElement('p'), { className: 'history-of' })
 
   files.append(
-    Object.assign(document.createElement("a"), {
-      href: "/?files",
-      className: "needs-files",
-      textContent: "Every file of the folder",
+    Object.assign(document.createElement('a'), {
+      href: '/?files',
+      className: 'needs-files',
+      textContent: 'Every file of the folder',
     }),
-    " \u00b7 ",
-    Object.assign(document.createElement("a"), {
-      href: "/?stale",
-      className: "needs-stale",
-      textContent: "Documents that may have outlived their use",
+    ' \u00b7 ',
+    Object.assign(document.createElement('a'), {
+      href: '/?stale',
+      className: 'needs-stale',
+      textContent: 'Documents that may have outlived their use',
     }),
   )
   element.append(files, sharingSwitch())
 
   if (!ready) {
     element.append(
-      Object.assign(document.createElement("p"), {
-        textContent: "Folio is still reading the folder.",
+      Object.assign(document.createElement('p'), {
+        textContent: 'Folio is still reading the folder.',
       }),
     )
   }
 
-  for (const source of Object.keys(SOURCES) as Need["source"][]) {
-    const found = needs.filter((need) => need.source === source)
+  for (const source of Object.keys(SOURCES) as Need['source'][]) {
+    const found = needs.filter(need => need.source === source)
 
     if (found.length === 0) {
       continue
     }
 
-    element.append(section("h2", SOURCES[source]))
+    element.append(section('h2', SOURCES[source]))
 
-    if (source === "changed") {
+    if (source === 'changed') {
       for (const [period, held] of byPeriod(found)) {
-        element.append(section("h3", period), needsList(source, held))
+        element.append(section('h3', period), needsList(source, held))
       }
     } else {
       element.append(needsList(source, found))
@@ -279,30 +277,30 @@ function needsArticle({ ready, needs }: NeedsState): HTMLElement {
 
   if (ready && needs.length === 0) {
     element.append(
-      Object.assign(document.createElement("p"), { textContent: "Nothing needs you." }),
+      Object.assign(document.createElement('p'), { textContent: 'Nothing needs you.' }),
     )
   }
 
   return element
 }
 
-function needsList(source: Need["source"], found: Need[]): HTMLElement {
-  const list = document.createElement("ul")
+function needsList(source: Need['source'], found: Need[]): HTMLElement {
+  const list = document.createElement('ul')
   list.className = `needs needs-${source}`
   list.append(
     ...found.map(({ path, line, what, at }) => {
-      const item = document.createElement("li")
-      const link = Object.assign(document.createElement("a"), {
+      const item = document.createElement('li')
+      const link = Object.assign(document.createElement('a'), {
         href: href(path),
         textContent: line ? `${path}:${line}` : path,
       })
 
-      item.append(link, " ", what)
+      item.append(link, ' ', what)
 
       if (at) {
         item.append(
-          " ",
-          Object.assign(document.createElement("time"), {
+          ' ',
+          Object.assign(document.createElement('time'), {
             dateTime: at,
             textContent: ago(at),
             title: new Date(at).toLocaleString(),
@@ -317,14 +315,14 @@ function needsList(source: Need["source"], found: Need[]): HTMLElement {
 }
 
 function staleArticle({ ready, documents }: StaleState): HTMLElement {
-  const element = viewArticle("Outlived documents")
+  const element = viewArticle('Outlived documents')
 
   element.append(
-    Object.assign(document.createElement("p"), {
-      className: "history-of",
+    Object.assign(document.createElement('p'), {
+      className: 'history-of',
       textContent: ready
-        ? "Documents that have probably outlived their use. Folio only lists them: archive or remove them by hand."
-        : "Folio is still reading the folder.",
+        ? 'Documents that have probably outlived their use. Folio only lists them: archive or remove them by hand.'
+        : 'Folio is still reading the folder.',
     }),
   )
 
@@ -332,15 +330,15 @@ function staleArticle({ ready, documents }: StaleState): HTMLElement {
     return element
   }
 
-  const list = document.createElement("ul")
-  list.className = "stale"
+  const list = document.createElement('ul')
+  list.className = 'stale'
   list.append(
     ...documents.map(({ path, changed, why }) => {
-      const item = document.createElement("li")
+      const item = document.createElement('li')
       item.append(
-        Object.assign(document.createElement("a"), { href: href(path), textContent: path }),
+        Object.assign(document.createElement('a'), { href: href(path), textContent: path }),
         ` - ${why}, changed `,
-        Object.assign(document.createElement("time"), {
+        Object.assign(document.createElement('time'), {
           dateTime: changed,
           textContent: ago(changed),
           title: new Date(changed).toLocaleString(),
@@ -352,7 +350,7 @@ function staleArticle({ ready, documents }: StaleState): HTMLElement {
   element.append(
     documents.length > 0
       ? list
-      : Object.assign(document.createElement("p"), { textContent: "None." }),
+      : Object.assign(document.createElement('p'), { textContent: 'None.' }),
   )
   return element
 }
@@ -363,7 +361,7 @@ async function notFoundOf(urlPath: string): Promise<NotFound | undefined> {
 }
 
 function notFoundArticle(urlPath: string, known: NotFound): HTMLElement {
-  const element = viewArticle("Not found")
+  const element = viewArticle('Not found')
 
   element.append(...notFoundParts(urlPath, known))
 
@@ -375,7 +373,7 @@ function notFoundArticle(urlPath: string, known: NotFound): HTMLElement {
 }
 
 async function untilRead(element: HTMLElement, urlPath: string): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, RETRY_MS))
+  await new Promise(resolve => setTimeout(resolve, RETRY_MS))
   const known = element.isConnected ? await notFoundOf(urlPath) : undefined
 
   if (!element.isConnected) {
@@ -393,45 +391,45 @@ async function untilRead(element: HTMLElement, urlPath: string): Promise<void> {
 
 function notFoundParts(urlPath: string, { history, moved, named }: NotFound): HTMLElement[] {
   const parts: HTMLElement[] = []
-  const nothing = document.createElement("p")
+  const nothing = document.createElement('p')
 
   nothing.append(
-    "Nothing is at ",
-    Object.assign(document.createElement("code"), { textContent: `/${urlPath}` }),
-    ".",
+    'Nothing is at ',
+    Object.assign(document.createElement('code'), { textContent: `/${urlPath}` }),
+    '.',
   )
   parts.push(nothing)
 
   if (history) {
-    const past = document.createElement("p")
+    const past = document.createElement('p')
     past.append(
-      "A document was here: ",
-      Object.assign(document.createElement("a"), {
+      'A document was here: ',
+      Object.assign(document.createElement('a'), {
         href: `${href(moved ?? urlPath)}?history`,
-        className: "not-found-history",
-        textContent: "its history",
+        className: 'not-found-history',
+        textContent: 'its history',
       }),
-      ".",
+      '.',
     )
     parts.push(past)
   }
 
   if (named.length > 0) {
-    const list = document.createElement("ul")
-    list.className = "not-found-named"
+    const list = document.createElement('ul')
+    list.className = 'not-found-named'
     list.append(
-      ...named.map((path) => {
-        const item = document.createElement("li")
+      ...named.map(path => {
+        const item = document.createElement('li')
         item.append(
-          Object.assign(document.createElement("a"), { href: href(path), textContent: path }),
+          Object.assign(document.createElement('a'), { href: href(path), textContent: path }),
         )
         return item
       }),
     )
     parts.push(
-      Object.assign(document.createElement("p"), {
+      Object.assign(document.createElement('p'), {
         textContent:
-          named.length === 1 ? "A document of the same name:" : "Documents of the same name:",
+          named.length === 1 ? 'A document of the same name:' : 'Documents of the same name:',
       }),
       list,
     )
@@ -441,37 +439,37 @@ function notFoundParts(urlPath: string, { history, moved, named }: NotFound): HT
 }
 
 function sharingSwitch(): HTMLElement {
-  const line = Object.assign(document.createElement("p"), { className: "sharing" })
-  const toggle = Object.assign(document.createElement("button"), {
-    type: "button",
-    className: "sharing-toggle",
-    textContent: sharing.paused ? "Resume sharing" : "Pause sharing",
+  const line = Object.assign(document.createElement('p'), { className: 'sharing' })
+  const toggle = Object.assign(document.createElement('button'), {
+    type: 'button',
+    className: 'sharing-toggle',
+    textContent: sharing.paused ? 'Resume sharing' : 'Pause sharing',
   })
 
-  toggle.setAttribute("aria-pressed", String(sharing.paused))
-  toggle.addEventListener("click", () => sharing.toggle(!sharing.paused))
+  toggle.setAttribute('aria-pressed', String(sharing.paused))
+  toggle.addEventListener('click', () => sharing.toggle(!sharing.paused))
   line.append(
     sharing.paused
-      ? "Sharing with agents is paused: they are told so, not what you read or look at. "
-      : "Agents can read what you read, what is new to you, what needs you and what you look at. ",
+      ? 'Sharing with agents is paused: they are told so, not what you read or look at. '
+      : 'Agents can read what you read, what is new to you, what needs you and what you look at. ',
     toggle,
   )
   return line
 }
 
 /** The outline lists it; `data-outline` also keeps it from folding as a document's heading. */
-function section(tag: "h2" | "h3", text: string): HTMLElement {
+function section(tag: 'h2' | 'h3', text: string): HTMLElement {
   const heading = Object.assign(document.createElement(tag), {
     textContent: text,
-    id: text.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+    id: text.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
   })
   heading.dataset.outline = tag[1]
   return heading
 }
 
 function viewArticle(title: string): HTMLElement {
-  const element = document.createElement("article")
-  element.className = "markdown-body view"
-  element.append(Object.assign(document.createElement("h1"), { textContent: title }))
+  const element = document.createElement('article')
+  element.className = 'markdown-body view'
+  element.append(Object.assign(document.createElement('h1'), { textContent: title }))
   return element
 }

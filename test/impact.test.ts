@@ -1,26 +1,28 @@
-import assert from "node:assert/strict"
-import fs from "node:fs"
-import os from "node:os"
-import path from "node:path"
-import { after, test } from "node:test"
-import { Data } from "../src/server/data.ts"
-import { impactOf } from "../src/server/impact.ts"
-import { Indexer } from "../src/server/indexer.ts"
-import { Model } from "../src/server/model.ts"
+/** What a change to a file would move: the documents that include it or read its data. */
 
-const indexer = new Indexer(new URL("../src/server/index-worker.ts", import.meta.url))
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterAll, test } from 'vitest'
+import { Data } from '../src/server/data.ts'
+import { impactOf } from '../src/server/impact.ts'
+import { Indexer } from '../src/server/indexer.ts'
+import { Model } from '../src/server/model.ts'
 
-after(() => indexer.close())
+const indexer = new Indexer(new URL('../src/server/index-worker.ts', import.meta.url))
 
-test("what reaches a file is found through includes at any depth, and follows edits", async () => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-")))
-  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-store-"))
+afterAll(() => indexer.close())
+
+test('what reaches a file is found through includes at any depth, and follows edits', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-')))
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-store-'))
   const files: Record<string, string> = {
-    "pumps.csv": "n\n3\n",
-    "parts/count.md": "Pumps: {value: ../pumps.csv#0.n}.\n",
-    "report.md": "# Report\n\n{include: parts/count.md}\n",
-    "summary.md": "# Summary\n\n{include: /report.md#report}\n",
-    "lonely.md": "# Lonely\n",
+    'pumps.csv': 'n\n3\n',
+    'parts/count.md': 'Pumps: {value: ../pumps.csv#0.n}.\n',
+    'report.md': '# Report\n\n{include: parts/count.md}\n',
+    'summary.md': '# Summary\n\n{include: /report.md#report}\n',
+    'lonely.md': '# Lonely\n',
   }
 
   for (const [name, text] of Object.entries(files)) {
@@ -35,29 +37,29 @@ test("what reaches a file is found through includes at any depth, and follows ed
   try {
     await model.start()
 
-    assert.deepEqual(await impact.dependents("pumps.csv"), [
-      { source: "parts/count.md", how: "embeds" },
-      { source: "report.md", how: "embeds" },
-      { source: "summary.md", how: "embeds" },
+    assert.deepEqual(await impact.dependents('pumps.csv'), [
+      { source: 'parts/count.md', how: 'embeds' },
+      { source: 'report.md', how: 'embeds' },
+      { source: 'summary.md', how: 'embeds' },
     ])
-    assert.deepEqual(await impact.dependents("parts/count.md"), [
-      { source: "report.md", how: "includes" },
-      { source: "summary.md", how: "includes" },
+    assert.deepEqual(await impact.dependents('parts/count.md'), [
+      { source: 'report.md', how: 'includes' },
+      { source: 'summary.md', how: 'includes' },
     ])
-    assert.deepEqual(await impact.dependents("lonely.md"), [])
+    assert.deepEqual(await impact.dependents('lonely.md'), [])
     assert.deepEqual(
-      (await impact.dependencies("summary.md")).map(({ path: p, how }) => [p, how]),
+      (await impact.dependencies('summary.md')).map(({ path: p, how }) => [p, how]),
       [
-        ["report.md", "includes"],
-        ["parts/count.md", "includes"],
-        ["pumps.csv", "embeds"],
+        ['report.md', 'includes'],
+        ['parts/count.md', 'includes'],
+        ['pumps.csv', 'embeds'],
       ],
     )
 
-    fs.writeFileSync(path.join(root, "report.md"), "# Report\n\nNothing included now.\n")
-    await waitFor(async () => (await impact.dependents("parts/count.md")).length === 0)
-    assert.deepEqual(await impact.dependents("pumps.csv"), [
-      { source: "parts/count.md", how: "embeds" },
+    fs.writeFileSync(path.join(root, 'report.md'), '# Report\n\nNothing included now.\n')
+    await waitFor(async () => (await impact.dependents('parts/count.md')).length === 0)
+    assert.deepEqual(await impact.dependents('pumps.csv'), [
+      { source: 'parts/count.md', how: 'embeds' },
     ])
   } finally {
     model.close()
@@ -66,32 +68,32 @@ test("what reaches a file is found through includes at any depth, and follows ed
 })
 
 test("what reads a file follows files appearing and going where a document's reference or pattern points, in or beside a query file too", async () => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-reach-")))
-  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-reach-store-"))
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-reach-')))
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-reach-store-'))
   const files: Record<string, string> = {
-    "report.md": "# Report\n\nNew: {value: data/new.csv#0.x}.\n",
-    "logs.md": "# Logs\n\n```sql query\nselect count(*) as n from 'logs/*.csv'\n```\n",
-    "gone.md":
+    'report.md': '# Report\n\nNew: {value: data/new.csv#0.x}.\n',
+    'logs.md': "# Logs\n\n```sql query\nselect count(*) as n from 'logs/*.csv'\n```\n",
+    'gone.md':
       "# Gone\n\n{table: gone.csv}\n\n```sql query\nselect * from 'gone2.csv' join 'gone3.csv' using (x)\n```\n",
-    "joined.md":
+    'joined.md':
       "# Joined\n\n```sql query\nselect * from 'regions.csv' join 'sales.csv' using (x)\n```\n",
-    "sales.csv": "x\n1\n",
-    "logs/a.csv": "x\n1\n",
-    "beside.md":
+    'sales.csv': 'x\n1\n',
+    'logs/a.csv': 'x\n1\n',
+    'beside.md':
       "# Beside\n\n```sql query\nselect * from 'base.sql' join 'absent.csv' using (x)\n```\n",
-    "base.sql": "select * from 'kept.csv'\n",
-    "kept.csv": "x\n1\n",
-    "inside.md":
+    'base.sql': "select * from 'kept.csv'\n",
+    'kept.csv': 'x\n1\n',
+    'inside.md':
       "# Inside\n\n```sql query\nselect * from 'lacking.sql' join 'present.csv' using (x)\n```\n",
-    "lacking.sql": "select * from 'lacked.csv'\n",
-    "present.csv": "x\n1\n",
-    "empty.md":
+    'lacking.sql': "select * from 'lacked.csv'\n",
+    'present.csv': 'x\n1\n',
+    'empty.md':
       "# Empty\n\n```sql query\nselect * from 'counted.csv' join read_csv('none/*.csv') using (x)\n```\n",
-    "counted.csv": "x\n1\n",
-    "none/.keep": "",
-    "broken.md":
+    'counted.csv': 'x\n1\n',
+    'none/.keep': '',
+    'broken.md':
       "# Broken\n\n```sql query\nselect * from 'bad.sql' join 'lost.csv' using (x)\n```\n",
-    "bad.sql": "select * from (\n",
+    'bad.sql': 'select * from (\n',
   }
 
   for (const [name, text] of Object.entries(files)) {
@@ -108,38 +110,38 @@ test("what reads a file follows files appearing and going where a document's ref
 
   try {
     await model.start()
-    assert.deepEqual(await readers("logs/a.csv"), ["logs.md embeds"])
-    assert.deepEqual(await readers("gone.csv"), ["gone.md embeds"])
-    assert.deepEqual(await readers("gone2.csv"), ["gone.md embeds"])
-    assert.deepEqual(await readers("gone3.csv"), ["gone.md embeds"])
-    assert.deepEqual(await readers("sales.csv"), ["joined.md embeds"])
-    assert.deepEqual(await readers("regions.csv"), ["joined.md embeds"])
-    assert.deepEqual(await readers("data/new.csv"), ["report.md embeds"])
+    assert.deepEqual(await readers('logs/a.csv'), ['logs.md embeds'])
+    assert.deepEqual(await readers('gone.csv'), ['gone.md embeds'])
+    assert.deepEqual(await readers('gone2.csv'), ['gone.md embeds'])
+    assert.deepEqual(await readers('gone3.csv'), ['gone.md embeds'])
+    assert.deepEqual(await readers('sales.csv'), ['joined.md embeds'])
+    assert.deepEqual(await readers('regions.csv'), ['joined.md embeds'])
+    assert.deepEqual(await readers('data/new.csv'), ['report.md embeds'])
 
     for (const [file, reader] of [
-      ["base.sql", "beside.md"],
-      ["kept.csv", "beside.md"],
-      ["absent.csv", "beside.md"],
-      ["lacking.sql", "inside.md"],
-      ["lacked.csv", "inside.md"],
-      ["present.csv", "inside.md"],
-      ["counted.csv", "empty.md"],
-      ["bad.sql", "broken.md"],
-      ["lost.csv", "broken.md"],
+      ['base.sql', 'beside.md'],
+      ['kept.csv', 'beside.md'],
+      ['absent.csv', 'beside.md'],
+      ['lacking.sql', 'inside.md'],
+      ['lacked.csv', 'inside.md'],
+      ['present.csv', 'inside.md'],
+      ['counted.csv', 'empty.md'],
+      ['bad.sql', 'broken.md'],
+      ['lost.csv', 'broken.md'],
     ]) {
       assert.deepEqual(await readers(file), [`${reader} embeds`], file)
     }
 
-    fs.mkdirSync(path.join(root, "data"))
-    fs.writeFileSync(path.join(root, "data/new.csv"), "x\n42\n")
-    fs.writeFileSync(path.join(root, "logs/b.csv"), "x\n2\n")
-    await waitFor(async () => (await readers("logs/b.csv")).length > 0)
-    assert.deepEqual(await readers("logs/b.csv"), ["logs.md embeds"])
-    assert.deepEqual(await readers("data/new.csv"), ["report.md embeds"])
+    fs.mkdirSync(path.join(root, 'data'))
+    fs.writeFileSync(path.join(root, 'data/new.csv'), 'x\n42\n')
+    fs.writeFileSync(path.join(root, 'logs/b.csv'), 'x\n2\n')
+    await waitFor(async () => (await readers('logs/b.csv')).length > 0)
+    assert.deepEqual(await readers('logs/b.csv'), ['logs.md embeds'])
+    assert.deepEqual(await readers('data/new.csv'), ['report.md embeds'])
 
-    fs.rmSync(path.join(root, "logs/a.csv"))
-    await waitFor(async () => (await readers("logs/a.csv")).length === 0)
-    assert.deepEqual(await readers("logs/b.csv"), ["logs.md embeds"])
+    fs.rmSync(path.join(root, 'logs/a.csv'))
+    await waitFor(async () => (await readers('logs/a.csv')).length === 0)
+    assert.deepEqual(await readers('logs/b.csv'), ['logs.md embeds'])
   } finally {
     model.close()
     await data.close()
@@ -148,34 +150,34 @@ test("what reads a file follows files appearing and going where a document's ref
 
 async function waitFor(condition: () => Promise<boolean>): Promise<void> {
   for (let i = 0; i < 100 && !(await condition()); i++) {
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await new Promise(resolve => setTimeout(resolve, 50))
   }
 
-  assert.ok(await condition(), "the condition never held")
+  assert.ok(await condition(), 'the condition never held')
 }
 
-test("an escaped include reaches nothing", async () => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-")))
-  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-store-"))
-  fs.writeFileSync(path.join(root, "part.md"), "Part.\n")
-  fs.writeFileSync(path.join(root, "page.md"), "Shown as text: \\{include: part.md}\n")
+test('an escaped include reaches nothing', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-')))
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-store-'))
+  fs.writeFileSync(path.join(root, 'part.md'), 'Part.\n')
+  fs.writeFileSync(path.join(root, 'page.md'), 'Shown as text: \\{include: part.md}\n')
   const model = new Model(root, store, indexer, () => {})
   const data = new Data(root, store)
 
   try {
     await model.start()
-    assert.deepEqual(await impactOf(model, data).dependents("part.md"), [])
+    assert.deepEqual(await impactOf(model, data).dependents('part.md'), [])
   } finally {
     model.close()
     await data.close()
   }
 })
 
-test("a dependency saved after a read, before its hash is kept, is named", async () => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-")))
-  const store = fs.mkdtempSync(path.join(os.tmpdir(), "folio-impact-store-"))
-  fs.writeFileSync(path.join(root, "pumps.csv"), "n\n3\n")
-  fs.writeFileSync(path.join(root, "report.md"), "# Report\n\nPumps: {value: pumps.csv#0.n}.\n")
+test('a dependency saved after a read, before its hash is kept, is named', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-')))
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-store-'))
+  fs.writeFileSync(path.join(root, 'pumps.csv'), 'n\n3\n')
+  fs.writeFileSync(path.join(root, 'report.md'), '# Report\n\nPumps: {value: pumps.csv#0.n}.\n')
   const model = new Model(root, store, indexer, () => {})
   const data = new Data(root, store)
   const impact = impactOf(model, data)
@@ -183,13 +185,13 @@ test("a dependency saved after a read, before its hash is kept, is named", async
   try {
     await model.start()
     const at = Date.now() - 60_000
-    const hashes = await impact.hashes("report.md", at)
+    const hashes = await impact.hashes('report.md', at)
 
     assert.deepEqual(
-      (await impact.upstream("report.md", { at, depended: { at, hashes } })).map(
+      (await impact.upstream('report.md', { at, depended: { at, hashes } })).map(
         ({ path: p, how }) => [p, how],
       ),
-      [["pumps.csv", "embeds"]],
+      [['pumps.csv', 'embeds']],
     )
   } finally {
     model.close()

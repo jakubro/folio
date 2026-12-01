@@ -1,6 +1,6 @@
 /** Full-window viewer: diagrams, charts and images zoomed and panned, maps and models moved in live. */
 
-import { button, ICONS } from "./icons.ts"
+import { button, ICONS } from './icons.ts'
 
 const ZOOM_STEP_RATIO = 1.25
 /** Of the viewport's own width or height, per button or key press. */
@@ -61,13 +61,13 @@ export function expandLive(what: string, figure: HTMLElement, live: Live): HTMLB
  * image rather than wrapped around it, so an image its page sizes, floats or aligns keeps its layout.
  */
 export function imageCorner(image: HTMLImageElement): HTMLElement {
-  const corner = document.createElement("span")
+  const corner = document.createElement('span')
   const anchor = `--image-${++anchors}`
 
-  corner.className = "drawn-toolbar image-toolbar"
-  image.style.setProperty("anchor-name", anchor)
-  corner.style.setProperty("position-anchor", anchor)
-  corner.append(expander("image", () => viewer().showPicture(pictureOf(image))))
+  corner.className = 'drawn-toolbar image-toolbar'
+  image.style.setProperty('anchor-name', anchor)
+  corner.style.setProperty('position-anchor', anchor)
+  corner.append(expander('image', () => viewer().showPicture(pictureOf(image))))
   return corner
 }
 
@@ -76,9 +76,9 @@ export function closeExpanded(): void {
 }
 
 function expander(what: string, open: () => void): HTMLButtonElement {
-  const expand = button(ICONS.expand, `Expand ${what}`, "icon-button drawn-expand")
+  const expand = button(ICONS.expand, `Expand ${what}`, 'icon-button drawn-expand')
 
-  expand.addEventListener("click", () => {
+  expand.addEventListener('click', () => {
     // The button keeps its focus behind the open viewer, where Space or Enter would open it again.
     if (!overlay?.shown) {
       open()
@@ -112,12 +112,12 @@ function pictureOf(image: HTMLImageElement): Picture {
 }
 
 class Overlay {
-  readonly #root = document.createElement("div")
-  readonly #viewport = document.createElement("div")
-  readonly #inner = document.createElement("div")
-  readonly #stage = document.createElement("div")
-  readonly #zoomIn = button(ICONS.zoomIn, "Zoom in")
-  readonly #zoomOut = button(ICONS.zoomOut, "Zoom out")
+  readonly #root = document.createElement('div')
+  readonly #viewport = document.createElement('div')
+  readonly #inner = document.createElement('div')
+  readonly #stage = document.createElement('div')
+  readonly #zoomIn = button(ICONS.zoomIn, 'Zoom in')
+  readonly #zoomOut = button(ICONS.zoomOut, 'Zoom out')
   #picture: Picture | undefined
   #live: { figure: HTMLElement; live: Live } | undefined
   #view: View | undefined
@@ -128,26 +128,26 @@ class Overlay {
     | undefined
 
   constructor() {
-    const controls = document.createElement("div")
-    const fit = button(ICONS.fit, "Fit to view")
+    const controls = document.createElement('div')
+    const fit = button(ICONS.fit, 'Fit to view')
     const pans: [string, string, number, number][] = [
-      [ICONS.left, "Pan left", 1, 0],
-      [ICONS.up, "Pan up", 0, 1],
-      [ICONS.down, "Pan down", 0, -1],
-      [ICONS.right, "Pan right", -1, 0],
+      [ICONS.left, 'Pan left', 1, 0],
+      [ICONS.up, 'Pan up', 0, 1],
+      [ICONS.down, 'Pan down', 0, -1],
+      [ICONS.right, 'Pan right', -1, 0],
     ]
-    const close = button(ICONS.close, "Close", "icon-button viewer-close")
+    const close = button(ICONS.close, 'Close', 'icon-button viewer-close')
 
-    this.#root.className = "viewer"
-    this.#viewport.className = "viewer-viewport"
-    this.#inner.className = "viewer-inner"
-    this.#stage.className = "viewer-stage"
-    controls.className = "viewer-controls"
-    controls.append(this.#zoomOut, this.#zoomIn, fit, document.createElement("span"))
+    this.#root.className = 'viewer'
+    this.#viewport.className = 'viewer-viewport'
+    this.#inner.className = 'viewer-inner'
+    this.#stage.className = 'viewer-stage'
+    controls.className = 'viewer-controls'
+    controls.append(this.#zoomOut, this.#zoomIn, fit, document.createElement('span'))
 
     for (const [icon, label, dx, dy] of pans) {
       const pan = button(icon, label)
-      pan.addEventListener("click", () => this.#pan(dx, dy))
+      pan.addEventListener('click', () => this.#pan(dx, dy))
       controls.append(pan)
     }
 
@@ -157,17 +157,17 @@ class Overlay {
     // their markers and scoped styles resolve to the first match in document order.
     document.body.append(this.#root)
 
-    this.#zoomIn.addEventListener("click", () => this.#zoomAtCentre(ZOOM_STEP_RATIO))
-    this.#zoomOut.addEventListener("click", () => this.#zoomAtCentre(1 / ZOOM_STEP_RATIO))
-    fit.addEventListener("click", () => this.#fitView())
-    close.addEventListener("click", () => this.close())
-    this.#viewport.addEventListener("wheel", (event) => this.#wheel(event), { passive: false })
-    this.#viewport.addEventListener("pointerdown", (event) => this.#pointerDown(event))
-    this.#viewport.addEventListener("pointermove", (event) => this.#pointerMove(event))
-    this.#viewport.addEventListener("pointerup", () => this.#pointerUp())
-    document.addEventListener("keydown", (event) => this.#key(event))
+    this.#zoomIn.addEventListener('click', () => this.#zoomAtCentre(ZOOM_STEP_RATIO))
+    this.#zoomOut.addEventListener('click', () => this.#zoomAtCentre(1 / ZOOM_STEP_RATIO))
+    fit.addEventListener('click', () => this.#fitView())
+    close.addEventListener('click', () => this.close())
+    this.#viewport.addEventListener('wheel', event => this.#wheel(event), { passive: false })
+    this.#viewport.addEventListener('pointerdown', event => this.#pointerDown(event))
+    this.#viewport.addEventListener('pointermove', event => this.#pointerMove(event))
+    this.#viewport.addEventListener('pointerup', () => this.#pointerUp())
+    document.addEventListener('keydown', event => this.#key(event))
     // A resize changes what fitting means, but leaves the current view alone.
-    window.addEventListener("resize", () => {
+    window.addEventListener('resize', () => {
       if (this.shown) {
         this.#measure()
       }
@@ -175,18 +175,18 @@ class Overlay {
   }
 
   get shown(): boolean {
-    return this.#root.classList.contains("visible")
+    return this.#root.classList.contains('visible')
   }
 
   showPicture(picture: Picture): void {
     this.#picture = picture
     this.#inner.replaceChildren(picture.element)
-    this.#root.classList.add("visible")
+    this.#root.classList.add('visible')
     // Measured only once the overlay is laid out - a hidden viewport has no client box.
     this.#measure()
     this.#fitView()
 
-    picture.element.addEventListener("load", () => {
+    picture.element.addEventListener('load', () => {
       if (this.#picture === picture && !this.#view) {
         this.#measure()
         this.#fitView()
@@ -199,7 +199,7 @@ class Overlay {
     // Held at its height, so the page behind keeps its layout while the drawing is away.
     figure.style.height = `${figure.offsetHeight}px`
     this.#stage.replaceChildren(...live.parts)
-    this.#root.classList.add("visible", "live")
+    this.#root.classList.add('visible', 'live')
     live.moved(true)
   }
 
@@ -207,11 +207,11 @@ class Overlay {
     if (this.#live) {
       const { figure, live } = this.#live
       figure.prepend(...live.parts)
-      figure.style.height = ""
+      figure.style.height = ''
       live.moved(false)
     }
 
-    this.#root.classList.remove("visible", "live")
+    this.#root.classList.remove('visible', 'live')
     this.#inner.replaceChildren()
     this.#picture = undefined
     this.#live = undefined
@@ -236,7 +236,7 @@ class Overlay {
     const vh = this.#viewport.clientHeight
     const [w, h] = this.#picture?.size() ?? [0, 0]
 
-    if (!this.#picture || !vw || !vh || !w || !h) {
+    if (!(this.#picture && vw && vh && w && h)) {
       return undefined
     }
 
@@ -244,7 +244,7 @@ class Overlay {
     const { style } = this.#picture.element
     style.width = `${w}px`
     style.height = `${h}px`
-    style.maxWidth = "none"
+    style.maxWidth = 'none'
 
     const scale = Math.min(vw / w, vh / h, this.#picture.fill ? Number.POSITIVE_INFINITY : 1)
     return { scale, x: (vw - w * scale) / 2, y: (vh - h * scale) / 2 }
@@ -252,11 +252,11 @@ class Overlay {
 
   #apply(): void {
     if (!this.#view) {
-      this.#inner.style.visibility = "hidden"
+      this.#inner.style.visibility = 'hidden'
       return
     }
 
-    this.#inner.style.visibility = ""
+    this.#inner.style.visibility = ''
     this.#inner.style.transform = `translate(${this.#view.x}px, ${this.#view.y}px) scale(${this.#view.scale})`
     this.#zoomOut.disabled = this.#view.scale <= this.#bounds.min
     this.#zoomIn.disabled = this.#view.scale >= this.#bounds.max
@@ -309,7 +309,7 @@ class Overlay {
     if (
       event.button !== 0 ||
       !this.#view ||
-      (event.target as Element).closest(".viewer-controls")
+      (event.target as Element).closest('.viewer-controls')
     ) {
       return
     }
@@ -325,7 +325,7 @@ class Overlay {
   }
 
   #pointerMove(event: PointerEvent): void {
-    if (!this.#drag || !this.#view) {
+    if (!(this.#drag && this.#view)) {
       return
     }
 
@@ -351,9 +351,9 @@ class Overlay {
 
     const actions: Record<string, () => void> = {
       Escape: () => this.close(),
-      "+": () => this.#zoomAtCentre(ZOOM_STEP_RATIO),
-      "=": () => this.#zoomAtCentre(ZOOM_STEP_RATIO),
-      "-": () => this.#zoomAtCentre(1 / ZOOM_STEP_RATIO),
+      '+': () => this.#zoomAtCentre(ZOOM_STEP_RATIO),
+      '=': () => this.#zoomAtCentre(ZOOM_STEP_RATIO),
+      '-': () => this.#zoomAtCentre(1 / ZOOM_STEP_RATIO),
       ArrowLeft: () => this.#pan(1, 0),
       ArrowUp: () => this.#pan(0, 1),
       ArrowDown: () => this.#pan(0, -1),

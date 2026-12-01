@@ -1,10 +1,10 @@
 /** Where each running Folio serves, kept in its store so `folio check` and `folio mcp` find it. */
 
-import fs from "node:fs"
-import path from "node:path"
-import type { Reach } from "./mcp.ts"
-import { modelStore } from "./model.ts"
-import { alive, startOf } from "./processes.ts"
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Reach } from './mcp.ts'
+import { modelStore } from './model.ts'
+import { alive, startOf } from './processes.ts'
 
 interface Served {
   port: number
@@ -12,16 +12,16 @@ interface Served {
   start: string
 }
 
-const RECORD = "serving.json"
+const RECORD = 'serving.json'
 
 /** Record that this process serves the store's folder on `port`, until it exits. */
 export function recordServing(store: string, port: number): void {
   const file = path.join(store, RECORD)
 
   fs.mkdirSync(store, { recursive: true })
-  fs.writeFileSync(file, JSON.stringify({ port, pid: process.pid, start: startOf("self") }))
+  fs.writeFileSync(file, JSON.stringify({ port, pid: process.pid, start: startOf('self') }))
   // A Folio started on the same folder with --port since then holds the record now.
-  process.once("exit", () => {
+  process.once('exit', () => {
     if (recorded(file)?.pid === process.pid) {
       fs.rmSync(file, { force: true })
     }
@@ -54,7 +54,7 @@ export function servingAbove(
 
 function recorded(file: string): Served | undefined {
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8"))
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
   } catch {
     return undefined
   }

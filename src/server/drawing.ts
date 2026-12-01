@@ -1,6 +1,6 @@
 /** Whether diagrams and charts draw, checked on a worker thread that starts on first use and stops once idle. */
 
-import { Worker } from "node:worker_threads"
+import { Worker } from 'node:worker_threads'
 
 interface Waiting {
   resolve: (error: string | undefined) => void
@@ -21,12 +21,12 @@ export class Drawing {
 
   /** Why a mermaid diagram cannot be drawn, or undefined when it can. */
   diagram(source: string): Promise<string | undefined> {
-    return this.#ask({ kind: "diagram", source })
+    return this.#ask({ kind: 'diagram', source })
   }
 
   /** Why a Vega-Lite description, its data already in place, cannot be drawn, or undefined when it can. */
   chart(spec: Record<string, unknown>): Promise<string | undefined> {
-    return this.#ask({ kind: "chart", spec })
+    return this.#ask({ kind: 'chart', spec })
   }
 
   #ask(request: object): Promise<string | undefined> {
@@ -34,7 +34,7 @@ export class Drawing {
     this.#worker ??= this.#start()
     clearTimeout(this.#idle)
 
-    return new Promise((resolve) => {
+    return new Promise(resolve => {
       this.#waiting.set(id, { resolve })
       this.#worker?.postMessage({ id, ...request })
     })
@@ -43,7 +43,7 @@ export class Drawing {
   #start(): Worker {
     const worker = new Worker(this.#script)
     worker.unref()
-    worker.on("message", ({ id, error }: { id: number; error?: string }) => {
+    worker.on('message', ({ id, error }: { id: number; error?: string }) => {
       this.#waiting.get(id)?.resolve(error)
       this.#waiting.delete(id)
 
@@ -57,10 +57,10 @@ export class Drawing {
         this.#idle.unref()
       }
     })
-    worker.on("error", (error) =>
+    worker.on('error', error =>
       this.#died(worker, error instanceof Error ? error.message : String(error)),
     )
-    worker.on("exit", (code) => this.#died(worker, `the drawing check exited with code ${code}`))
+    worker.on('exit', code => this.#died(worker, `the drawing check exited with code ${code}`))
     return worker
   }
 

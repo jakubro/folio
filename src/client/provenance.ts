@@ -1,28 +1,28 @@
 /** A block's origin or latest versions, opened from its margin, and a flag beside each block holding a problem. */
 
-import type { Provenance as Traced } from "../server/provenance.ts"
-import { ICONS } from "./icons.ts"
-import { href } from "./tree.ts"
+import type { Provenance as Traced } from '../server/provenance.ts'
+import { ICONS } from './icons.ts'
+import { href } from './tree.ts'
 
-const HEADINGS = "h1, h2, h3, h4, h5, h6"
+const HEADINGS = 'h1, h2, h3, h4, h5, h6'
 const LATEST = 3
 const GAP_PX = 4
 const MARGIN_PX = 8
 const WIDTH_PX = 600
-const PROBLEMS = ".claim-contradicted, .embed-missing, .diagram-failed, .include-missing"
+const PROBLEMS = '.claim-contradicted, .embed-missing, .diagram-failed, .include-missing'
 const SPACING_MS = 200
 const STATES = {
-  matching: "matches its data",
-  contradicted: "contradicted",
-  unchecked: "unchecked",
+  matching: 'matches its data',
+  contradicted: 'contradicted',
+  unchecked: 'unchecked',
 }
 
 export class Provenance {
-  readonly #layer = document.createElement("div")
-  readonly #panel = document.createElement("div")
+  readonly #layer = document.createElement('div')
+  readonly #panel = document.createElement('div')
   #article: HTMLElement | undefined
   #under: HTMLElement | undefined
-  #shown: "provenance" | "versions" | undefined
+  #shown: 'provenance' | 'versions' | undefined
   /** Measured at the click: the margin buttons move on with the pointer. */
   #button = { offset: 0, height: 0 }
   #offset = 0
@@ -35,15 +35,15 @@ export class Provenance {
   #placed = 0
 
   constructor(main: HTMLElement) {
-    this.#layer.className = "problem-flags"
-    this.#panel.className = "mark-panel provenance-panel"
+    this.#layer.className = 'problem-flags'
+    this.#panel.className = 'mark-panel provenance-panel'
     this.#panel.hidden = true
     main.append(this.#layer, this.#panel)
     new ResizeObserver(() => this.#request(false)).observe(document.body)
     new ResizeObserver(() => this.#settle()).observe(this.#panel)
-    addEventListener("resize", () => this.#settle())
-    addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
+    addEventListener('resize', () => this.#settle())
+    addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
         this.close()
       }
     })
@@ -56,7 +56,7 @@ export class Provenance {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["hidden"],
+        attributeFilter: ['hidden'],
       })
     }
 
@@ -71,17 +71,17 @@ export class Provenance {
 
   async open(block: HTMLElement, from: HTMLElement): Promise<void> {
     const page = decodeURIComponent(location.pathname).slice(1)
-    const { folioId: id = "", folioSource: source = page } = block.dataset
+    const { folioId: id = '', folioSource: source = page } = block.dataset
     const asked = ++this.#asked
 
-    if (this.#under === block && this.#shown === "provenance") {
+    if (this.#under === block && this.#shown === 'provenance') {
       this.close()
       return
     }
 
-    this.#show(block, from, "provenance", [
-      ...this.#top("Where this block came from"),
-      waiting("Finding where this block came from"),
+    this.#show(block, from, 'provenance', [
+      ...this.#top('Where this block came from'),
+      waiting('Finding where this block came from'),
     ])
     const twins = [
       ...(this.#article?.querySelectorAll(
@@ -100,32 +100,32 @@ export class Provenance {
 
   async versions(block: HTMLElement, from: HTMLElement): Promise<void> {
     const page = decodeURIComponent(location.pathname).slice(1)
-    const { folioId: id = "", folioSource: source = page } = block.dataset
+    const { folioId: id = '', folioSource: source = page } = block.dataset
     const asked = ++this.#asked
 
-    if (this.#under === block && this.#shown === "versions") {
+    if (this.#under === block && this.#shown === 'versions') {
       this.close()
       return
     }
 
-    this.#show(block, from, "versions", [
+    this.#show(block, from, 'versions', [
       ...this.#top("This block's past versions"),
       waiting("Reading this block's past versions"),
     ])
-    const { blockVersions, versionList } = await import("./history.ts")
+    const { blockVersions, versionList } = await import('./history.ts')
     const versions = await blockVersions(source, id).catch(() => [])
 
     if (asked !== this.#asked) {
       return
     }
 
-    const shown = Object.assign(document.createElement("div"), { className: "markdown-body" })
-    const all = document.createElement("p")
+    const shown = Object.assign(document.createElement('div'), { className: 'markdown-body' })
+    const all = document.createElement('p')
 
     all.append(
-      Object.assign(document.createElement("a"), {
+      Object.assign(document.createElement('a'), {
         href: `${href(source)}?history&block=${encodeURIComponent(id)}`,
-        textContent: `All ${versions.length} version${versions.length === 1 ? "" : "s"}`,
+        textContent: `All ${versions.length} version${versions.length === 1 ? '' : 's'}`,
       }),
     )
     shown.append(versionList(source, versions, LATEST), ...(versions.length > 0 ? [all] : []))
@@ -142,7 +142,7 @@ export class Provenance {
   #show(
     block: HTMLElement,
     from: HTMLElement,
-    shown: "provenance" | "versions",
+    shown: 'provenance' | 'versions',
     nodes: Node[],
   ): void {
     const top = block.getBoundingClientRect().top
@@ -172,7 +172,7 @@ export class Provenance {
     this.#panel.style.maxWidth = `${Math.min(WIDTH_PX, right - GAP_PX - MARGIN_PX)}px`
     const height = this.#panel.offsetHeight
     const top = block.top + this.#button.offset
-    const floor = (document.querySelector(".bar")?.getBoundingClientRect().bottom ?? 0) + MARGIN_PX
+    const floor = (document.querySelector('.bar')?.getBoundingClientRect().bottom ?? 0) + MARGIN_PX
     const ceiling = innerHeight - MARGIN_PX
     const seen = top >= floor && top + this.#button.height <= ceiling
     const placed = seen && top + height > ceiling ? top + this.#button.height - height : top
@@ -182,16 +182,16 @@ export class Provenance {
   }
 
   #top(text: string): [HTMLParagraphElement, HTMLButtonElement] {
-    const close = Object.assign(document.createElement("button"), {
-      className: "mark-panel-close",
-      type: "button",
-      textContent: "Close",
+    const close = Object.assign(document.createElement('button'), {
+      className: 'mark-panel-close',
+      type: 'button',
+      textContent: 'Close',
     })
 
-    close.addEventListener("click", () => this.close())
+    close.addEventListener('click', () => this.close())
     return [
-      Object.assign(document.createElement("p"), {
-        className: "mark-panel-title",
+      Object.assign(document.createElement('p'), {
+        className: 'mark-panel-title',
         textContent: text,
       }),
       close,
@@ -226,24 +226,24 @@ export class Provenance {
 
   #flagAll(): void {
     const article = this.#article as HTMLElement
-    const blocks = [...article.querySelectorAll<HTMLElement>("[data-folio-id]")].filter(
-      (block) =>
-        !block.parentElement?.closest("[data-folio-id]") &&
+    const blocks = [...article.querySelectorAll<HTMLElement>('[data-folio-id]')].filter(
+      block =>
+        !block.parentElement?.closest('[data-folio-id]') &&
         (block.matches(PROBLEMS) || block.querySelector(PROBLEMS)),
     )
 
     this.#flagged.clear()
     this.#layer.replaceChildren(
-      ...blocks.map((block) => {
-        const flag = Object.assign(document.createElement("button"), {
-          type: "button",
-          className: "problem-flag",
+      ...blocks.map(block => {
+        const flag = Object.assign(document.createElement('button'), {
+          type: 'button',
+          className: 'problem-flag',
           innerHTML: ICONS.alert,
-          title: "Something here is wrong - see where it came from",
+          title: 'Something here is wrong - see where it came from',
         })
         flag.dataset.folioId = block.dataset.folioId
         flag.dataset.folioSource = block.dataset.folioSource
-        flag.addEventListener("click", () => void this.open(block, flag))
+        flag.addEventListener('click', () => void this.open(block, flag))
         this.#flagged.set(flag, block)
         return flag
       }),
@@ -251,20 +251,20 @@ export class Provenance {
   }
 
   #body(traced: Partial<Traced>): Node[] {
-    const [title, close] = this.#top("Where this block came from")
+    const [title, close] = this.#top('Where this block came from')
 
-    if (!traced.source || !traced.lines) {
-      return [title, close, line("Not known yet: Folio is still reading this file.")]
+    if (!(traced.source && traced.lines)) {
+      return [title, close, line('Not known yet: Folio is still reading this file.')]
     }
 
     const { source, lines, changed, included, data = [], claims = [], conventions } = traced
     const nodes: Node[] = [title, close]
-    const file = line("")
+    const file = line('')
 
     file.append(
       link(source, `${source}`),
       ` lines ${lines[0]}-${lines[1]}`,
-      ...(changed ? [", changed ", when(changed)] : []),
+      ...(changed ? [', changed ', when(changed)] : []),
     )
     nodes.push(file)
 
@@ -279,17 +279,17 @@ export class Provenance {
     }
 
     for (const { reference, files, query, error } of data) {
-      const item = line(reference ? `Data: ${reference}` : "Query")
+      const item = line(reference ? `Data: ${reference}` : 'Query')
 
       if (files.length > 0) {
-        item.append(" - reads ")
+        item.append(' - reads ')
         files.forEach((found, index) => {
           item.append(
-            index > 0 ? ", " : "",
+            index > 0 ? ', ' : '',
             link(found.path, found.path),
-            " (changed ",
+            ' (changed ',
             when(found.changed),
-            ")",
+            ')',
           )
         })
       }
@@ -302,8 +302,8 @@ export class Provenance {
 
       if (query) {
         nodes.push(
-          Object.assign(document.createElement("pre"), {
-            className: "mark-panel-text",
+          Object.assign(document.createElement('pre'), {
+            className: 'mark-panel-text',
             textContent: query,
           }),
         )
@@ -311,9 +311,9 @@ export class Provenance {
     }
 
     if (conventions && conventions.declarations.length > 0) {
-      const declared = line("Declared by ")
+      const declared = line('Declared by ')
       conventions.declarations.forEach((found, index) => {
-        declared.append(index > 0 ? ", " : "", link(found, found))
+        declared.append(index > 0 ? ', ' : '', link(found, found))
       })
       nodes.push(declared)
     }
@@ -325,7 +325,7 @@ export class Provenance {
 
       for (const [name, value] of Object.entries(conventions.fields ?? {})) {
         nodes.push(
-          line(`${name}: ${Array.isArray(value) ? value.join(", ") : String(value ?? "")}`),
+          line(`${name}: ${Array.isArray(value) ? value.join(', ') : String(value ?? '')}`),
         )
       }
     }
@@ -335,8 +335,8 @@ export class Provenance {
 
       item.classList.add(`claim-${state}`)
       item.append(
-        state === "contradicted" ? ` - the data says ${live}` : "",
-        state === "unchecked" && reason ? ` - ${reason}` : "",
+        state === 'contradicted' ? ` - the data says ${live}` : '',
+        state === 'unchecked' && reason ? ` - ${reason}` : '',
       )
       nodes.push(item)
     }
@@ -356,7 +356,7 @@ export class Provenance {
     }
 
     // A folded section keeps its blocks laid out but skipped, so only this tells they are not shown.
-    const rects = [...this.#flagged.values()].map((block) =>
+    const rects = [...this.#flagged.values()].map(block =>
       block.checkVisibility() ? block.getBoundingClientRect() : undefined,
     )
 
@@ -384,25 +384,25 @@ export class Provenance {
 }
 
 function waiting(text: string): HTMLParagraphElement {
-  const shown = Object.assign(document.createElement("p"), { className: "panel-waiting" })
+  const shown = Object.assign(document.createElement('p'), { className: 'panel-waiting' })
 
-  shown.append(Object.assign(document.createElement("span"), { className: "spinner" }), text)
+  shown.append(Object.assign(document.createElement('span'), { className: 'spinner' }), text)
   return shown
 }
 
 function line(text: string): HTMLParagraphElement {
-  return Object.assign(document.createElement("p"), {
-    className: "provenance-line",
+  return Object.assign(document.createElement('p'), {
+    className: 'provenance-line',
     textContent: text,
   })
 }
 
 function link(target: string, text: string): HTMLAnchorElement {
-  return Object.assign(document.createElement("a"), { href: href(target), textContent: text })
+  return Object.assign(document.createElement('a'), { href: href(target), textContent: text })
 }
 
 function when(at: string): HTMLTimeElement {
-  return Object.assign(document.createElement("time"), {
+  return Object.assign(document.createElement('time'), {
     dateTime: at,
     textContent: new Date(at).toLocaleString(),
   })

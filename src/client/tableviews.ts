@@ -1,8 +1,8 @@
 /** Tables sorted, filtered, narrowed and folded in the view, leaving the file as written. */
 
-import { button, ICONS } from "./icons.ts"
-import { follow, pinHeaders } from "./pins.ts"
-import { fitWhole } from "./words.ts"
+import { button, ICONS } from './icons.ts'
+import { follow, pinHeaders } from './pins.ts'
+import { fitWhole } from './words.ts'
 
 /** A table's view: its rows as written, the rows it shows in order - folded ones too - and its hidden columns. */
 export interface Viewed {
@@ -27,12 +27,12 @@ const MARGIN_PX = 4
 const PANEL_GAP_PX = 6
 const LIST_GAP_PX = 2
 const BELOW_EDGE_PX = 1
-const NOTE = ['"in quotes" = whole cell', "* any text", "? one character", "| or", "\\ escapes"]
+const NOTE = ['"in quotes" = whole cell', '* any text', '? one character', '| or', '\\ escapes']
 const ESCAPED = '"\\*?|'
 const TABLES =
-  ".markdown-body table:not(.frontmatter, .history-compare-table, [data-follows] table)"
-const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" })
-const COUNTS = new Intl.NumberFormat("en")
+  '.markdown-body table:not(.frontmatter, .history-compare-table, [data-follows] table)'
+const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+const COUNTS = new Intl.NumberFormat('en')
 const NUMBER = /^([-+]?)[$\u20ac\u00a3\u00a5]?((?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?)%?$/i
 const SEPARATOR = /[\s,_]/
 const GROUPED = /^([-+]?[$\u20ac\u00a3\u00a5]?)(\d{1,3}(?:([\s,_])\d{3})(?:\3\d{3})*)(\.\d+)?(%?)$/
@@ -44,9 +44,9 @@ const GROUPED = /^([-+]?[$\u20ac\u00a3\u00a5]?)(\d{1,3}(?:([\s,_])\d{3})(?:\3\d{
 export function numberOf(text: string): number | undefined {
   const signed = text
     .trim()
-    .replace(/^\u2212/, "-")
-    .replace(/^([-+]?)\s*([$\u20ac\u00a3\u00a5]?)\s*/, "$1$2")
-  const trimmed = signed.endsWith("%") ? `${signed.slice(0, -1).trimEnd()}%` : signed
+    .replace(/^\u2212/, '-')
+    .replace(/^([-+]?)\s*([$\u20ac\u00a3\u00a5]?)\s*/, '$1$2')
+  const trimmed = signed.endsWith('%') ? `${signed.slice(0, -1).trimEnd()}%` : signed
   const grouped = SEPARATOR.test(trimmed) ? GROUPED.exec(trimmed) : undefined
 
   if (grouped === null) {
@@ -54,7 +54,7 @@ export function numberOf(text: string): number | undefined {
   }
 
   const plain = grouped
-    ? `${grouped[1]}${grouped[2].replace(/[\s,_]/g, "")}${grouped[4] ?? ""}${grouped[5]}`
+    ? `${grouped[1]}${grouped[2].replace(/[\s,_]/g, '')}${grouped[4] ?? ''}${grouped[5]}`
     : trimmed
   const match = NUMBER.exec(plain)
 
@@ -65,7 +65,7 @@ export function numberOf(text: string): number | undefined {
 export function compareCells(a: string, b: string, descending = false): number {
   const [left, right] = [a.trim(), b.trim()]
 
-  if (!left || !right) {
+  if (!(left && right)) {
     return Number(!left) - Number(!right)
   }
 
@@ -83,7 +83,7 @@ export function compareCells(a: string, b: string, descending = false): number {
 }
 
 export interface Wanted {
-  pieces: (string | { wild: "*" | "?" })[]
+  pieces: (string | { wild: '*' | '?' })[]
   whole: boolean
 }
 
@@ -100,28 +100,28 @@ export function wanted(typed: string): Wanted[] {
     const char = typed[at]
     const next = typed[at + 1]
 
-    if (char === "\\" && next !== undefined && ESCAPED.includes(next)) {
+    if (char === '\\' && next !== undefined && ESCAPED.includes(next)) {
       values[values.length - 1].push({ char: next, escaped: true })
       at++
-    } else if (char === "|") {
+    } else if (char === '|') {
       values.push([])
     } else {
       values[values.length - 1].push({ char, escaped: false })
     }
   }
 
-  return values.flatMap((value) => wantedOf(values.length > 1 ? trimmed(value) : value))
+  return values.flatMap(value => wantedOf(values.length > 1 ? trimmed(value) : value))
 }
 
 export function inQuotes(value: string): string {
-  return `"${value.replace(/["\\*?|]/g, "\\$&")}"`
+  return `"${value.replace(/["\\*?|]/g, '\\$&')}"`
 }
 
 /** Cells' values as quotes tell them apart, each in its commonest spelling, most common first. */
 export function valuesIn(cells: string[]): [string, number][] {
   const found = new Map<string, Map<string, number>>()
 
-  for (const value of cells.map((cell) => cell.trim()).filter(Boolean)) {
+  for (const value of cells.map(cell => cell.trim()).filter(Boolean)) {
     const spellings = found.get(value.toLowerCase()) ?? new Map<string, number>()
 
     spellings.set(value, (spellings.get(value) ?? 0) + 1)
@@ -147,7 +147,7 @@ export type Served = (
 ) => Promise<{ rows: HTMLTableRowElement[]; kept: number } | undefined>
 
 export type Valued = (
-  search: Asking["search"],
+  search: Asking['search'],
   column: number,
 ) => Promise<[string, number][] | undefined>
 
@@ -188,7 +188,7 @@ interface Badge {
   text: string
 }
 
-type Join = "and" | "or"
+type Join = 'and' | 'or'
 
 interface Term {
   at: number
@@ -214,8 +214,8 @@ export function serve(
   SERVED.set(table, {
     fetch,
     values,
-    asked: "{}",
-    rows: [...(table.tBodies[0]?.rows ?? [])].filter((row) => !row.hasAttribute("data-follows")),
+    asked: '{}',
+    rows: [...(table.tBodies[0]?.rows ?? [])].filter(row => !row.hasAttribute('data-follows')),
     matching: total,
     whole: total,
     landed,
@@ -238,8 +238,8 @@ export function mirror(
     return
   }
 
-  if (!rows || serving.asked !== "{}") {
-    serving.asked = ""
+  if (!rows || serving.asked !== '{}') {
+    serving.asked = ''
     return
   }
 
@@ -252,15 +252,15 @@ export function mirror(
 
 /** Settles once every served table in an element has the rows it asked for; none when none is waiting. */
 export function asking(element: Element): Promise<void> | undefined {
-  const pending = [...element.querySelectorAll("table")].flatMap(
-    (table) => SERVED.get(table)?.pending ?? [],
+  const pending = [...element.querySelectorAll('table')].flatMap(
+    table => SERVED.get(table)?.pending ?? [],
   )
 
   return pending.length > 0 ? Promise.all(pending).then(() => {}) : undefined
 }
 
 export function stale(table: HTMLTableElement): boolean {
-  return SERVED.get(table)?.asked === ""
+  return SERVED.get(table)?.asked === ''
 }
 
 /** Rows loaded after a served table's first, in the order and with the filters it last asked for. */
@@ -279,8 +279,8 @@ export class TableViews {
   onChange: (typed: boolean) => void = () => {}
   marked: (row: HTMLTableRowElement) => boolean = () => false
   readonly #control: HTMLButtonElement
-  readonly #panel = document.createElement("div")
-  readonly #list = document.createElement("div")
+  readonly #panel = document.createElement('div')
+  readonly #list = document.createElement('div')
   readonly #cellFilter: HTMLButtonElement
   #cell: HTMLTableCellElement | undefined
   readonly #views = new Map<string, View>()
@@ -289,7 +289,7 @@ export class TableViews {
   readonly #written = new WeakMap<HTMLTableElement, HTMLTableRowElement[]>()
   readonly #viewed = new WeakMap<HTMLTableElement, Viewed>()
   readonly #folds = new WeakMap<HTMLTableElement, () => void>()
-  #page = ""
+  #page = ''
   #target: HTMLTableElement | undefined
   #open: HTMLTableElement | undefined
   #offered: Offered | undefined
@@ -302,66 +302,64 @@ export class TableViews {
   constructor(main: HTMLElement) {
     this.#control = button(
       ICONS.filter,
-      "Sort, filter and hide columns",
-      "icon-button table-control",
+      'Sort, filter and hide columns',
+      'icon-button table-control',
     )
     this.#control.hidden = true
     this.#cellFilter = button(
       ICONS.filter,
       "Filter by this value; Alt+click adds it to the column's filter",
-      "icon-button table-cell-filter",
+      'icon-button table-cell-filter',
     )
     this.#cellFilter.hidden = true
-    this.#panel.className = "table-panel"
+    this.#panel.className = 'table-panel'
     this.#panel.hidden = true
-    this.#list.className = "table-values"
-    this.#list.id = "table-values"
+    this.#list.className = 'table-values'
+    this.#list.id = 'table-values'
     this.#list.hidden = true
-    this.#list.setAttribute("role", "listbox")
+    this.#list.setAttribute('role', 'listbox')
     // A press on an option keeps focus in its field, whose blur would close the list before the click.
-    this.#list.addEventListener("pointerdown", (event) => event.preventDefault())
-    this.#panel.addEventListener("scroll", () => this.#placeList())
+    this.#list.addEventListener('pointerdown', event => event.preventDefault())
+    this.#panel.addEventListener('scroll', () => this.#placeList())
     main.append(this.#control, this.#panel, this.#list, this.#cellFilter)
-    main.addEventListener("pointerover", (event) => this.#over(event.target as Element))
-    main.addEventListener("pointermove", (event) => this.#overCell(event.target as Element))
-    main.addEventListener("pointerleave", () => {
+    main.addEventListener('pointerover', event => this.#over(event.target as Element))
+    main.addEventListener('pointermove', event => this.#overCell(event.target as Element))
+    main.addEventListener('pointerleave', () => {
       this.#hideControl()
       this.#overCell(main)
     })
     // Pointer only: focused, it would blur as it hides, and the blur would hide the table's control too.
     this.#cellFilter.tabIndex = -1
-    this.#cellFilter.addEventListener("pointerdown", (event) => event.preventDefault())
-    this.#cellFilter.addEventListener("click", (event) => this.#filterBy(event.altKey))
-    document.addEventListener("scroll", () => this.#overCell(main), {
+    this.#cellFilter.addEventListener('pointerdown', event => event.preventDefault())
+    this.#cellFilter.addEventListener('click', event => this.#filterBy(event.altKey))
+    document.addEventListener('scroll', () => this.#overCell(main), {
       capture: true,
       passive: true,
     })
-    main.addEventListener("click", (event) => this.#clicked(event))
-    main.addEventListener("keydown", (event) => this.#keyed(event))
-    main.addEventListener("focusin", (event) => {
+    main.addEventListener('click', event => this.#clicked(event))
+    main.addEventListener('keydown', event => this.#keyed(event))
+    main.addEventListener('focusin', event => {
       if (!this.#panel.contains(event.target as Node)) {
         this.#over(event.target as Element)
       }
     })
-    main.addEventListener("focusout", (event) => {
+    main.addEventListener('focusout', event => {
       const next = event.relatedTarget as Node | null
 
       if (!next || (next !== this.#control && !this.#target?.contains(next))) {
         this.#hideControl()
       }
     })
-    this.#control.addEventListener("click", () => {
+    this.#control.addEventListener('click', () => {
       if (this.#target) {
         this.#toggle(this.#target)
       }
     })
-    document.addEventListener("pointerdown", (event) => {
+    document.addEventListener('pointerdown', event => {
       const target = event.target as Node
 
       if (
-        !this.#panel.hidden &&
-        !this.#panel.contains(target) &&
-        !this.#list.contains(target) &&
+        !(this.#panel.hidden || this.#panel.contains(target) || this.#list.contains(target)) &&
         target !== this.#control &&
         !stripOf(this.#open)?.contains(target)
       ) {
@@ -374,8 +372,8 @@ export class TableViews {
         this.#apply(table, this.#viewOf(table), false)
       }
     })
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !this.#panel.hidden) {
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !this.#panel.hidden) {
         this.#close()
       }
     })
@@ -394,11 +392,11 @@ export class TableViews {
     for (const [table, keys] of keyed(article)) {
       const held = this.#keys.get(table) ?? []
 
-      if (open?.some((key) => keys.includes(key))) {
+      if (open?.some(key => keys.includes(key))) {
         this.#open = table
         this.#target = table
       }
-      const view = [...held, ...keys].map((key) => this.#views.get(key)).find(Boolean)
+      const view = [...held, ...keys].map(key => this.#views.get(key)).find(Boolean)
 
       this.#keys.set(table, keys)
 
@@ -458,8 +456,8 @@ export class TableViews {
 
     view.sort = !adding
       ? [{ column, descending }]
-      : view.sort.some((level) => level.column === column)
-        ? view.sort.map((level) => (level.column === column ? { column, descending } : level))
+      : view.sort.some(level => level.column === column)
+        ? view.sort.map(level => (level.column === column ? { column, descending } : level))
         : [...view.sort, { column, descending }]
     this.#changed(table)
   }
@@ -481,14 +479,14 @@ export class TableViews {
     this.#unplaced.clear()
 
     for (const [key, view] of Object.entries(views)) {
-      if (view !== null && typeof view === "object") {
+      if (view !== null && typeof view === 'object') {
         this.#views.set(key, fit(view, undefined))
         this.#unplaced.set(key, this.#views.get(key) as View)
       }
     }
 
     for (const [table, keys] of keyed(article)) {
-      const view = keys.map((key) => this.#views.get(key)).find(Boolean)
+      const view = keys.map(key => this.#views.get(key)).find(Boolean)
 
       this.#keys.set(table, keys)
 
@@ -515,7 +513,7 @@ export class TableViews {
 
   #viewOf(table: HTMLTableElement): View {
     const keys = this.#keys.get(table) ?? []
-    const view = keys.map((key) => this.#views.get(key)).find(Boolean) ?? emptyView()
+    const view = keys.map(key => this.#views.get(key)).find(Boolean) ?? emptyView()
 
     this.#store(keys, view)
     return view
@@ -538,7 +536,7 @@ export class TableViews {
     if (serving) {
       serving.refresh = () => this.#apply(table, this.#viewOf(table))
 
-      if (serving.eager || !table.closest("[hidden]")) {
+      if (serving.eager || !table.closest('[hidden]')) {
         serving.eager = false
         this.#ask(table, serving, askingOf(view, names, levels))
       }
@@ -548,8 +546,8 @@ export class TableViews {
     const written =
       serving?.rows ??
       this.#written.get(table) ??
-      [...(table.tBodies[0]?.rows ?? [])].filter((row) => !row.hasAttribute("data-follows"))
-    const hidden = new Set(view.hidden.map((name) => names.indexOf(name)))
+      [...(table.tBodies[0]?.rows ?? [])].filter(row => !row.hasAttribute('data-follows'))
+    const hidden = new Set(view.hidden.map(name => names.indexOf(name)))
     const head = [...(table.tHead?.rows ?? [])]
     const placed = new Map([...zip(head, layoutOf(head)), ...zip(written, layoutOf(written))])
 
@@ -558,7 +556,7 @@ export class TableViews {
     // A cell spanning columns spans only those still shown, so the columns after it stay in place.
     for (const row of [...head, ...written]) {
       for (const [cell, columns] of spans(placed.get(row) ?? [])) {
-        const shown = columns.filter((column) => !hidden.has(column)).length
+        const shown = columns.filter(column => !hidden.has(column)).length
         const across = Number(cell.dataset.span ?? cell.colSpan)
 
         cell.hidden = shown === 0
@@ -571,19 +569,19 @@ export class TableViews {
     }
 
     const text = (row: HTMLTableRowElement, index: number) =>
-      placed.get(row)?.[index]?.textContent ?? ""
+      placed.get(row)?.[index]?.textContent ?? ''
     // Rows a cell spans down filter and move together, ordered by the first of them.
     const groups = groupsOf(written, placed)
     const hits = serving
       ? written
       : keptBy(written, placed, hidden, lineOf(view, names, readsQuotes(table)))
-    const matching = written.filter((row) =>
-      (groups.get(row) ?? [row]).some((member) => hits.includes(member)),
+    const matching = written.filter(row =>
+      (groups.get(row) ?? [row]).some(member => hits.includes(member)),
     )
     const ordered =
       serving || levels.length === 0
         ? matching
-        : [...new Set(matching.map((row) => groups.get(row)?.[0] ?? row))]
+        : [...new Set(matching.map(row => groups.get(row)?.[0] ?? row))]
             .sort((a, b) =>
               levels.reduce(
                 (order, { at, descending }) =>
@@ -591,7 +589,7 @@ export class TableViews {
                 0,
               ),
             )
-            .flatMap((first) => groups.get(first) ?? [first])
+            .flatMap(first => groups.get(first) ?? [first])
     const shown =
       serving || view.expanded || ordered.length <= FOLD_OVER
         ? ordered
@@ -603,16 +601,17 @@ export class TableViews {
       this.#viewed.set(table, {
         written,
         rows: ordered,
-        hidden: [...hidden].filter((column) => column >= 0),
+        hidden: [...hidden].filter(column => column >= 0),
       })
     }
     const visible = new Set(shown)
     const body = table.tBodies[0]
 
     if (body && table.tBodies.length === 1) {
-      const order = [...ordered, ...written.filter((row) => !matching.includes(row))].flatMap(
-        (row) => [row, ...(followers.has(row) ? [followers.get(row) as HTMLTableRowElement] : [])],
-      )
+      const order = [...ordered, ...written.filter(row => !matching.includes(row))].flatMap(row => [
+        row,
+        ...(followers.has(row) ? [followers.get(row) as HTMLTableRowElement] : []),
+      ])
 
       for (const [index, row] of order.entries()) {
         if (body.rows[index] !== row) {
@@ -623,7 +622,7 @@ export class TableViews {
 
     for (const row of written) {
       row.hidden = !visible.has(row)
-      row.classList.toggle("banded", false)
+      row.classList.toggle('banded', false)
 
       if (followers.has(row)) {
         ;(followers.get(row) as HTMLTableRowElement).hidden = row.hidden
@@ -631,15 +630,15 @@ export class TableViews {
     }
 
     for (const [index, row] of shown.entries()) {
-      row.classList.toggle("banded", index % 2 === 1)
+      row.classList.toggle('banded', index % 2 === 1)
     }
 
     for (const cell of headerCells(table)) {
       const level = levels.findIndex(({ at }) => at === columnOf(table, cell))
 
       cell.tabIndex = 0
-      cell.classList.toggle("sorted", level >= 0)
-      cell.classList.toggle("descending", level >= 0 && levels[level].descending)
+      cell.classList.toggle('sorted', level >= 0)
+      cell.classList.toggle('descending', level >= 0 && levels[level].descending)
 
       if (level >= 0 && levels.length > 1) {
         cell.dataset.level = String(level + 1)
@@ -649,14 +648,14 @@ export class TableViews {
 
       // Only one header may say how the rows are sorted: the first level's.
       if (level === 0) {
-        cell.setAttribute("aria-sort", levels[0].descending ? "descending" : "ascending")
+        cell.setAttribute('aria-sort', levels[0].descending ? 'descending' : 'ascending')
       } else {
-        cell.removeAttribute("aria-sort")
+        cell.removeAttribute('aria-sort')
       }
     }
 
     const plain = isPlain(view) && (serving !== undefined || written.length <= FOLD_OVER)
-    table.classList.toggle("viewed", !plain)
+    table.classList.toggle('viewed', !plain)
     this.#status(
       table,
       view,
@@ -668,9 +667,9 @@ export class TableViews {
             levels
               .map(
                 ({ at, descending }) =>
-                  `${columnLabels(table)[at]}${descending ? ", descending" : ""}`,
+                  `${columnLabels(table)[at]}${descending ? ', descending' : ''}`,
               )
-              .join(", then "),
+              .join(', then '),
             serving?.matching ?? matching.length,
             serving?.whole ?? written.length,
           ),
@@ -707,22 +706,22 @@ export class TableViews {
   }
 
   #status(table: HTMLTableElement, view: View, keepStrip: boolean, text: string | undefined): void {
-    const caption = table.querySelector<HTMLTableCaptionElement>(":scope > caption.table-status")
+    const caption = table.querySelector<HTMLTableCaptionElement>(':scope > caption.table-status')
 
     if (text === undefined) {
       caption?.remove()
       return
     }
 
-    const shown = caption ?? document.createElement("caption")
+    const shown = caption ?? document.createElement('caption')
     const count =
-      shown.querySelector(":scope > .table-count") ??
-      Object.assign(document.createElement("span"), { className: "table-count" })
+      shown.querySelector(':scope > .table-count') ??
+      Object.assign(document.createElement('span'), { className: 'table-count' })
 
-    shown.className = "table-status"
+    shown.className = 'table-status'
     count.textContent = text
 
-    if (!keepStrip || !count.isConnected) {
+    if (!(keepStrip && count.isConnected)) {
       const focused = document.activeElement
       const key =
         focused instanceof HTMLElement && shown.contains(focused) ? focused.dataset.key : undefined
@@ -749,22 +748,22 @@ export class TableViews {
   }
 
   #strip(table: HTMLTableElement, view: View): HTMLElement {
-    const strip = document.createElement("div")
+    const strip = document.createElement('div')
     const names = columnNames(table)
     const labels = columnLabels(table)
     const nameOf = (column: string | undefined) =>
-      column === undefined ? "Any column" : (labels[names.indexOf(column)] ?? column)
+      column === undefined ? 'Any column' : (labels[names.indexOf(column)] ?? column)
 
-    strip.className = "table-filters"
+    strip.className = 'table-filters'
 
     for (const [at, { column }] of view.filters.entries()) {
       if (at > 0) {
         const join = view.joins[at - 1]
-        const word = textButton(join, "table-join", `join:${at - 1}`)
+        const word = textButton(join, 'table-join', `join:${at - 1}`)
 
-        word.title = `Join by ${join === "and" ? "or" : "and"} instead`
-        word.addEventListener("click", () => {
-          view.joins[at - 1] = join === "and" ? "or" : "and"
+        word.title = `Join by ${join === 'and' ? 'or' : 'and'} instead`
+        word.addEventListener('click', () => {
+          view.joins[at - 1] = join === 'and' ? 'or' : 'and'
           this.#changed(table)
         })
         strip.append(word)
@@ -774,18 +773,18 @@ export class TableViews {
     }
 
     if (this.#choosing === table) {
-      const choose = document.createElement("span")
+      const choose = document.createElement('span')
 
-      choose.className = "table-choose"
+      choose.className = 'table-choose'
       choose.append(
-        ...[undefined, ...names].map((column) => {
-          const choice = textButton(nameOf(column), "table-choice", `choose:${column ?? ""}`)
-          choice.addEventListener("click", () => this.#add(table, column))
+        ...[undefined, ...names].map(column => {
+          const choice = textButton(nameOf(column), 'table-choice', `choose:${column ?? ''}`)
+          choice.addEventListener('click', () => this.#add(table, column))
           return choice
         }),
       )
-      choose.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") {
+      choose.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
           event.stopPropagation()
           this.#choosing = undefined
           this.#apply(table, this.#viewOf(table), false)
@@ -793,14 +792,14 @@ export class TableViews {
       })
       strip.append(choose)
     } else {
-      const add = textButton("+", "table-add", "add")
+      const add = textButton('+', 'table-add', 'add')
 
-      add.setAttribute("aria-label", "Add a filter")
-      add.title = "Add a filter"
-      add.addEventListener("click", () => {
+      add.setAttribute('aria-label', 'Add a filter')
+      add.title = 'Add a filter'
+      add.addEventListener('click', () => {
         this.#choosing = table
         this.#apply(table, this.#viewOf(table), false)
-        stripOf(table)?.querySelector<HTMLElement>(".table-choice")?.focus()
+        stripOf(table)?.querySelector<HTMLElement>('.table-choice')?.focus()
       })
       strip.append(add)
     }
@@ -810,15 +809,15 @@ export class TableViews {
   }
 
   #badge(table: HTMLTableElement, view: View, at: number, name: string): HTMLElement {
-    const shown = document.createElement("span")
+    const shown = document.createElement('span')
     const badge = view.filters[at]
     const { text } = badge
-    const remove = button(ICONS.close, `Remove ${name}: ${text}`, "icon-button table-badge-remove")
+    const remove = button(ICONS.close, `Remove ${name}: ${text}`, 'icon-button table-badge-remove')
 
-    shown.className = "table-badge"
+    shown.className = 'table-badge'
     shown.dataset.at = String(at)
     remove.dataset.key = `remove:${at}`
-    remove.addEventListener("click", () => {
+    remove.addEventListener('click', () => {
       const now = view.filters.indexOf(badge)
 
       if (now >= 0) {
@@ -828,46 +827,46 @@ export class TableViews {
     })
 
     if (this.#editing?.table === table && this.#editing.badge === badge) {
-      const field = document.createElement("input")
+      const field = document.createElement('input')
 
-      field.type = "text"
+      field.type = 'text'
       field.value = text
-      field.dataset.key = "editor"
-      field.setAttribute("aria-label", `Filter ${name}`)
-      field.addEventListener("input", () => {
+      field.dataset.key = 'editor'
+      field.setAttribute('aria-label', `Filter ${name}`)
+      field.addEventListener('input', () => {
         badge.text = field.value
         this.#changed(table, true, true)
       })
-      field.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === "Escape") {
+      field.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === 'Escape') {
           event.preventDefault()
           event.stopPropagation()
           field.blur()
         }
       })
       // A press elsewhere in the strip blurs first: ending the edit after the click lets that click land.
-      field.addEventListener("blur", () => {
+      field.addEventListener('blur', () => {
         if (!this.#redrawing) {
           setTimeout(() => this.#edited(table, badge))
         }
       })
       shown.append(
-        Object.assign(document.createElement("span"), { textContent: `${name}:` }),
+        Object.assign(document.createElement('span'), { textContent: `${name}:` }),
         field,
       )
     } else {
-      const edit = textButton("", "table-badge-edit", `edit:${at}`)
+      const edit = textButton('', 'table-badge-edit', `edit:${at}`)
 
       shown.draggable = true
       edit.title = `${name}: ${text}`
       edit.append(
-        Object.assign(document.createElement("span"), { textContent: `${name}: ` }),
-        Object.assign(document.createElement("span"), {
-          className: "table-badge-text",
+        Object.assign(document.createElement('span'), { textContent: `${name}: ` }),
+        Object.assign(document.createElement('span'), {
+          className: 'table-badge-text',
           textContent: text,
         }),
       )
-      edit.addEventListener("click", () => {
+      edit.addEventListener('click', () => {
         this.#editing = { table, badge }
         this.#apply(table, this.#viewOf(table), false)
         this.#focusEditor(table)
@@ -883,7 +882,7 @@ export class TableViews {
     const view = this.#viewOf(table)
 
     this.#choosing = undefined
-    this.#editing = { table, badge: appended(view, column, "") }
+    this.#editing = { table, badge: appended(view, column, '') }
     this.#apply(table, view, false)
     this.#focusEditor(table)
   }
@@ -923,9 +922,9 @@ export class TableViews {
 
   /** A badge dragged along the line slides between the words, which stay where they are. */
   #draggable(table: HTMLTableElement, strip: HTMLElement): void {
-    const badges = () => [...strip.querySelectorAll<HTMLElement>(":scope > .table-badge")]
+    const badges = () => [...strip.querySelectorAll<HTMLElement>(':scope > .table-badge')]
     const target = (event: DragEvent) => {
-      const at = badges().findIndex((badge) => {
+      const at = badges().findIndex(badge => {
         const box = badge.getBoundingClientRect()
         return (
           event.clientY < box.top ||
@@ -936,22 +935,22 @@ export class TableViews {
     }
     const unmark = () => {
       for (const badge of badges()) {
-        badge.classList.remove("table-drop")
+        badge.classList.remove('table-drop')
       }
 
-      strip.classList.remove("table-drop-end")
+      strip.classList.remove('table-drop-end')
     }
 
-    strip.addEventListener("dragstart", (event) => {
-      const badge = (event.target as Element).closest<HTMLElement>(".table-badge")
+    strip.addEventListener('dragstart', event => {
+      const badge = (event.target as Element).closest<HTMLElement>('.table-badge')
 
       if (badge && event.dataTransfer) {
         this.#dragged = { table, at: Number(badge.dataset.at) }
-        event.dataTransfer.effectAllowed = "move"
-        event.dataTransfer.setData("text/plain", badge.textContent ?? "")
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('text/plain', badge.textContent ?? '')
       }
     })
-    strip.addEventListener("dragover", (event) => {
+    strip.addEventListener('dragover', event => {
       if (this.#dragged?.table !== table) {
         return
       }
@@ -960,14 +959,14 @@ export class TableViews {
 
       event.preventDefault()
       unmark()
-      ;(badges()[at] ?? strip).classList.add(at < badges().length ? "table-drop" : "table-drop-end")
+      ;(badges()[at] ?? strip).classList.add(at < badges().length ? 'table-drop' : 'table-drop-end')
     })
-    strip.addEventListener("dragleave", (event) => {
+    strip.addEventListener('dragleave', event => {
       if (!strip.contains(event.relatedTarget as Node | null)) {
         unmark()
       }
     })
-    strip.addEventListener("drop", (event) => {
+    strip.addEventListener('drop', event => {
       if (this.#dragged?.table !== table) {
         return
       }
@@ -985,7 +984,7 @@ export class TableViews {
       this.#dragged = undefined
       this.#changed(table)
     })
-    strip.addEventListener("dragend", () => {
+    strip.addEventListener('dragend', () => {
       this.#dragged = undefined
       unmark()
     })
@@ -996,16 +995,14 @@ export class TableViews {
       return
     }
 
-    const cell = target.closest<HTMLTableCellElement>("td")
+    const cell = target.closest<HTMLTableCellElement>('td')
     const table = cell?.closest<HTMLTableElement>(TABLES)
     const row = cell?.parentElement
 
     if (
-      !cell ||
-      !table ||
-      !readsQuotes(table) ||
+      !(cell && table && readsQuotes(table)) ||
       row?.parentElement !== table.tBodies[0] ||
-      row.hasAttribute("data-follows")
+      row.hasAttribute('data-follows')
     ) {
       this.#cell = undefined
       this.#cellFilter.hidden = true
@@ -1026,7 +1023,7 @@ export class TableViews {
     const cell = this.#cell
     const table = cell?.closest<HTMLTableElement>(TABLES)
 
-    if (!cell || !table) {
+    if (!(cell && table)) {
       return
     }
 
@@ -1034,13 +1031,13 @@ export class TableViews {
     const names = columnNames(table)
     const written =
       this.#written.get(table) ??
-      [...(table.tBodies[0]?.rows ?? [])].filter((row) => !row.hasAttribute("data-follows"))
+      [...(table.tBodies[0]?.rows ?? [])].filter(row => !row.hasAttribute('data-follows'))
     const placed =
       layoutOf(written)[written.indexOf(cell.parentElement as HTMLTableRowElement)] ?? []
     const column = placed.findIndex(
       (standing, at) => standing === cell && !view.hidden.includes(names[at]),
     )
-    const value = (cell.textContent ?? "").trim()
+    const value = (cell.textContent ?? '').trim()
 
     if (column < 0) {
       return
@@ -1068,7 +1065,7 @@ export class TableViews {
     serving.asked = asked
     const request = serving
       .fetch(asking)
-      .then((answer) => {
+      .then(answer => {
         if (answer && serving.asked === asked && table.isConnected) {
           serving.rows = answer.rows
           serving.matching = answer.kept
@@ -1087,13 +1084,12 @@ export class TableViews {
 
   #clicked(event: MouseEvent): void {
     const target = event.target as Element
-    const cell = target.closest("th")
+    const cell = target.closest('th')
     const table = cell?.closest<HTMLTableElement>(TABLES)
 
     if (
-      !cell ||
-      !table ||
-      target.closest("a, button, input") ||
+      !(cell && table) ||
+      target.closest('a, button, input') ||
       cell.parentElement?.parentElement !== table.tHead
     ) {
       return
@@ -1109,7 +1105,7 @@ export class TableViews {
   #keyed(event: KeyboardEvent): void {
     const target = event.target as Element
 
-    if (target === this.#control && event.key === "Tab" && this.#target) {
+    if (target === this.#control && event.key === 'Tab' && this.#target) {
       const last = lastHeader(this.#target)
 
       if (last) {
@@ -1126,7 +1122,7 @@ export class TableViews {
     // Tab from the panel's last field goes on after the table, as if the panel sat beside it.
     if (
       this.#open &&
-      event.key === "Tab" &&
+      event.key === 'Tab' &&
       !event.shiftKey &&
       target === focusable(this.#panel).at(-1)
     ) {
@@ -1137,17 +1133,17 @@ export class TableViews {
       return
     }
 
-    const cell = target.closest("th")
+    const cell = target.closest('th')
     const table = cell?.closest<HTMLTableElement>(TABLES)
 
-    if (!cell || !table || cell !== target || cell.parentElement?.parentElement !== table.tHead) {
+    if (!(cell && table) || cell !== target || cell.parentElement?.parentElement !== table.tHead) {
       return
     }
 
-    if (event.key === "Enter" || event.key === " " || event.code === "Space") {
+    if (event.key === 'Enter' || event.key === ' ' || event.code === 'Space') {
       event.preventDefault()
       this.#cycle(table, columnNames(table)[columnOf(table, cell)], event.altKey)
-    } else if (event.key === "Tab" && !event.shiftKey && cell === lastHeader(table)) {
+    } else if (event.key === 'Tab' && !event.shiftKey && cell === lastHeader(table)) {
       event.preventDefault()
       this.#control.focus()
     }
@@ -1155,7 +1151,7 @@ export class TableViews {
 
   #cycle(table: HTMLTableElement, column: string, adding: boolean): void {
     const view = this.#viewOf(table)
-    const at = view.sort.findIndex((level) => level.column === column)
+    const at = view.sort.findIndex(level => level.column === column)
     const stepped =
       at < 0
         ? [{ column, descending: false }]
@@ -1252,7 +1248,7 @@ export class TableViews {
     const target = this.#target
     const kept =
       target?.isConnected &&
-      focused?.matches(":focus-visible") &&
+      focused?.matches(':focus-visible') &&
       (focused === this.#control || target.contains(focused))
 
     if (this.#panel.hidden && !kept) {
@@ -1272,7 +1268,7 @@ export class TableViews {
     this.#panel.hidden = false
     this.#placePanel()
     // Its transform lands a frame later: scrolling to the field now would pull the page back up.
-    this.#panel.querySelector("input")?.focus({ preventScroll: true })
+    this.#panel.querySelector('input')?.focus({ preventScroll: true })
   }
 
   /** Focus left in the panel goes back to the table's first header, which shows the control again. */
@@ -1287,7 +1283,7 @@ export class TableViews {
 
     if (table && within) {
       headerCells(table)
-        .find((cell) => !cell.hidden)
+        .find(cell => !cell.hidden)
         ?.focus()
     }
   }
@@ -1308,46 +1304,46 @@ export class TableViews {
     const offers = new Map<string, Offered>()
     const quoted = readsQuotes(table)
     let anyBadge: Badge | undefined = view.filters[firstOf(view, undefined)]
-    const all = input("Filter rows", anyBadge?.text ?? "", "all", (value) => {
+    const all = input('Filter rows', anyBadge?.text ?? '', 'all', value => {
       anyBadge = typedInto(view, undefined, anyBadge, value)
       this.#changed(table, true)
     })
-    const any = document.createElement("div")
-    const list = document.createElement("ul")
+    const any = document.createElement('div')
+    const list = document.createElement('ul')
 
-    any.className = "table-any"
-    any.append(Object.assign(document.createElement("span"), { textContent: "Any column" }), all)
+    any.className = 'table-any'
+    any.append(Object.assign(document.createElement('span'), { textContent: 'Any column' }), all)
 
     for (const [index, name] of names.entries()) {
-      const item = document.createElement("li")
-      const shown = document.createElement("input")
-      const label = document.createElement("label")
-      const level = view.sort.find((sorted) => sorted.column === name)
+      const item = document.createElement('li')
+      const shown = document.createElement('input')
+      const label = document.createElement('label')
+      const level = view.sort.find(sorted => sorted.column === name)
       const sort = button(
         level ? (level.descending ? ICONS.down : ICONS.up) : ICONS.sort,
         `Sort by ${labels[index]}`,
-        "icon-button table-sort",
+        'icon-button table-sort',
       )
 
-      shown.type = "checkbox"
+      shown.type = 'checkbox'
       shown.dataset.key = `shown:${name}`
       sort.dataset.key = `sort:${name}`
       shown.checked = !view.hidden.includes(name)
-      shown.addEventListener("change", () => {
+      shown.addEventListener('change', () => {
         view.hidden = shown.checked
-          ? view.hidden.filter((hidden) => hidden !== name)
+          ? view.hidden.filter(hidden => hidden !== name)
           : [...view.hidden, name]
         this.#changed(table)
       })
       label.append(shown, document.createTextNode(labels[index]))
-      sort.setAttribute("aria-pressed", String(level !== undefined))
-      sort.addEventListener("click", (event) => this.#cycle(table, name, event.altKey))
+      sort.setAttribute('aria-pressed', String(level !== undefined))
+      sort.addEventListener('click', event => this.#cycle(table, name, event.altKey))
       let edited: Badge | undefined = view.filters[firstOf(view, name)]
       const field = input(
         `Filter ${labels[index]}`,
-        edited?.text ?? "",
+        edited?.text ?? '',
         `column:${name}`,
-        (value) => {
+        value => {
           edited = typedInto(view, name, edited, value)
           this.#changed(table, true)
         },
@@ -1365,12 +1361,12 @@ export class TableViews {
       list.append(item)
     }
 
-    const reset = document.createElement("button")
-    reset.type = "button"
-    reset.className = "table-reset"
-    reset.dataset.key = "reset"
-    reset.textContent = "Show as written"
-    reset.addEventListener("click", () => {
+    const reset = document.createElement('button')
+    reset.type = 'button'
+    reset.className = 'table-reset'
+    reset.dataset.key = 'reset'
+    reset.textContent = 'Show as written'
+    reset.addEventListener('click', () => {
       Object.assign(view, emptyView())
       this.#changed(table)
     })
@@ -1382,12 +1378,12 @@ export class TableViews {
     if (refocus) {
       refocus.focus()
 
-      if (refocus instanceof HTMLInputElement && refocus.type === "text") {
+      if (refocus instanceof HTMLInputElement && refocus.type === 'text') {
         refocus.setSelectionRange(caret, caret)
       }
     }
 
-    const reoffered = offered && offers.get(offered.field.dataset.key ?? "")
+    const reoffered = offered && offers.get(offered.field.dataset.key ?? '')
 
     if (offered && reoffered && document.activeElement === reoffered.field) {
       this.#offered = reoffered
@@ -1405,18 +1401,18 @@ export class TableViews {
     }
   }
 
-  #offering(offer: Omit<Offered, "shown" | "narrowed" | "active">): Offered {
+  #offering(offer: Omit<Offered, 'shown' | 'narrowed' | 'active'>): Offered {
     const offered: Offered = { ...offer, shown: [], narrowed: false, active: -1 }
     const { field } = offered
 
-    field.setAttribute("role", "combobox")
-    field.setAttribute("aria-autocomplete", "list")
-    field.setAttribute("aria-controls", this.#list.id)
-    field.setAttribute("aria-expanded", "false")
-    field.addEventListener("click", () => void this.#offer(offered, false))
-    field.addEventListener("input", () => void this.#offer(offered, true))
-    field.addEventListener("keydown", (event) => this.#choose(offered, event))
-    field.addEventListener("blur", () => {
+    field.setAttribute('role', 'combobox')
+    field.setAttribute('aria-autocomplete', 'list')
+    field.setAttribute('aria-controls', this.#list.id)
+    field.setAttribute('aria-expanded', 'false')
+    field.addEventListener('click', () => void this.#offer(offered, false))
+    field.addEventListener('input', () => void this.#offer(offered, true))
+    field.addEventListener('keydown', event => this.#choose(offered, event))
+    field.addEventListener('blur', () => {
       if (this.#offered === offered) {
         this.#withdraw()
       }
@@ -1458,19 +1454,19 @@ export class TableViews {
     offer.active = Math.min(offer.active, offer.shown.length - 1)
     this.#list.replaceChildren(
       ...offer.shown.map(([value, count], at) => {
-        const option = document.createElement("div")
-        const shown = document.createElement("span")
-        const counted = document.createElement("span")
+        const option = document.createElement('div')
+        const shown = document.createElement('span')
+        const counted = document.createElement('span')
 
-        option.className = "table-value"
+        option.className = 'table-value'
         option.id = `table-value-${at}`
-        option.setAttribute("role", "option")
-        option.setAttribute("aria-selected", String(at === offer.active))
-        option.classList.toggle("active", at === offer.active)
+        option.setAttribute('role', 'option')
+        option.setAttribute('aria-selected', String(at === offer.active))
+        option.classList.toggle('active', at === offer.active)
         shown.textContent = value
         counted.textContent = COUNTS.format(count)
         option.append(shown, counted)
-        option.addEventListener("click", (event) => this.#pick(offer, value, event.altKey))
+        option.addEventListener('click', event => this.#pick(offer, value, event.altKey))
         return option
       }),
     )
@@ -1478,12 +1474,12 @@ export class TableViews {
     const open = offer.shown.length > 0
 
     this.#list.hidden = !open
-    field.setAttribute("aria-expanded", String(open))
+    field.setAttribute('aria-expanded', String(open))
 
     if (open && offer.active >= 0) {
-      field.setAttribute("aria-activedescendant", `table-value-${offer.active}`)
+      field.setAttribute('aria-activedescendant', `table-value-${offer.active}`)
     } else {
-      field.removeAttribute("aria-activedescendant")
+      field.removeAttribute('aria-activedescendant')
     }
 
     this.#placeList()
@@ -1493,21 +1489,21 @@ export class TableViews {
   #choose(offer: Offered, event: KeyboardEvent): void {
     const open = this.#offered === offer && !this.#list.hidden
 
-    if (event.key === "Escape" && open) {
+    if (event.key === 'Escape' && open) {
       event.preventDefault()
       event.stopPropagation()
       this.#withdraw()
-    } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !open) {
+    } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && !open) {
       void this.#offer(offer, false)
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const count = offer.shown.length
       offer.active =
-        event.key === "ArrowDown"
+        event.key === 'ArrowDown'
           ? (offer.active + 1) % count
           : (offer.active <= 0 ? count : offer.active) - 1
       this.#show()
-    } else if (event.key === "Enter" && open && offer.active >= 0) {
+    } else if (event.key === 'Enter' && open && offer.active >= 0) {
       event.preventDefault()
       this.#pick(offer, offer.shown[offer.active][0], event.altKey)
     }
@@ -1534,8 +1530,8 @@ export class TableViews {
 
     if (offer) {
       offer.values = undefined
-      offer.field.setAttribute("aria-expanded", "false")
-      offer.field.removeAttribute("aria-activedescendant")
+      offer.field.setAttribute('aria-expanded', 'false')
+      offer.field.removeAttribute('aria-activedescendant')
     }
   }
 
@@ -1552,12 +1548,12 @@ export class TableViews {
 
     const written =
       this.#written.get(table) ??
-      [...(table.tBodies[0]?.rows ?? [])].filter((row) => !row.hasAttribute("data-follows"))
+      [...(table.tBodies[0]?.rows ?? [])].filter(row => !row.hasAttribute('data-follows'))
     const placed = new Map(zip(written, layoutOf(written)))
-    const hidden = new Set(view.hidden.map((name) => names.indexOf(name)))
+    const hidden = new Set(view.hidden.map(name => names.indexOf(name)))
     const kept = keptBy(written, placed, hidden, lineOf(others, names, true))
 
-    return Promise.resolve(valuesIn(kept.map((row) => placed.get(row)?.[index]?.textContent ?? "")))
+    return Promise.resolve(valuesIn(kept.map(row => placed.get(row)?.[index]?.textContent ?? '')))
   }
 }
 
@@ -1566,14 +1562,14 @@ export class TableViews {
  * well formed; the rest is dropped quietly.
  */
 function fit(
-  view: Partial<Omit<View, "sort">> & { sort?: unknown; filter?: unknown; columns?: unknown },
+  view: Partial<Omit<View, 'sort'>> & { sort?: unknown; filter?: unknown; columns?: unknown },
   names: string[] | undefined,
 ): View {
   const known = (name: unknown): name is string =>
-    typeof name === "string" && (names === undefined || names.includes(name))
+    typeof name === 'string' && (names === undefined || names.includes(name))
   // An address written before sorts had levels holds one sorted column.
   const levels: unknown[] = Array.isArray(view.sort) ? view.sort : view.sort ? [view.sort] : []
-  const sort = levels.flatMap((level) => {
+  const sort = levels.flatMap(level => {
     const { column, descending } = (level ?? {}) as Partial<Level>
     return known(column) ? [{ column, descending: descending === true }] : []
   })
@@ -1595,15 +1591,15 @@ function lineFitted(
   filters: unknown[],
   joins: unknown,
   known: (name: unknown) => name is string,
-): Pick<View, "filters" | "joins"> {
-  let line: Pick<View, "filters" | "joins"> = {
-    filters: filters.map((badge) => {
+): Pick<View, 'filters' | 'joins'> {
+  let line: Pick<View, 'filters' | 'joins'> = {
+    filters: filters.map(badge => {
       const { column, text } = (badge ?? {}) as Partial<Badge>
-      return { ...(column !== undefined && { column }), text: typeof text === "string" ? text : "" }
+      return { ...(column !== undefined && { column }), text: typeof text === 'string' ? text : '' }
     }),
     joins: filters
       .slice(1)
-      .map((_, at) => (Array.isArray(joins) && joins[at] === "or" ? "or" : "and")),
+      .map((_, at) => (Array.isArray(joins) && joins[at] === 'or' ? 'or' : 'and')),
   }
 
   for (let at = line.filters.length - 1; at >= 0; at--) {
@@ -1621,17 +1617,17 @@ function lineFitted(
 function earlier(
   view: { filter?: unknown; columns?: unknown },
   known: (name: unknown) => name is string,
-): Pick<View, "filters" | "joins"> {
+): Pick<View, 'filters' | 'joins'> {
   const columns =
-    view.columns !== null && typeof view.columns === "object" ? Object.entries(view.columns) : []
+    view.columns !== null && typeof view.columns === 'object' ? Object.entries(view.columns) : []
   const filters = [
-    ...(typeof view.filter === "string" && view.filter ? [{ text: view.filter }] : []),
+    ...(typeof view.filter === 'string' && view.filter ? [{ text: view.filter }] : []),
     ...columns.flatMap(([column, text]) =>
-      known(column) && typeof text === "string" && text ? [{ column, text }] : [],
+      known(column) && typeof text === 'string' && text ? [{ column, text }] : [],
     ),
   ]
 
-  return { filters, joins: filters.slice(1).map(() => "and") }
+  return { filters, joins: filters.slice(1).map(() => 'and') }
 }
 
 function askingOf(
@@ -1652,7 +1648,7 @@ function askingOf(
           text,
         ]),
         joins,
-        hidden: view.hidden.map((name) => names.indexOf(name)).filter((index) => index >= 0),
+        hidden: view.hidden.map(name => names.indexOf(name)).filter(index => index >= 0),
       },
     }),
   }
@@ -1671,8 +1667,8 @@ function emptyView(): View {
   return { sort: [], filters: [], joins: [], hidden: [], expanded: false }
 }
 
-function firstOf(view: Pick<View, "filters">, column: string | undefined): number {
-  return view.filters.findIndex((badge) => badge.column === column)
+function firstOf(view: Pick<View, 'filters'>, column: string | undefined): number {
+  return view.filters.findIndex(badge => badge.column === column)
 }
 
 function withValue(held: string, value: string): string {
@@ -1680,19 +1676,15 @@ function withValue(held: string, value: string): string {
   const same = (wanting: Wanted) => JSON.stringify(wanting).toLowerCase()
   const picked = same(wanted(one)[0])
 
-  return !held
-    ? one
-    : wanted(held).some((each) => same(each) === picked)
-      ? held
-      : `${held} | ${one}`
+  return !held ? one : wanted(held).some(each => same(each) === picked) ? held : `${held} | ${one}`
 }
 
 function textOfFirst(view: View, column: string | undefined): string {
-  return view.filters[firstOf(view, column)]?.text ?? ""
+  return view.filters[firstOf(view, column)]?.text ?? ''
 }
 
 /** A line without one of its badges: the word before it goes with it, or the one after for the first. */
-function removed<T extends Pick<View, "filters" | "joins">>(line: T, at: number): T {
+function removed<T extends Pick<View, 'filters' | 'joins'>>(line: T, at: number): T {
   return {
     ...line,
     filters: line.filters.filter((_, index) => index !== at),
@@ -1700,7 +1692,7 @@ function removed<T extends Pick<View, "filters" | "joins">>(line: T, at: number)
   }
 }
 
-function shownLine(view: Pick<View, "filters" | "joins">): Pick<View, "filters" | "joins"> {
+function shownLine(view: Pick<View, 'filters' | 'joins'>): Pick<View, 'filters' | 'joins'> {
   let line = { filters: view.filters, joins: view.joins }
 
   for (let at = line.filters.length - 1; at >= 0; at--) {
@@ -1742,7 +1734,7 @@ function appended(view: View, column: string | undefined, text: string): Badge {
   const badge = { ...(column !== undefined && { column }), text }
 
   view.filters = [...view.filters, badge]
-  view.joins = [...view.joins, ...(view.filters.length > 1 ? ["and" as const] : [])]
+  view.joins = [...view.joins, ...(view.filters.length > 1 ? ['and' as const] : [])]
   return badge
 }
 
@@ -1756,15 +1748,15 @@ function keyed(article: HTMLElement): [HTMLTableElement, string[]][] {
 
   return [
     ...article.querySelectorAll<HTMLTableElement>(
-      "table:not(.frontmatter, .history-compare-table, [data-follows] table)",
+      'table:not(.frontmatter, .history-compare-table, [data-follows] table)',
     ),
-  ].map((table) => {
-    const block = table.closest("[data-folio-source]")
-    const source = block?.getAttribute("data-folio-source") ?? ""
-    const id = block?.getAttribute("data-folio-id")
-    const shape = `${source}~${columnNames(table).join("|")}`
+  ].map(table => {
+    const block = table.closest('[data-folio-source]')
+    const source = block?.getAttribute('data-folio-source') ?? ''
+    const id = block?.getAttribute('data-folio-id')
+    const shape = `${source}~${columnNames(table).join('|')}`
     const seen = shapes.get(shape) ?? 0
-    const within = block ? [...block.querySelectorAll("table")].indexOf(table) : 0
+    const within = block ? [...block.querySelectorAll('table')].indexOf(table) : 0
 
     const place = places.get(source) ?? 0
 
@@ -1773,7 +1765,7 @@ function keyed(article: HTMLElement): [HTMLTableElement, string[]][] {
     return [
       table,
       [
-        ...(id ? [`${source}#^${id}${block === table ? "" : `/${within}`}`] : []),
+        ...(id ? [`${source}#^${id}${block === table ? '' : `/${within}`}`] : []),
         `${shape}~${seen}`,
         `${source}~@${place}`,
       ],
@@ -1787,7 +1779,7 @@ function followersOf(table: HTMLTableElement): Map<HTMLTableRowElement, HTMLTabl
   let owner: HTMLTableRowElement | undefined
 
   for (const row of table.tBodies[0]?.rows ?? []) {
-    if (!row.hasAttribute("data-follows")) {
+    if (!row.hasAttribute('data-follows')) {
       owner = row
     } else if (owner) {
       found.set(owner, row)
@@ -1803,10 +1795,10 @@ function addressKey(keys: string[]): string {
 }
 
 function columnLabels(table: HTMLTableElement): string[] {
-  const header = headerRow(table).map((cell) => headerText(cell))
+  const header = headerRow(table).map(cell => headerText(cell))
   const width = Math.max(
     header.length,
-    ...layoutOf([...(table.tBodies[0]?.rows ?? [])]).map((row) => row.length),
+    ...layoutOf([...(table.tBodies[0]?.rows ?? [])]).map(row => row.length),
   )
 
   return Array.from({ length: width }, (_, index) => header[index] || `Column ${index + 1}`)
@@ -1815,7 +1807,7 @@ function columnLabels(table: HTMLTableElement): string[] {
 /** Columns named by their header text while it tells them apart, by position otherwise. */
 function columnNames(table: HTMLTableElement): string[] {
   const labels = columnLabels(table)
-  const header = headerRow(table).map((cell) => headerText(cell))
+  const header = headerRow(table).map(cell => headerText(cell))
   const unique = header.length === labels.length && new Set(header).size === header.length
 
   return labels.map((label, index) => (unique && header[index] ? label : `#${index + 1}`))
@@ -1827,7 +1819,7 @@ function lineOf(view: View, names: string[], quoted: boolean): Term[][] {
   const groups: Term[][] = []
 
   for (const [at, { column, text }] of filters.entries()) {
-    if (at === 0 || joins[at - 1] === "or") {
+    if (at === 0 || joins[at - 1] === 'or') {
       groups.push([])
     }
 
@@ -1850,41 +1842,41 @@ function keptBy(
     at < 0
       ? [...spans(placed.get(row) ?? [])].some(
           ([cell, columns]) =>
-            !columns.every((column) => hidden.has(column)) && matcher(cell.textContent ?? ""),
+            !columns.every(column => hidden.has(column)) && matcher(cell.textContent ?? ''),
         )
-      : matcher(placed.get(row)?.[at]?.textContent ?? "")
+      : matcher(placed.get(row)?.[at]?.textContent ?? '')
 
   return groups.length === 0
     ? rows
-    : rows.filter((row) => groups.some((group) => group.every((term) => keeps(row, term))))
+    : rows.filter(row => groups.some(group => group.every(term => keeps(row, term))))
 }
 
 export function matcherOf(typed: string, quoted: boolean): Matcher {
   const tests = (quoted ? wanted(typed) : [{ pieces: [typed], whole: false }]).map(testOf)
 
-  return tests.length === 0 ? () => true : (cell) => tests.some((test) => test(cell))
+  return tests.length === 0 ? () => true : cell => tests.some(test => test(cell))
 }
 
 function testOf({ pieces, whole }: Wanted): Matcher {
   if (!whole) {
     const lower = String(pieces[0]).toLowerCase()
-    return (cell) => cell.toLowerCase().includes(lower)
+    return cell => cell.toLowerCase().includes(lower)
   }
 
   const pattern = new RegExp(
     `^${pieces
-      .map((piece) =>
-        typeof piece === "string"
-          ? piece.toLowerCase().replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
-          : piece.wild === "*"
-            ? ".*"
-            : ".",
+      .map(piece =>
+        typeof piece === 'string'
+          ? piece.toLowerCase().replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+          : piece.wild === '*'
+            ? '.*'
+            : '.',
       )
-      .join("")}$`,
-    "su",
+      .join('')}$`,
+    'su',
   )
 
-  return (cell) => pattern.test(cell.trim().toLowerCase())
+  return cell => pattern.test(cell.trim().toLowerCase())
 }
 
 function wantedOf(value: Typed[]): Wanted[] {
@@ -1896,11 +1888,11 @@ function wantedOf(value: Typed[]): Wanted[] {
     return [{ pieces: [textOf(trimmed(shown.slice(1, -1)))], whole: true }]
   }
 
-  const kept = quote(shown[0]) && closing < 0 ? value.filter((typed) => typed !== shown[0]) : value
+  const kept = quote(shown[0]) && closing < 0 ? value.filter(typed => typed !== shown[0]) : value
 
   if (
     kept === value &&
-    kept.some(({ char, escaped }) => !escaped && (char === "*" || char === "?"))
+    kept.some(({ char, escaped }) => !escaped && (char === '*' || char === '?'))
   ) {
     return [{ pieces: piecesOf(shown), whole: true }]
   }
@@ -1908,15 +1900,15 @@ function wantedOf(value: Typed[]): Wanted[] {
   return textOf(kept) ? [{ pieces: [textOf(kept)], whole: false }] : []
 }
 
-function piecesOf(value: Typed[]): Wanted["pieces"] {
-  const pieces: Wanted["pieces"] = []
+function piecesOf(value: Typed[]): Wanted['pieces'] {
+  const pieces: Wanted['pieces'] = []
 
   for (const { char, escaped } of value) {
     const last = pieces.length - 1
 
-    if (!escaped && (char === "*" || char === "?")) {
+    if (!escaped && (char === '*' || char === '?')) {
       pieces.push({ wild: char })
-    } else if (typeof pieces[last] === "string") {
+    } else if (typeof pieces[last] === 'string') {
       pieces[last] += char
     } else {
       pieces.push(char)
@@ -1934,12 +1926,12 @@ function trimmed(value: Typed[]): Typed[] {
 }
 
 function textOf(value: Typed[]): string {
-  return value.map(({ char }) => char).join("")
+  return value.map(({ char }) => char).join('')
 }
 
 // A list of records holds each whole record in one cell, which no quoted text equals.
 function readsQuotes(table: HTMLTableElement): boolean {
-  return !table.classList.contains("data-list")
+  return !table.classList.contains('data-list')
 }
 
 // Read from the rows, which never move: a pinned header's own box carries its pinning transform.
@@ -1949,7 +1941,7 @@ function headerEdges(table: HTMLTableElement): { top: number; right: number } {
   const body = table.tBodies[0]?.getBoundingClientRect()
   const rows = head ?? body
   const cells = [...((table.tHead ?? table.tBodies[0])?.rows[0]?.cells ?? [])]
-  const last = cells.filter((cell) => !cell.hidden).at(-1)
+  const last = cells.filter(cell => !cell.hidden).at(-1)
 
   if (!rows) {
     return table.getBoundingClientRect()
@@ -2017,7 +2009,7 @@ function groupsOf(
     const joined =
       above !== undefined &&
       (placed.get(row) ?? []).some(
-        (cell) => cell && cell.parentElement !== row && placed.get(above)?.includes(cell),
+        cell => cell && cell.parentElement !== row && placed.get(above)?.includes(cell),
       )
     group = joined ? group : []
     group.push(row)
@@ -2047,23 +2039,23 @@ function zip<A, B>(left: A[], right: B[]): [A, B][] {
 /** The control follows the last header still shown, so it stays reachable when the last column is hidden. */
 function lastHeader(table: HTMLTableElement): HTMLTableCellElement | undefined {
   return headerCells(table)
-    .filter((cell) => !cell.hidden)
+    .filter(cell => !cell.hidden)
     .at(-1)
 }
 
 function focusable(root: Element): HTMLElement[] {
   return [
-    ...root.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, [tabindex]"),
+    ...root.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, [tabindex]'),
   ].filter(
-    (element) =>
+    element =>
       element.tabIndex >= 0 &&
-      !element.hasAttribute("disabled") &&
+      !element.hasAttribute('disabled') &&
       element.getClientRects().length > 0,
   )
 }
 
 function headerText(cell: HTMLTableCellElement): string {
-  return (cell.textContent ?? "").trim()
+  return (cell.textContent ?? '').trim()
 }
 
 function summary(
@@ -2079,19 +2071,19 @@ function summary(
   }
 
   if (view.hidden.length > 0) {
-    parts.push(`${view.hidden.length} hidden ${view.hidden.length === 1 ? "column" : "columns"}`)
+    parts.push(`${view.hidden.length} hidden ${view.hidden.length === 1 ? 'column' : 'columns'}`)
   }
 
-  return parts.join(" · ")
+  return parts.join(' · ')
 }
 
 function stripOf(table: HTMLTableElement | undefined): HTMLElement | null | undefined {
-  return table?.querySelector<HTMLElement>(":scope > caption.table-status > .table-filters")
+  return table?.querySelector<HTMLElement>(':scope > caption.table-status > .table-filters')
 }
 
 function textButton(text: string, className: string, key: string): HTMLButtonElement {
-  const shown = Object.assign(document.createElement("button"), {
-    type: "button",
+  const shown = Object.assign(document.createElement('button'), {
+    type: 'button',
     className,
     textContent: text,
   })
@@ -2108,28 +2100,28 @@ function fold(
   marked: (row: HTMLTableRowElement) => boolean,
   toggle: () => void,
 ): void {
-  const foot = table.querySelector<HTMLTableSectionElement>(":scope > tfoot.table-fold")
+  const foot = table.querySelector<HTMLTableSectionElement>(':scope > tfoot.table-fold')
 
   if (!long) {
     foot?.remove()
     return
   }
 
-  const section = foot ?? table.appendChild(document.createElement("tfoot"))
-  const cell = document.createElement("td")
-  const control = document.createElement("button")
+  const section = foot ?? table.appendChild(document.createElement('tfoot'))
+  const cell = document.createElement('td')
+  const control = document.createElement('button')
 
-  section.className = "table-fold"
+  section.className = 'table-fold'
   cell.colSpan = Math.max(1, columnNames(table).length)
-  control.type = "button"
-  const hidden = matching.filter((row) => !shown.includes(row) && marked(row)).length
+  control.type = 'button'
+  const hidden = matching.filter(row => !shown.includes(row) && marked(row)).length
   control.textContent =
     shown.length < matching.length
-      ? `Show all ${matching.length} rows${hidden > 0 ? `, ${hidden} marked` : ""}`
+      ? `Show all ${matching.length} rows${hidden > 0 ? `, ${hidden} marked` : ''}`
       : `Show the first ${FOLDED_ROWS} rows`
-  control.addEventListener("click", toggle)
+  control.addEventListener('click', toggle)
   cell.append(control)
-  section.replaceChildren(document.createElement("tr"))
+  section.replaceChildren(document.createElement('tr'))
   section.rows[0].append(cell)
 }
 
@@ -2139,24 +2131,24 @@ function input(
   key: string,
   onInput: (value: string) => void,
 ): HTMLInputElement {
-  const field = document.createElement("input")
+  const field = document.createElement('input')
 
-  field.type = "text"
+  field.type = 'text'
   field.value = value
   field.dataset.key = key
-  field.setAttribute("aria-label", label)
-  field.addEventListener("input", () => onInput(field.value))
+  field.setAttribute('aria-label', label)
+  field.addEventListener('input', () => onInput(field.value))
   return field
 }
 
 function note(): HTMLParagraphElement {
-  const shown = document.createElement("p")
+  const shown = document.createElement('p')
 
-  shown.className = "table-note"
+  shown.className = 'table-note'
   shown.append(
     ...NOTE.flatMap((rule, at) => [
-      ...(at > 0 ? [" · "] : []),
-      Object.assign(document.createElement("span"), { textContent: rule }),
+      ...(at > 0 ? [' · '] : []),
+      Object.assign(document.createElement('span'), { textContent: rule }),
     ]),
   )
   return shown

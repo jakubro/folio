@@ -3,13 +3,13 @@
  * per field, and every document's structure - headings, links, tasks, frontmatter and tables - undeclared.
  */
 
-import path from "node:path"
-import GithubSlugger from "github-slugger"
-import { type Block, titleOf } from "./blocks.ts"
-import { type Conventions, conventionsOf, DECLARATION, type Document } from "./conventions.ts"
-import { linkTarget } from "./files.ts"
-import { frontmatterOf } from "./kinds.ts"
-import type { Model } from "./model.ts"
+import path from 'node:path'
+import GithubSlugger from 'github-slugger'
+import { type Block, titleOf } from './blocks.ts'
+import { type Conventions, conventionsOf, DECLARATION, type Document } from './conventions.ts'
+import { linkTarget } from './files.ts'
+import { frontmatterOf } from './kinds.ts'
+import type { Model } from './model.ts'
 
 export interface DocumentTable {
   columns: { name: string; type: string }[]
@@ -22,33 +22,33 @@ export interface Standing {
 }
 
 const STRUCTURE: Record<string, { name: string; type: string }[]> = {
-  documents: columns("path VARCHAR", "filename VARCHAR", "title VARCHAR", "kind VARCHAR"),
+  documents: columns('path VARCHAR', 'filename VARCHAR', 'title VARCHAR', 'kind VARCHAR'),
   headings: columns(
-    "path VARCHAR",
-    "line INTEGER",
-    "level INTEGER",
-    "text VARCHAR",
-    "anchor VARCHAR",
+    'path VARCHAR',
+    'line INTEGER',
+    'level INTEGER',
+    'text VARCHAR',
+    'anchor VARCHAR',
   ),
   links: columns(
-    "path VARCHAR",
-    "line INTEGER",
-    "url VARCHAR",
-    "target VARCHAR",
-    "fragment VARCHAR",
-    "context VARCHAR",
+    'path VARCHAR',
+    'line INTEGER',
+    'url VARCHAR',
+    'target VARCHAR',
+    'fragment VARCHAR',
+    'context VARCHAR',
   ),
-  tasks: columns("path VARCHAR", "line INTEGER", "done BOOLEAN", "text VARCHAR"),
-  frontmatter: columns("path VARCHAR", "key VARCHAR", "value VARCHAR"),
+  tasks: columns('path VARCHAR', 'line INTEGER', 'done BOOLEAN', 'text VARCHAR'),
+  frontmatter: columns('path VARCHAR', 'key VARCHAR', 'value VARCHAR'),
   tables: columns(
-    "path VARCHAR",
-    "line INTEGER",
-    "row INTEGER",
-    "header VARCHAR[]",
-    "cells VARCHAR[]",
+    'path VARCHAR',
+    'line INTEGER',
+    'row INTEGER',
+    'header VARCHAR[]',
+    'cells VARCHAR[]',
   ),
 }
-const SCALARS: Record<string, string> = { text: "VARCHAR", number: "DOUBLE", link: "VARCHAR" }
+const SCALARS: Record<string, string> = { text: 'VARCHAR', number: 'DOUBLE', link: 'VARCHAR' }
 const TASK = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(?!\s)(.*)$/
 const DIVIDER = /^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$/
 const DOCUMENTS = new WeakMap<Model, Documents>()
@@ -90,7 +90,7 @@ export class Documents {
   constructor(model: Model, conventions: Conventions) {
     this.#model = model
     this.#conventions = conventions
-    model.listen((changed) => this.#changed(changed))
+    model.listen(changed => this.#changed(changed))
   }
 
   get ready(): boolean {
@@ -101,16 +101,14 @@ export class Documents {
   versionOf(tables: readonly string[]): string {
     const read = [...new Set(tables)]
       .sort()
-      .map((table) => `${table}:${this.#revisions.get(table) ?? 0}`)
-    return `documents-${this.#all}-${read.join(",")}`
+      .map(table => `${table}:${this.#revisions.get(table) ?? 0}`)
+    return `documents-${this.#all}-${read.join(',')}`
   }
 
   standing(tables: readonly string[]): Standing {
     return {
       all: this.#all,
-      revisions: Object.fromEntries(
-        tables.map((table) => [table, this.#revisions.get(table) ?? 0]),
-      ),
+      revisions: Object.fromEntries(tables.map(table => [table, this.#revisions.get(table) ?? 0])),
     }
   }
 
@@ -119,7 +117,7 @@ export class Documents {
     return (
       all === this.#all &&
       Object.entries(revisions).every(([table, revision]) => {
-        const since = (this.#moves.get(table) ?? []).filter((move) => move.revision > revision)
+        const since = (this.#moves.get(table) ?? []).filter(move => move.revision > revision)
         return (
           since.length === (this.#revisions.get(table) ?? 0) - revision &&
           since.every(({ onlyBy }) => onlyBy === urlPath)
@@ -139,12 +137,12 @@ export class Documents {
     }
 
     const table =
-      schema === "folio" && Object.hasOwn(STRUCTURE, name)
+      schema === 'folio' && Object.hasOwn(STRUCTURE, name)
         ? {
             columns: STRUCTURE[name],
-            rows: this.#paths().flatMap((urlPath) => this.#held(urlPath)[name]),
+            rows: this.#paths().flatMap(urlPath => this.#held(urlPath)[name]),
           }
-        : schema === "kind"
+        : schema === 'kind'
           ? this.#kind(name)
           : undefined
 
@@ -162,7 +160,7 @@ export class Documents {
   #changed(changed: readonly string[] | undefined): void {
     if (
       changed === undefined ||
-      changed.some((urlPath) => path.posix.basename(urlPath) === DECLARATION)
+      changed.some(urlPath => path.posix.basename(urlPath) === DECLARATION)
     ) {
       this.#all++
       this.#rowsOf.clear()
@@ -240,7 +238,7 @@ export class Documents {
   }
 
   #held(urlPath: string): Record<string, Record<string, unknown>[]> {
-    const hash = this.#model.hashOf(urlPath) ?? ""
+    const hash = this.#model.hashOf(urlPath) ?? ''
     const held = this.#rowsOf.get(urlPath)
 
     if (held?.hash === hash) {
@@ -248,7 +246,7 @@ export class Documents {
     }
 
     const rows = Object.fromEntries(
-      Object.keys(STRUCTURE).map((structure) => [structure, this.#rows(structure, urlPath)]),
+      Object.keys(STRUCTURE).map(structure => [structure, this.#rows(structure, urlPath)]),
     )
     this.#rowsOf.set(urlPath, { hash, rows })
     this.#kindOf.set(urlPath, this.#conventions.kindOf(urlPath))
@@ -263,7 +261,7 @@ export class Documents {
     const blocks = this.#model.held(urlPath) ?? []
 
     switch (table) {
-      case "documents":
+      case 'documents':
         return [
           {
             path: urlPath,
@@ -272,10 +270,10 @@ export class Documents {
             kind: this.#conventions.kindOf(urlPath) ?? null,
           },
         ]
-      case "headings":
+      case 'headings':
         return headingsOf(urlPath, blocks)
-      case "links":
-        return blocks.flatMap((block) =>
+      case 'links':
+        return blocks.flatMap(block =>
           (block.links ?? []).map(({ url, context, line }) => {
             const target = linkTarget(urlPath, url)
             return {
@@ -288,17 +286,17 @@ export class Documents {
             }
           }),
         )
-      case "tasks":
-        return blocks.flatMap((block) =>
-          block.kind === "list" || block.kind === "quote" ? tasksOf(urlPath, block) : [],
+      case 'tasks':
+        return blocks.flatMap(block =>
+          block.kind === 'list' || block.kind === 'quote' ? tasksOf(urlPath, block) : [],
         )
-      case "frontmatter":
+      case 'frontmatter':
         return frontmatterRows(urlPath, blocks)
       default:
-        return blocks.flatMap((block) =>
-          block.kind === "table"
+        return blocks.flatMap(block =>
+          block.kind === 'table'
             ? tableRows(urlPath, block.text, block.lines[0])
-            : block.kind === "quote"
+            : block.kind === 'quote'
               ? quotedTables(urlPath, block)
               : [],
         )
@@ -315,12 +313,12 @@ export class Documents {
     for (const declaration of this.#conventions.all()) {
       for (const [field, definition] of Object.entries(declaration.kinds[name]?.fields ?? {})) {
         const types = fields.get(field) ?? new Set<string>()
-        types.add(definition.type === "list" ? `list:${definition.of}` : definition.type)
+        types.add(definition.type === 'list' ? `list:${definition.of}` : definition.type)
         fields.set(field, types)
       }
     }
 
-    if (!this.#conventions.all().some((declaration) => declaration.kinds[name])) {
+    if (!this.#conventions.all().some(declaration => declaration.kinds[name])) {
       return undefined
     }
 
@@ -340,21 +338,21 @@ export class Documents {
     const placed = [...this.#kindOf]
       .flatMap(([urlPath, kind]) => (kind === name ? [urlPath] : []))
       .sort()
-      .flatMap((urlPath) => {
+      .flatMap(urlPath => {
         const found = this.#conventions.document(urlPath)
         this.#kindValues.set(urlPath, valuesOf(found))
         return found ? [{ urlPath, found }] : []
       })
     const columns = [...fields].map(([field, types]) => {
       const [type] = types
-      const scalar = (of: string) => (of === "date" ? "date" : (SCALARS[of] ?? "VARCHAR"))
+      const scalar = (of: string) => (of === 'date' ? 'date' : (SCALARS[of] ?? 'VARCHAR'))
 
       return types.size > 1
         ? {
             field,
-            type: [...types].every((each) => each.startsWith("list:")) ? "VARCHAR[]" : "VARCHAR",
+            type: [...types].every(each => each.startsWith('list:')) ? 'VARCHAR[]' : 'VARCHAR',
           }
-        : { field, type: type.startsWith("list:") ? `${scalar(type.slice(5))}[]` : scalar(type) }
+        : { field, type: type.startsWith('list:') ? `${scalar(type.slice(5))}[]` : scalar(type) }
     })
     const shape = JSON.stringify(columns)
     const rows: Record<string, unknown>[] = placed.map(({ urlPath, found }) => {
@@ -377,15 +375,15 @@ export class Documents {
       return row
     })
     const dated = (field: string) =>
-      rows.some((row) =>
-        [row[field]].flat().some((value) => typeof value === "string" && value.length > 10),
+      rows.some(row =>
+        [row[field]].flat().some(value => typeof value === 'string' && value.length > 10),
       )
-        ? "TIMESTAMP"
-        : "DATE"
+        ? 'TIMESTAMP'
+        : 'DATE'
 
     return {
       columns: [
-        { name: "path", type: "VARCHAR" },
+        { name: 'path', type: 'VARCHAR' },
         ...columns.map(({ field, type }) => ({
           name: field,
           type: type.replace(/^date/, () => dated(field)),
@@ -407,15 +405,15 @@ function valuesOf(found: Document | undefined): string | undefined {
  * and in a column of text whatever the document's own declaration made of it.
  */
 function cellOf(value: unknown, type: string): unknown {
-  if (type.startsWith("date")) {
+  if (type.startsWith('date')) {
     return Array.isArray(value) ? value.map(timeOf) : timeOf(value)
   }
 
-  if (type === "VARCHAR[]") {
-    return Array.isArray(value) ? value.map((item) => (item === null ? null : String(item))) : value
+  if (type === 'VARCHAR[]') {
+    return Array.isArray(value) ? value.map(item => (item === null ? null : String(item))) : value
   }
 
-  return type === "VARCHAR" && value !== null && typeof value !== "string"
+  return type === 'VARCHAR' && value !== null && typeof value !== 'string'
     ? Array.isArray(value)
       ? JSON.stringify(value)
       : String(value)
@@ -424,7 +422,7 @@ function cellOf(value: unknown, type: string): unknown {
 
 function timeOf(value: unknown): unknown {
   const time =
-    typeof value === "string"
+    typeof value === 'string'
       ? /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/.exec(value)
       : null
 
@@ -432,18 +430,18 @@ function timeOf(value: unknown): unknown {
     return value
   }
 
-  const [, day, minutes, seconds = ":00", offset] = time
+  const [, day, minutes, seconds = ':00', offset] = time
   return offset
-    ? new Date(`${day}T${minutes}${seconds}${offset.replace(/^([+-]\d{2})(\d{2})$/, "$1:$2")}`)
+    ? new Date(`${day}T${minutes}${seconds}${offset.replace(/^([+-]\d{2})(\d{2})$/, '$1:$2')}`)
         .toISOString()
-        .replace("T", " ")
-        .replace("Z", "")
+        .replace('T', ' ')
+        .replace('Z', '')
     : `${day} ${minutes}${seconds}`
 }
 
 function columns(...written: string[]): { name: string; type: string }[] {
-  return written.map((column) => {
-    const [name, type] = column.split(" ")
+  return written.map(column => {
+    const [name, type] = column.split(' ')
     return { name, type }
   })
 }
@@ -455,7 +453,7 @@ function columns(...written: string[]): { name: string; type: string }[] {
 function headingsOf(urlPath: string, blocks: Block[]): Record<string, unknown>[] {
   const slugger = new GithubSlugger()
 
-  return blocks.flatMap((block) =>
+  return blocks.flatMap(block =>
     (block.headings ?? []).map(({ text, id, level, line }) => ({
       path: urlPath,
       line,
@@ -474,7 +472,7 @@ function tasksOf(urlPath: string, block: Block): Record<string, unknown>[] {
           {
             path: urlPath,
             line: block.lines[0] + index,
-            done: task[1] !== " ",
+            done: task[1] !== ' ',
             text: task[2].trim(),
           },
         ]
@@ -486,7 +484,7 @@ function frontmatterRows(urlPath: string, blocks: Block[]): Record<string, unkno
   return Object.entries(frontmatterOf(blocks)?.value ?? {}).map(([key, held]) => ({
     path: urlPath,
     key,
-    value: typeof held === "string" ? held : JSON.stringify(held),
+    value: typeof held === 'string' ? held : JSON.stringify(held),
   }))
 }
 
@@ -499,8 +497,8 @@ function quotedTables(urlPath: string, block: Block): Record<string, unknown>[] 
     if (index === lines.length || !lines[index].trim()) {
       const run = lines.slice(start, index)
 
-      if (run.length > 1 && run[0].includes("|") && DIVIDER.test(run[1])) {
-        found.push(...tableRows(urlPath, run.join("\n"), block.lines[0] + start))
+      if (run.length > 1 && run[0].includes('|') && DIVIDER.test(run[1])) {
+        found.push(...tableRows(urlPath, run.join('\n'), block.lines[0] + start))
       }
 
       start = index + 1
@@ -512,16 +510,16 @@ function quotedTables(urlPath: string, block: Block): Record<string, unknown>[] 
 
 /** A markdown table's rows by its text: the header, a divider, then one row a line; escaped pipes stay. */
 function tableRows(urlPath: string, text: string, line: number): Record<string, unknown>[] {
-  const lines = text.split("\n").filter((held) => held.trim())
+  const lines = text.split('\n').filter(held => held.trim())
   const cells = (line: string) =>
     line
       .trim()
-      .replace(/^\|/, "")
-      .replace(/(?<!\\)\|$/, "")
+      .replace(/^\|/, '')
+      .replace(/(?<!\\)\|$/, '')
       .split(/(?<!\\)\|/)
-      .map((cell) => cell.trim().replaceAll("\\|", "|"))
+      .map(cell => cell.trim().replaceAll('\\|', '|'))
   const header = lines[0] ? cells(lines[0]) : []
-  const body = lines.slice(DIVIDER.test(lines[1] ?? "") ? 2 : 1)
+  const body = lines.slice(DIVIDER.test(lines[1] ?? '') ? 2 : 1)
 
   return body.map((held, row) => ({
     path: urlPath,
@@ -533,5 +531,5 @@ function tableRows(urlPath: string, text: string, line: number): Record<string, 
 }
 
 function unquoted(text: string): string[] {
-  return text.split("\n").map((line) => line.replace(/^\s*(?:>\s?)+/, ""))
+  return text.split('\n').map(line => line.replace(/^\s*(?:>\s?)+/, ''))
 }

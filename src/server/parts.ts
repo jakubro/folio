@@ -1,7 +1,7 @@
 /** Where a changed table, list or code block changed: its rows, items or lines, matched against the text read. */
 
-import { createHash } from "node:crypto"
-import { similarity, type Unit, unitsOf } from "./blocks.ts"
+import { createHash } from 'node:crypto'
+import { similarity, type Unit, unitsOf } from './blocks.ts'
 
 export interface Parts {
   drawn: number
@@ -12,7 +12,7 @@ export interface Parts {
 export interface PartMark {
   at: number
   count: number
-  mark: "new" | "changed"
+  mark: 'new' | 'changed'
   before?: string
   after?: string
   changedCells?: number[]
@@ -46,25 +46,25 @@ export function partsOf(before: string, after: string, kind: string): Parts | un
   const now = cachedUnits(after, kind)
   const segments = old && now && startsOf(old) === startsOf(now) && align(old, now, kind)
 
-  if (!old || !now || !segments) {
+  if (!(old && now && segments)) {
     return undefined
   }
 
-  const drawn = now.filter((unit) => unit.shown !== undefined).length
+  const drawn = now.filter(unit => unit.shown !== undefined).length
   const marked: PartMark[] = []
   const gone: GonePart[] = []
   let last: number | undefined
 
   for (const segment of segments) {
-    if ("now" in segment) {
+    if ('now' in segment) {
       last = now[segment.now].shown ?? last
       continue
     }
 
-    const olds = segment.olds.map((index) => old[index])
-    const nows = segment.nows.map((index) => now[index])
+    const olds = segment.olds.map(index => old[index])
+    const nows = segment.nows.map(index => now[index])
 
-    if ([...olds, ...nows].some((unit) => unit.shown === undefined)) {
+    if ([...olds, ...nows].some(unit => unit.shown === undefined)) {
       return undefined
     }
 
@@ -84,9 +84,9 @@ export function partsOf(before: string, after: string, kind: string): Parts | un
     marked.push({
       at,
       count: nows.length,
-      mark: olds.length > 0 ? "changed" : "new",
+      mark: olds.length > 0 ? 'changed' : 'new',
       ...(olds.length > 0 && { before: textOf(olds), after: textOf(nows) }),
-      ...(kind === "table" &&
+      ...(kind === 'table' &&
         olds.length === 1 && { changedCells: cellsChanged(olds[0], nows[0]) }),
     })
   }
@@ -109,7 +109,7 @@ export function partlyRead(
   const now = cachedUnits(after, kind)
   const segments = old && now && align(old, now, kind)
 
-  if (!old || !now || !segments) {
+  if (!(old && now && segments)) {
     return undefined
   }
 
@@ -117,21 +117,21 @@ export function partlyRead(
   const forgotten = new Set(gone)
 
   return segments
-    .flatMap((segment) => {
-      if ("now" in segment) {
+    .flatMap(segment => {
+      if ('now' in segment) {
         return [now[segment.now].text]
       }
 
-      const olds = segment.olds.map((index) => old[index])
-      const nows = segment.nows.map((index) => now[index])
+      const olds = segment.olds.map(index => old[index])
+      const nows = segment.nows.map(index => now[index])
       const taken =
         nows.length > 0
-          ? nows.every((unit) => unit.shown !== undefined && seen.has(unit.shown))
+          ? nows.every(unit => unit.shown !== undefined && seen.has(unit.shown))
           : forgotten.has(keyOf(olds))
 
-      return (taken ? nows : olds).map((unit) => unit.text)
+      return (taken ? nows : olds).map(unit => unit.text)
     })
-    .join("\n")
+    .join('\n')
 }
 
 /**
@@ -140,8 +140,8 @@ export function partlyRead(
  */
 function align(old: Unit[], now: Unit[], kind: string): Segment[] | undefined {
   const matched = common(
-    old.map((unit) => unit.key),
-    now.map((unit) => unit.key),
+    old.map(unit => unit.key),
+    now.map(unit => unit.key),
   )
 
   if (!matched) {
@@ -150,7 +150,7 @@ function align(old: Unit[], now: Unit[], kind: string): Segment[] | undefined {
 
   const moved = new Map<number, number>()
 
-  if (kind !== "code") {
+  if (kind !== 'code') {
     const used = new Set(matched.map(([index]) => index))
     const kept = new Set(matched.map(([, index]) => index))
     const unmatched = new Map<string, number[]>()
@@ -175,7 +175,7 @@ function align(old: Unit[], now: Unit[], kind: string): Segment[] | undefined {
   let [i, j] = [0, 0]
 
   for (const [oldAt, nowAt] of [...matched, [old.length, now.length]]) {
-    const olds = range(i, oldAt).filter((index) => !movedFrom.has(index))
+    const olds = range(i, oldAt).filter(index => !movedFrom.has(index))
     let nows: number[] = []
 
     for (const index of range(j, nowAt)) {
@@ -206,20 +206,20 @@ function gap(old: Unit[], now: Unit[], olds: number[], nows: number[], kind: str
     return []
   }
 
-  if (kind === "code" || nows.length === 0) {
+  if (kind === 'code' || nows.length === 0) {
     return [{ olds, nows }]
   }
 
   if (olds.length === 0) {
-    return nows.map((index) => ({ olds: [], nows: [index] }))
+    return nows.map(index => ({ olds: [], nows: [index] }))
   }
 
   const pairs =
     olds.length * nows.length > MAX_PAIRING
       ? range(0, Math.min(olds.length, nows.length)).map((k): [number, number] => [k, k])
       : likest(
-          olds.map((index) => old[index]),
-          nows.map((index) => now[index]),
+          olds.map(index => old[index]),
+          nows.map(index => now[index]),
           kind,
         )
   const segments: Segment[] = []
@@ -236,7 +236,7 @@ function gap(old: Unit[], now: Unit[], olds: number[], nows: number[], kind: str
         segments.push({ olds: left, nows: [] })
       }
 
-      segments.push(...right.map((index) => ({ olds: [], nows: [index] })))
+      segments.push(...right.map(index => ({ olds: [], nows: [index] })))
     }
 
     if (oldAt < olds.length) {
@@ -311,7 +311,7 @@ function likest(left: Unit[], right: Unit[], kind: string): [number, number][] {
   for (let x = 1; x <= left.length; x++) {
     for (let y = 1; y <= right.length; y++) {
       const [a, b] = [left[x - 1], right[y - 1]]
-      const alike = Math.max(similarity(a.key, b.key), kind === "table" ? kept(a, b) : 0)
+      const alike = Math.max(similarity(a.key, b.key), kind === 'table' ? kept(a, b) : 0)
 
       scores[x * width + y] = Math.max(
         scores[(x - 1) * width + y],
@@ -339,28 +339,28 @@ function likest(left: Unit[], right: Unit[], kind: string): [number, number][] {
 
 function cellsChanged(old: Unit, now: Unit): number[] {
   const [was, is] = [cellsOf(old), cellsOf(now)]
-  return range(0, is.length).filter((index) => was[index] !== is[index])
+  return range(0, is.length).filter(index => was[index] !== is[index])
 }
 
 function kept(old: Unit, now: Unit): number {
   const [was, is] = [cellsOf(old), cellsOf(now)]
-  const same = range(0, Math.min(was.length, is.length)).filter((k) => was[k] === is[k]).length
+  const same = range(0, Math.min(was.length, is.length)).filter(k => was[k] === is[k]).length
   return same / Math.max(was.length, is.length)
 }
 
 /** A row's cells as GFM splits them: on every pipe a backslash does not escape. */
 function cellsOf(unit: Unit): string[] {
-  return (unit.text.split("\n")[0] ?? "")
+  return (unit.text.split('\n')[0] ?? '')
     .trim()
-    .replace(/^\|/, "")
-    .replace(/(?<!\\)\|$/, "")
+    .replace(/^\|/, '')
+    .replace(/(?<!\\)\|$/, '')
     .split(/(?<!\\)\|/)
-    .map((cell) => cell.replace(/\s+/g, " ").trim())
+    .map(cell => cell.replace(/\s+/g, ' ').trim())
 }
 
 /** How many rows, items or lines the page draws of a block; none for a block not drawn by its parts. */
 export function drawnOf(text: string, kind: string): number | undefined {
-  return cachedUnits(text, kind)?.filter((unit) => unit.shown !== undefined).length
+  return cachedUnits(text, kind)?.filter(unit => unit.shown !== undefined).length
 }
 
 function cachedUnits(text: string, kind: string): Unit[] | undefined {
@@ -388,14 +388,14 @@ function startsOf(units: Unit[]): string {
 }
 
 function keyOf(units: Unit[]): string {
-  return createHash("sha1")
-    .update(units.map((unit) => unit.key).join("\n"))
-    .digest("hex")
+  return createHash('sha1')
+    .update(units.map(unit => unit.key).join('\n'))
+    .digest('hex')
     .slice(0, 12)
 }
 
 function textOf(units: Unit[]): string {
-  return units.map((unit) => unit.text).join("\n")
+  return units.map(unit => unit.text).join('\n')
 }
 
 function range(from: number, to: number): number[] {

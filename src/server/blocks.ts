@@ -1,24 +1,24 @@
 /** A document as the blocks its page shows, each with an identity that lasts while the block is edited. */
 
-import { createHash } from "node:crypto"
-import GithubSlugger from "github-slugger"
-import type { Nodes as HastNodes, Root as HastRoot } from "hast"
-import { toString as textOf } from "hast-util-to-string"
-import type { Definition, Image, Link as LinkNode, Nodes, Root, RootContent } from "mdast"
-import rehypeRaw from "rehype-raw"
-import rehypeSanitize from "rehype-sanitize"
-import remarkFrontmatter from "remark-frontmatter"
-import remarkMath from "remark-math"
-import remarkParse from "remark-parse"
-import remarkRehype from "remark-rehype"
-import { type Processor, unified } from "unified"
-import { backticks } from "../client/backticks.ts"
-import { linksOf } from "../client/frontmatter.ts"
-import { SCHEMA } from "../client/schema.ts"
-import { table, tables } from "../client/tables.ts"
-import { includesIn } from "../client/unresolved.ts"
-import { type Claim, claimsIn, queriesIn, referencesIn, withValuesAs } from "./embeds.ts"
-import { gfm } from "./gfm.ts"
+import { createHash } from 'node:crypto'
+import GithubSlugger from 'github-slugger'
+import type { Nodes as HastNodes, Root as HastRoot } from 'hast'
+import { toString as textOf } from 'hast-util-to-string'
+import type { Definition, Image, Link as LinkNode, Nodes, Root, RootContent } from 'mdast'
+import rehypeRaw from 'rehype-raw'
+import rehypeSanitize from 'rehype-sanitize'
+import remarkFrontmatter from 'remark-frontmatter'
+import remarkMath from 'remark-math'
+import remarkParse from 'remark-parse'
+import remarkRehype from 'remark-rehype'
+import { type Processor, unified } from 'unified'
+import { backticks } from '../client/backticks.ts'
+import { linksOf } from '../client/frontmatter.ts'
+import { SCHEMA } from '../client/schema.ts'
+import { table, tables } from '../client/tables.ts'
+import { includesIn } from '../client/unresolved.ts'
+import { type Claim, claimsIn, queriesIn, referencesIn, withValuesAs } from './embeds.ts'
+import { gfm } from './gfm.ts'
 
 export interface Block {
   id: string
@@ -58,11 +58,11 @@ interface Address {
   url: string
 }
 
-type Places = Required<Pick<Block, "literals" | "addresses">>
+type Places = Required<Pick<Block, 'literals' | 'addresses'>>
 
-declare module "mdast" {
+declare module 'mdast' {
   interface Data {
-    destination?: NonNullable<Nodes["position"]>
+    destination?: NonNullable<Nodes['position']>
   }
 }
 
@@ -84,16 +84,16 @@ interface Link {
   line?: number
 }
 
-export type Part = Omit<Block, "id">
+export type Part = Omit<Block, 'id'>
 
-interface Drawn extends Omit<Heading, "line"> {
+interface Drawn extends Omit<Heading, 'line'> {
   offset: number
   slug?: string
 }
 
 const MARKDOWN = unified()
   .use(remarkParse)
-  .use(remarkFrontmatter, ["yaml"])
+  .use(remarkFrontmatter, ['yaml'])
   .use(gfm)
   .use(remarkMath)
   .use(backticks)
@@ -103,53 +103,53 @@ const HTML = unified().use(remarkRehype, { allowDangerousHtml: true, handlers: {
 const RAW = unified().use(rehypeRaw)
 const SANITIZE = unified().use(rehypeSanitize, SCHEMA)
 const KINDS: Record<string, string> = {
-  heading: "heading",
-  paragraph: "paragraph",
-  list: "list",
-  table: "table",
-  code: "code",
-  blockquote: "quote",
-  math: "math",
-  html: "html",
-  thematicBreak: "rule",
-  yaml: "frontmatter",
-  definition: "definition",
-  footnoteDefinition: "footnote",
+  heading: 'heading',
+  paragraph: 'paragraph',
+  list: 'list',
+  table: 'table',
+  code: 'code',
+  blockquote: 'quote',
+  math: 'math',
+  html: 'html',
+  thematicBreak: 'rule',
+  yaml: 'frontmatter',
+  definition: 'definition',
+  footnoteDefinition: 'footnote',
 }
 const SIMILAR = 0.5
 const DIVIDER_ROW = /^[ \t]*(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/
-const EXACT = new Set(["code", "diagram", "frontmatter"])
+const EXACT = new Set(['code', 'diagram', 'frontmatter'])
 const ITEM = /^([ \t]*)([-*+]|\d+[.)])(?:[ \t]+(?![ \t])|$)(.*)$/
 const EMBEDS =
   /\{table:|\{value:|(?:(?<!`)`{3,}|(?<!~)~{3,})\s*(?:vega-lite|sql\s+query|component\b)|<data\s/i
 const CONTEXT = 80
-const HIDDEN = "\uE0A0"
+const HIDDEN = '\uE0A0'
 const HIDDEN_RUN = /\uE0A0(?:\s*\uE0A0)*/g
-const LITERALS = new Set(["inlineCode", "code", "html", "math", "inlineMath", "yaml"])
+const LITERALS = new Set(['inlineCode', 'code', 'html', 'math', 'inlineMath', 'yaml'])
 const PHRASING = new Set([
-  "paragraph",
-  "heading",
-  "emphasis",
-  "strong",
-  "delete",
-  "link",
-  "linkReference",
-  "tableCell",
+  'paragraph',
+  'heading',
+  'emphasis',
+  'strong',
+  'delete',
+  'link',
+  'linkReference',
+  'tableCell',
 ])
 
 /** Split a document into its top-level blocks, keeping the identity of each block found in its last version. */
 export function blocks(
   text: string,
-  kind: "markdown" | "mermaid",
+  kind: 'markdown' | 'mermaid',
   previous: Block[] = [],
 ): Block[] {
-  return identify(kind === "mermaid" ? diagram(text) : parts(text), previous)
+  return identify(kind === 'mermaid' ? diagram(text) : parts(text), previous)
 }
 
 function parts(text: string): Part[] {
   const tree = MARKDOWN.runSync(MARKDOWN.parse(text), text) as Root
   const drawn = headingsOf(tree, text)
-  const breaks = [...text.matchAll(/\n/g)].map((found) => found.index)
+  const breaks = [...text.matchAll(/\n/g)].map(found => found.index)
   const lineAt = (offset: number) => {
     let [low, high] = [0, breaks.length]
 
@@ -161,17 +161,17 @@ function parts(text: string): Part[] {
     return low + 1
   }
   const definitions = new Map(
-    tree.children.flatMap((node) =>
-      node.type === "definition" ? [[node.identifier.toLowerCase(), node.url]] : [],
+    tree.children.flatMap(node =>
+      node.type === 'definition' ? [[node.identifier.toLowerCase(), node.url]] : [],
     ),
   )
-  const masked = text.includes("{include:") ? withIncludesMasked(text) : undefined
+  const masked = text.includes('{include:') ? withIncludesMasked(text) : undefined
 
   return tree.children.map((node: RootContent, index) => {
-    const { start, end } = node.position as NonNullable<RootContent["position"]>
-    const language = node.type === "code" ? node.lang : undefined
+    const { start, end } = node.position as NonNullable<RootContent['position']>
+    const language = node.type === 'code' ? node.lang : undefined
     const links =
-      node.type === "yaml" ? frontmatterLinks(node.value, start.line) : linksIn(node, definitions)
+      node.type === 'yaml' ? frontmatterLinks(node.value, start.line) : linksIn(node, definitions)
     const shown = masked?.children[index]
     const read = shown?.type === node.type ? linksIn(shown, definitions) : []
 
@@ -186,14 +186,14 @@ function parts(text: string): Part[] {
 
     return {
       kind:
-        language === "mermaid"
-          ? "diagram"
-          : language === "math"
-            ? "math"
+        language === 'mermaid'
+          ? 'diagram'
+          : language === 'math'
+            ? 'math'
             : (KINDS[node.type] ?? node.type),
       lines: [start.line, end.line],
       text: text.slice(start.offset, end.offset),
-      ...(node.type === "heading" && { slug: headings[0]?.slug, title: headings[0]?.text }),
+      ...(node.type === 'heading' && { slug: headings[0]?.slug, title: headings[0]?.text }),
       ...(headings.length > 0 && {
         headings: headings.map(({ text: title, id, level, offset, inDetails }) => ({
           text: title,
@@ -212,7 +212,7 @@ function parts(text: string): Part[] {
 }
 
 /** Worked out here, on the indexer's thread, so no page waits while a long document is parsed again. */
-function reachOf(text: string): Pick<Block, "references" | "queries" | "claims"> {
+function reachOf(text: string): Pick<Block, 'references' | 'queries' | 'claims'> {
   if (!EMBEDS.test(text)) {
     return {}
   }
@@ -235,15 +235,15 @@ function reachOf(text: string): Pick<Block, "references" | "queries" | "claims">
 function headingsOf(tree: Root, text: string): Drawn[] {
   let hast = HTML.runSync(tree, text) as HastRoot
 
-  if (some(hast, (node) => node.type === "raw")) {
+  if (some(hast, node => node.type === 'raw')) {
     hast = RAW.runSync(hast, text) as HastRoot
   }
 
   const slugger = new GithubSlugger()
   const drawn: Drawn[] = []
   const visit = (node: HastNodes, inDetails: boolean) => {
-    if (node.type === "element" && /^h[1-6]$/.test(node.tagName)) {
-      const id = typeof node.properties.id === "string" ? node.properties.id : undefined
+    if (node.type === 'element' && /^h[1-6]$/.test(node.tagName)) {
+      const id = typeof node.properties.id === 'string' ? node.properties.id : undefined
       const title = textOf(node)
       const slug = id === undefined ? slugger.slug(title) : undefined
       const offset = node.position?.start.offset
@@ -253,15 +253,15 @@ function headingsOf(tree: Root, text: string): Drawn[] {
           offset,
           text: title,
           slug,
-          id: id?.replace(/^user-content-/, ""),
+          id: id?.replace(/^user-content-/, ''),
           level: Number(node.tagName[1]),
           ...(inDetails && { inDetails: true }),
         })
       }
     }
 
-    if ("children" in node) {
-      const within = inDetails || (node.type === "element" && node.tagName === "details")
+    if ('children' in node) {
+      const within = inDetails || (node.type === 'element' && node.tagName === 'details')
       for (const child of node.children) {
         visit(child, within)
       }
@@ -273,7 +273,7 @@ function headingsOf(tree: Root, text: string): Drawn[] {
 }
 
 function some(node: HastNodes, test: (node: HastNodes) => boolean): boolean {
-  return test(node) || ("children" in node && node.children.some((child) => some(child, test)))
+  return test(node) || ('children' in node && node.children.some(child => some(child, test)))
 }
 
 function frontmatterLinks(yaml: string, opening: number): Link[] {
@@ -286,11 +286,11 @@ function frontmatterLinks(yaml: string, opening: number): Link[] {
 
 function linksIn(node: RootContent, definitions: Map<string, string>): Link[] {
   const urls: string[] = []
-  const marked = plainText(node, (child) => {
+  const marked = plainText(node, child => {
     const url =
-      child.type === "link" || child.type === "image"
+      child.type === 'link' || child.type === 'image'
         ? child.url
-        : child.type === "linkReference" || child.type === "imageReference"
+        : child.type === 'linkReference' || child.type === 'imageReference'
           ? definitions.get(child.identifier.toLowerCase())
           : undefined
 
@@ -302,11 +302,11 @@ function linksIn(node: RootContent, definitions: Map<string, string>): Link[] {
   })
   const spans: [number, number][] = []
   const open: number[] = []
-  let plain = ""
+  let plain = ''
 
   for (let at = 0; at < marked.length; at++) {
-    if (marked[at] === "\0") {
-      if (marked[++at] === "(") {
+    if (marked[at] === '\0') {
+      if (marked[++at] === '(') {
         open.push(spans.length)
         spans.push([plain.length, plain.length])
       } else {
@@ -327,26 +327,26 @@ function linksIn(node: RootContent, definitions: Map<string, string>): Link[] {
 function plainText(node: Nodes, linked?: (part: Nodes) => boolean): string {
   const text = (part: Nodes): string => {
     const shown =
-      part.type === "html"
+      part.type === 'html'
         ? /^<br\b/i.test(part.value)
-          ? " "
-          : ""
-        : linked && part.type === "text"
-          ? withValuesAs(part.value.replace(HIDDEN_RUN, "..."), "...")
-          : linked && part.type === "inlineCode"
-            ? part.value.replace(HIDDEN_RUN, "...")
-            : "value" in part
+          ? ' '
+          : ''
+        : linked && part.type === 'text'
+          ? withValuesAs(part.value.replace(HIDDEN_RUN, '...'), '...')
+          : linked && part.type === 'inlineCode'
+            ? part.value.replace(HIDDEN_RUN, '...')
+            : 'value' in part
               ? part.value
-              : "children" in part
+              : 'children' in part
                 ? part.children
-                    .map((child) => text(child as Nodes))
-                    .join(PHRASING.has(part.type) ? "" : " ")
-                : ""
+                    .map(child => text(child as Nodes))
+                    .join(PHRASING.has(part.type) ? '' : ' ')
+                : ''
 
     return linked?.(part) ? `\0(${shown}\0)` : shown
   }
 
-  return text(node).replace(/\s+/g, " ").trim()
+  return text(node).replace(/\s+/g, ' ').trim()
 }
 
 /**
@@ -354,7 +354,7 @@ function plainText(node: Nodes, linked?: (part: Nodes) => boolean): string {
  * unescaped: expansion reads the raw text, which tells includes apart where the parsed text cannot.
  */
 function withIncludesMasked(text: string): Root {
-  let masked = ""
+  let masked = ''
   let last = 0
 
   for (const { 0: include, 1: slash, index: at } of includesIn(text)) {
@@ -368,16 +368,16 @@ function withIncludesMasked(text: string): Root {
 }
 
 function around(plain: string, start: number, end: number): string {
-  const cut = (index: number) => index - (/[\uDC00-\uDFFF]/.test(plain[index] ?? "") ? 1 : 0)
+  const cut = (index: number) => index - (/[\uDC00-\uDFFF]/.test(plain[index] ?? '') ? 1 : 0)
   const from = cut(Math.max(0, start - CONTEXT))
   const to = cut(Math.min(plain.length, end + CONTEXT))
 
-  return `${from > 0 ? "..." : ""}${plain.slice(from, to)}${to < plain.length ? "..." : ""}`
+  return `${from > 0 ? '...' : ''}${plain.slice(from, to)}${to < plain.length ? '...' : ''}`
 }
 
 function diagram(text: string): Part[] {
   return text.trim()
-    ? [{ kind: "diagram", lines: [1, text.trimEnd().split("\n").length], text }]
+    ? [{ kind: 'diagram', lines: [1, text.trimEnd().split('\n').length], text }]
     : []
 }
 
@@ -387,11 +387,16 @@ export function plainOf(markdown: string): string {
 }
 
 /** A document's one h1 in its own file, outside `<details>`; none if absent, empty or repeated. */
-export function titleOf(blocks: Block[]): string | undefined {
-  const top = blocks.flatMap((block) =>
+export function titleHeading(blocks: Block[]): Heading | undefined {
+  const top = blocks.flatMap(block =>
     (block.headings ?? []).filter(({ level, inDetails }) => level === 1 && !inDetails),
   )
-  return top.length === 1 && top[0].text !== "" ? top[0].text : undefined
+  const text = top[0]?.text.trim()
+  return top.length === 1 && text !== '' ? { ...top[0], text } : undefined
+}
+
+export function titleOf(blocks: Block[]): string | undefined {
+  return titleHeading(blocks)?.text
 }
 
 /** Where markdown holds text it reads no link in, by node type, and where it writes each link's address. */
@@ -401,7 +406,7 @@ export function placesOf(markdown: string): Places {
 
 /** The parser counts offsets after a byte order mark, so one is counted back in. */
 function placesIn(node: Nodes, markdown: string): Places {
-  const shift = markdown.startsWith("\uFEFF") ? 1 : 0
+  const shift = markdown.startsWith('\uFEFF') ? 1 : 0
   const literals: Literal[] = []
   const addresses: Address[] = []
   const visit = (child: Nodes) => {
@@ -413,7 +418,7 @@ function placesIn(node: Nodes, markdown: string): Places {
       })
     }
 
-    if (child.data?.destination && "url" in child) {
+    if (child.data?.destination && 'url' in child) {
       addresses.push({
         start: (child.data.destination.start.offset as number) + shift,
         end: (child.data.destination.end.offset as number) + shift,
@@ -421,7 +426,7 @@ function placesIn(node: Nodes, markdown: string): Places {
       })
     }
 
-    if ("children" in child) {
+    if ('children' in child) {
       child.children.forEach(visit)
     }
   }
@@ -439,7 +444,7 @@ function destinations(this: Processor): void {
   ]
 }
 
-function destination(this: { stack: unknown[] }, token: NonNullable<Nodes["position"]>): void {
+function destination(this: { stack: unknown[] }, token: NonNullable<Nodes['position']>): void {
   const node = this.stack.at(-1) as LinkNode | Image | Definition
   node.data = { ...node.data, destination: { start: token.start, end: token.end } }
 }
@@ -450,7 +455,7 @@ function destination(this: { stack: unknown[] }, token: NonNullable<Nodes["posit
  * item; in code, diagrams and frontmatter every character counts. Line endings never count.
  */
 export function blockVersion(text: string, kind: string): string {
-  return createHash("sha1").update(canonical(text, kind)).digest("hex").slice(0, 12)
+  return createHash('sha1').update(canonical(text, kind)).digest('hex').slice(0, 12)
 }
 
 const VERSIONS = new WeakMap<Block, string>()
@@ -481,9 +486,9 @@ export interface Unit {
  * from its marker to the next item's, so a nested item is a part of its own; each line, its fences apart.
  */
 export function unitsOf(text: string, kind: string): Unit[] | undefined {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n")
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
 
-  if (kind === "table") {
+  if (kind === 'table') {
     const rows =
       lines.length > 1 && DIVIDER_ROW.test(lines[1])
         ? [`${lines[0]}\n${lines[1]}`, ...lines.slice(2)]
@@ -491,7 +496,7 @@ export function unitsOf(text: string, kind: string): Unit[] | undefined {
     return rows.map((row, shown) => ({ text: row, key: cells(row), shown }))
   }
 
-  if (kind === "code") {
+  if (kind === 'code') {
     const fence = opening(lines[0])
     const end =
       fence !== undefined && lines.length > 1 && closes(lines.at(-1) as string, fence)
@@ -506,7 +511,7 @@ export function unitsOf(text: string, kind: string): Unit[] | undefined {
     }))
   }
 
-  return kind === "list" ? itemsOf(text, lines) : undefined
+  return kind === 'list' ? itemsOf(text, lines) : undefined
 }
 
 /** Dice's coefficient over character trigrams. */
@@ -549,8 +554,8 @@ export function identify(current: Part[], previous: Block[]): Block[] {
     ids[index] !== undefined
       ? []
       : [...unused]
-          .filter((block) => block.kind === part.kind)
-          .map((block) => ({ index, block, score: dice(gramsOf(block.text), gramsOf(part.text)) }))
+          .filter(block => block.kind === part.kind)
+          .map(block => ({ index, block, score: dice(gramsOf(block.text), gramsOf(part.text)) }))
           .filter(({ score }) => score >= SIMILAR),
   )
 
@@ -561,7 +566,7 @@ export function identify(current: Part[], previous: Block[]): Block[] {
     }
   }
 
-  const taken = new Set(ids.filter((id) => id !== undefined))
+  const taken = new Set(ids.filter(id => id !== undefined))
   const tried = new Map<string, number>()
 
   return current.map((part, index) => ({ id: ids[index] ?? fresh(part, taken, tried), ...part }))
@@ -575,7 +580,7 @@ function fresh(part: Part, taken: Set<string>, tried: Map<string, number>): stri
   const content = `${part.kind}\0${normal(part.text, part.kind)}`
 
   for (let occurrence = tried.get(content) ?? 0; ; occurrence++) {
-    const id = createHash("sha1").update(`${content}\0${occurrence}`).digest("hex").slice(0, 8)
+    const id = createHash('sha1').update(`${content}\0${occurrence}`).digest('hex').slice(0, 8)
 
     if (!taken.has(id)) {
       taken.add(id)
@@ -609,18 +614,18 @@ function trigrams(text: string): Set<string> {
 }
 
 /** Identity compares texts as versions do, ignoring case, so a block whose version holds keeps its id. */
-function normal(text: string, kind = ""): string {
+function normal(text: string, kind = ''): string {
   return canonical(text.toLowerCase(), kind)
 }
 
 function canonical(text: string, kind: string): string {
-  const lines = text.replace(/\r\n?/g, "\n")
+  const lines = text.replace(/\r\n?/g, '\n')
 
   if (EXACT.has(kind)) {
     return lines
   }
 
-  return kind === "table" ? cells(lines) : kind === "list" ? items(lines) : spaced(lines)
+  return kind === 'table' ? cells(lines) : kind === 'list' ? items(lines) : spaced(lines)
 }
 
 /**
@@ -631,21 +636,21 @@ function items(text: string): string {
   const found: { prose: string[]; code: string; content: number }[] = []
   const widths: number[] = []
   let fence: string | undefined
-  let after: "blank" | "code" | "text" = "text"
+  let after: 'blank' | 'code' | 'text' = 'text'
 
-  for (const line of text.split("\n")) {
+  for (const line of text.split('\n')) {
     const item = fence === undefined ? ITEM.exec(line) : null
     const held = found.at(-1)
-    const indent = /^[ \t]*/.exec(line)?.[0].replace(/\t/g, "    ").length ?? 0
+    const indent = /^[ \t]*/.exec(line)?.[0].replace(/\t/g, '    ').length ?? 0
     const indented: boolean =
       held !== undefined &&
       fence === undefined &&
-      line.trim() !== "" &&
-      after !== "text" &&
+      line.trim() !== '' &&
+      after !== 'text' &&
       indent >= held.content + 4
-    const was: "blank" | "code" | "text" = after
+    const was: 'blank' | 'code' | 'text' = after
 
-    after = line.trim() === "" ? (was === "code" ? "code" : "blank") : indented ? "code" : "text"
+    after = line.trim() === '' ? (was === 'code' ? 'code' : 'blank') : indented ? 'code' : 'text'
 
     if (indented && held) {
       held.code += `\n${line.trimEnd()}`
@@ -653,7 +658,7 @@ function items(text: string): string {
     }
 
     if (item) {
-      const width = item[1].replace(/\t/g, "    ").length
+      const width = item[1].replace(/\t/g, '    ').length
 
       while (widths.length > 0 && (widths.at(-1) as number) > width) {
         widths.pop()
@@ -666,11 +671,11 @@ function items(text: string): string {
       }
 
       const number = /^(\d+)[.)]$/.exec(item[2])?.[1]
-      const marker = number === undefined ? "-" : sibling ? "1." : `${Number(number)}.`
+      const marker = number === undefined ? '-' : sibling ? '1.' : `${Number(number)}.`
       found.push({
         prose: [`${widths.length - 1}${marker} ${item[3]}`],
-        code: "",
-        content: line.replace(/\t/g, "    ").length - item[3].length,
+        code: '',
+        content: line.replace(/\t/g, '    ').length - item[3].length,
       })
       fence = opening(item[3])
     } else if (held && (fence !== undefined || opening(line) !== undefined)) {
@@ -679,29 +684,29 @@ function items(text: string): string {
     } else if (held) {
       held.prose.push(line)
     } else {
-      found.push({ prose: [line], code: "", content: 0 })
+      found.push({ prose: [line], code: '', content: 0 })
     }
   }
 
   return found
-    .map(({ prose, code }) => `${spaced(prose.join(" "))}${code}`)
+    .map(({ prose, code }) => `${spaced(prose.join(' '))}${code}`)
     .filter(Boolean)
-    .join("\n")
+    .join('\n')
 }
 
 function itemsOf(text: string, lines: string[]): Unit[] {
   const starts: { line: number; depth: number; start?: number }[] = []
   const visit = (node: Nodes, depth: number, start?: number) => {
-    if (node.type === "listItem" && node.position) {
+    if (node.type === 'listItem' && node.position) {
       starts.push({ line: node.position.start.line - 1, depth, start })
     }
 
-    if ("children" in node) {
+    if ('children' in node) {
       for (const [index, child] of node.children.entries()) {
-        const first = node.type === "list" && node.ordered && index === 0
+        const first = node.type === 'list' && node.ordered && index === 0
         visit(
           child as Nodes,
-          depth + (node.type === "listItem" ? 1 : 0),
+          depth + (node.type === 'listItem' ? 1 : 0),
           first ? (node.start ?? 1) : undefined,
         )
       }
@@ -709,14 +714,14 @@ function itemsOf(text: string, lines: string[]): Unit[] {
   }
   visit(MARKDOWN.runSync(MARKDOWN.parse(text), text) as Root, 0)
 
-  const before = lines.slice(0, starts[0]?.line ?? lines.length).join("\n")
+  const before = lines.slice(0, starts[0]?.line ?? lines.length).join('\n')
   const found = starts.map(({ line, depth, start }, shown) => {
-    const own = lines.slice(line, starts[shown + 1]?.line ?? lines.length).join("\n")
+    const own = lines.slice(line, starts[shown + 1]?.line ?? lines.length).join('\n')
 
     // A version counts code in an item as written, so its key does too.
     return {
       text: own,
-      key: `${depth} ${items(own).replace(/^0(?:-|\d+\.) ?/, "")}`,
+      key: `${depth} ${items(own).replace(/^0(?:-|\d+\.) ?/, '')}`,
       shown,
       ...(start !== undefined && { start }),
     }
@@ -735,21 +740,21 @@ function closes(line: string, fence: string): boolean {
 }
 
 function spaced(text: string): string {
-  return text.replace(/\s+/g, " ").trim()
+  return text.replace(/\s+/g, ' ').trim()
 }
 
 /** Each row as its cells, trimmed and spaced, between single pipes; a divider row as one dash a cell. */
 function cells(text: string): string {
   return text
-    .split("\n")
-    .map((line) => {
-      const row = line.trim().replace(/^\|/, "").replace(/\|$/, "")
+    .split('\n')
+    .map(line => {
+      const row = line.trim().replace(/^\|/, '').replace(/\|$/, '')
       const divider = DIVIDER_ROW.test(line)
       return row
-        .split("|")
-        .map((cell) => (divider ? cell.trim().replace(/-+/g, "-") : spaced(cell)))
-        .join("|")
+        .split('|')
+        .map(cell => (divider ? cell.trim().replace(/-+/g, '-') : spaced(cell)))
+        .join('|')
     })
     .filter(Boolean)
-    .join("\n")
+    .join('\n')
 }

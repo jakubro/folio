@@ -1,23 +1,23 @@
 /** What depends on what: the files a document includes or reads data from, and the documents a file reaches. */
 
-import { createHash } from "node:crypto"
-import fs from "node:fs"
-import path from "node:path"
-import type { Data } from "./data.ts"
-import { isDocument, openRegular, renderable, statOf } from "./files.ts"
-import { includedIn } from "./includes.ts"
-import type { Model } from "./model.ts"
-import type { EmbedVersions, ReadRecord } from "./reads.ts"
-import { fileVersion } from "./versions.ts"
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Data } from './data.ts'
+import { isDocument, renderable, statOf } from './files.ts'
+import { includedIn } from './includes.ts'
+import type { Model } from './model.ts'
+import type { EmbedVersions, ReadRecord } from './reads.ts'
+import { fileVersion } from './versions.ts'
 
 export interface Dependency {
   path: string
-  how: "includes" | "embeds"
+  how: 'includes' | 'embeds'
 }
 
 export interface Dependent {
   source: string
-  how: Dependency["how"]
+  how: Dependency['how']
 }
 
 export interface Upstream extends Dependency {
@@ -76,7 +76,7 @@ export class Impact {
     model.listen(() => {
       this.#stale = true
     })
-    model.listenFolders((dir) => {
+    model.listenFolders(dir => {
       this.#heard.add(dir)
       this.#stale = true
     })
@@ -98,7 +98,7 @@ export class Impact {
   /** The files a document includes, at any depth, and the data and query files its embeds read. */
   async dependencies(urlPath: string): Promise<Dependency[]> {
     await this.refresh()
-    const found = new Map<string, Dependency["how"]>()
+    const found = new Map<string, Dependency['how']>()
     const documents = [urlPath]
 
     for (let next = documents.shift(); next !== undefined; next = documents.shift()) {
@@ -106,14 +106,14 @@ export class Impact {
 
       for (const included of edges?.includes ?? []) {
         if (!found.has(included) && included !== urlPath) {
-          found.set(included, "includes")
+          found.set(included, 'includes')
           documents.push(included)
         }
       }
 
       for (const read of edges?.data ?? []) {
         if (!found.has(read)) {
-          found.set(read, "embeds")
+          found.set(read, 'embeds')
         }
       }
     }
@@ -126,15 +126,15 @@ export class Impact {
   /** The documents a file reaches: directly, or through documents including one that does. */
   async dependents(urlPath: string): Promise<Dependent[]> {
     await this.refresh()
-    const found = new Map<string, Dependency["how"]>()
+    const found = new Map<string, Dependency['how']>()
     const reached: Dependent[] = [
-      ...[...(this.#readBy.get(urlPath) ?? [])].map((source) => ({
+      ...[...(this.#readBy.get(urlPath) ?? [])].map(source => ({
         source,
-        how: "embeds" as const,
+        how: 'embeds' as const,
       })),
-      ...[...(this.#includedBy.get(urlPath) ?? [])].map((source) => ({
+      ...[...(this.#includedBy.get(urlPath) ?? [])].map(source => ({
         source,
-        how: "includes" as const,
+        how: 'includes' as const,
       })),
     ]
 
@@ -175,7 +175,7 @@ export class Impact {
    * Files are dated by their change time, not the modification time a restored file brings along.
    * A read with no record of what the files held - stored before, or still being kept - goes by that time.
    */
-  async upstream(urlPath: string, read: Pick<ReadRecord, "at" | "depended">): Promise<Upstream[]> {
+  async upstream(urlPath: string, read: Pick<ReadRecord, 'at' | 'depended'>): Promise<Upstream[]> {
     const held = read.depended?.at === read.at ? read.depended.hashes : undefined
     const found: Upstream[] = []
 
@@ -200,13 +200,18 @@ export class Impact {
     const versions: EmbedVersions = new Map()
 
     for (const key of keys) {
-      const [from, reference] = key.split("\n")
+      const [from, reference] = key.split('\n')
       const document = renderable(this.#root, from)
 
       if (document && isDocument(document.kind) && reference !== undefined) {
-        const { files, version } = await this.#data.reads(document.file, reference)
-        const at = Math.max(0, ...files.map((file) => statOf(file)?.mtimeMs ?? 0))
-        versions.set(key, { version, at })
+        const {
+          files,
+          version,
+          dirs = [],
+          stamps,
+        } = await this.#data.reads(document.file, reference)
+        const at = Math.max(0, ...files.map(file => statOf(file)?.mtimeMs ?? 0))
+        versions.set(key, { version, at, files, dirs, stamps })
       }
     }
 
@@ -229,21 +234,12 @@ export class Impact {
       return held.hash
     }
 
-    const hash = new Promise<string | undefined>((resolve) => {
-      const digest = createHash("sha1")
-      let handle: number
-
-      try {
-        handle = openRegular(file)
-      } catch {
-        resolve(undefined)
-        return
-      }
-
-      fs.createReadStream(file, { fd: handle })
-        .on("data", (chunk) => digest.update(chunk))
-        .on("end", () => resolve(digest.digest("hex")))
-        .on("error", () => resolve(undefined))
+    const hash = new Promise<string | undefined>(resolve => {
+      const digest = createHash('sha1')
+      fs.createReadStream(file)
+        .on('data', chunk => digest.update(chunk))
+        .on('end', () => resolve(digest.digest('hex')))
+        .on('error', () => resolve(undefined))
     })
     this.#contents.set(urlPath, { state, hash })
     return hash
@@ -263,7 +259,7 @@ export class Impact {
     this.#heard.clear()
 
     for (let start = 0; start < paths.length; start += SLICE) {
-      await new Promise((resolve) => setImmediate(resolve))
+      await new Promise(resolve => setImmediate(resolve))
 
       for (const urlPath of paths.slice(start, start + SLICE)) {
         const hash = this.#model.hashOf(urlPath)
@@ -273,7 +269,7 @@ export class Impact {
           hash !== undefined &&
           (held?.hash !== hash ||
             !current(this.#root, held.queries) ||
-            held.watched.some((dir) => heard.has(dir)))
+            held.watched.some(dir => heard.has(dir)))
         ) {
           this.#set(urlPath, await this.#reach(urlPath, hash))
         }
@@ -289,12 +285,12 @@ export class Impact {
 
   async #reach(urlPath: string, hash: string): Promise<Edges> {
     const blocks = this.#model.held(urlPath) ?? []
-    const texts = blocks.map((block) => block.text)
+    const texts = blocks.map(block => block.text)
     const includes = new Set<string>()
 
     for (const text of texts) {
       for (const written of includedIn(text)) {
-        const hash = written.indexOf("#")
+        const hash = written.indexOf('#')
         const target = within(urlPath, hash < 0 ? written : written.slice(0, hash))
 
         if (target) {
@@ -303,8 +299,8 @@ export class Impact {
       }
     }
 
-    const references = blocks.flatMap((block) => block.references ?? [])
-    const sqls = blocks.some((block) => block.queries)
+    const references = blocks.flatMap(block => block.references ?? [])
+    const sqls = blocks.some(block => block.queries)
       ? this.#data.documentQueries(path.join(this.#root, urlPath)).map(({ sql }) => sql)
       : []
     const { files, missing, walked } =
@@ -316,14 +312,14 @@ export class Impact {
     const data = [...files, ...missing]
     const queries = Object.fromEntries(
       data
-        .filter((file) => file.endsWith(".sql"))
-        .map((file) => [file, fileVersion(path.join(this.#root, file)) ?? ""]),
+        .filter(file => file.endsWith('.sql'))
+        .map(file => [file, fileVersion(path.join(this.#root, file)) ?? '']),
     )
 
     const watched = [
       ...new Set([
         ...walked,
-        ...missing.flatMap((file) => folders(path.dirname(path.join(this.#root, file)))),
+        ...missing.flatMap(file => folders(path.dirname(path.join(this.#root, file)))),
       ]),
     ]
 
@@ -364,16 +360,16 @@ function within(from: string, written: string): string | undefined {
     return undefined
   }
 
-  const target = written.startsWith("/")
+  const target = written.startsWith('/')
     ? path.posix.normalize(written.slice(1))
     : path.posix.join(path.posix.dirname(from), written)
 
-  return target.startsWith("../") || target === ".." ? undefined : target
+  return target.startsWith('../') || target === '..' ? undefined : target
 }
 
 function current(root: string, queries: Record<string, string>): boolean {
   return Object.entries(queries).every(
-    ([file, version]) => (fileVersion(path.join(root, file)) ?? "") === version,
+    ([file, version]) => (fileVersion(path.join(root, file)) ?? '') === version,
   )
 }
 

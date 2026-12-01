@@ -4,35 +4,35 @@
  * and frontmatter that is not YAML.
  */
 
-import { createHash } from "node:crypto"
-import fs from "node:fs"
-import path from "node:path"
-import GithubSlugger from "github-slugger"
-import { chartSpec } from "../client/charts.ts"
-import { componentName, missingComponent, readComponent } from "../client/component.ts"
-import { problemKey } from "../client/problems.ts"
-import { MARKED, unmarked } from "../client/unresolved.ts"
-import type { Block } from "./blocks.ts"
-import { componentsOf } from "./components.ts"
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import GithubSlugger from 'github-slugger'
+import { chartSpec } from '../client/charts.ts'
+import { componentName, missingComponent, readComponent } from '../client/component.ts'
+import { problemKey } from '../client/problems.ts'
+import { MARKED, unmarked } from '../client/unresolved.ts'
+import type { Block } from './blocks.ts'
+import { componentsOf } from './components.ts'
 import {
   CHECKS,
   conventionsOf,
   DECLARATION,
   type Declaration,
   type RuleDefinition,
-} from "./conventions.ts"
-import { type Data, type LeftOut, timedOut } from "./data.ts"
-import { Drawing } from "./drawing.ts"
-import { componentData, type Fence, fencesOf, queryFences } from "./embeds.ts"
-import { guarded } from "./failures.ts"
-import { confine, isInside, linkTarget, unseenWhy } from "./files.ts"
-import { type Expansion, expand } from "./includes.ts"
-import { frontmatterOf } from "./kinds.ts"
-import type { Model } from "./model.ts"
-import { claimStates } from "./provenance.ts"
-import { savedOf } from "./saved.ts"
-import { storeFailed, storeWrote } from "./store.ts"
-import { fileVersion, pageState } from "./versions.ts"
+} from './conventions.ts'
+import { type Data, type LeftOut, timedOut } from './data.ts'
+import { Drawing } from './drawing.ts'
+import { componentData, type Fence, fencesOf, queryFences } from './embeds.ts'
+import { guarded } from './failures.ts'
+import { confine, isInside, linkTarget, unseenWhy } from './files.ts'
+import { type Expansion, expand } from './includes.ts'
+import { frontmatterOf } from './kinds.ts'
+import type { Model } from './model.ts'
+import { claimStates } from './provenance.ts'
+import { savedOf } from './saved.ts'
+import { storeFailed, storeWrote } from './store.ts'
+import { fileVersion, pageState } from './versions.ts'
 
 type ProblemKind = (typeof CHECKS)[number]
 
@@ -46,7 +46,7 @@ export interface Problem {
   /** The document showing the problem, when another than its own: a loop shows on the other page. */
   opens?: string
   /** A rule's as it declares; frontmatter not YAML always an error; another an error where health declares. */
-  severity?: "error" | "warning"
+  severity?: 'error' | 'warning'
   /** Which of a rule's rows reading alike, at one place, this is: absent on the first, then 1, 2... */
   occurrence?: number
   what: string
@@ -105,7 +105,7 @@ interface TablesRead {
 interface Stored {
   format: number
   path: string
-  check: Omit<DocumentCheck, "dirs" | "links" | "includes"> & {
+  check: Omit<DocumentCheck, 'dirs' | 'links' | 'includes'> & {
     dirs: string[]
     links: string[]
     includes: string[]
@@ -119,7 +119,7 @@ const INCLUDE = /\{include:/
 const CHART = /^\s*(`{3,}|~{3,})\s*vega-lite\b/
 const COMPONENT = /(?:(?<!`)`{3,}|(?<!~)~{3,})[ \t]*component\b/
 const HTML_ID = /\b(?:id|name)\s*=\s*["']([^"']+)["']/g
-const NO_HTML = new Set(["code", "diagram", "math", "frontmatter"])
+const NO_HTML = new Set(['code', 'diagram', 'math', 'frontmatter'])
 const SLICE = 100
 const LOG_KEPT = 100
 const FORMAT = 6
@@ -128,7 +128,7 @@ const BATCH = 64
 const DIAGRAMS_SLACK = 256
 
 const DRAW_WORKER = new URL(
-  import.meta.url.endsWith(".ts") ? "./draw-worker.ts" : "./draw-worker.js",
+  import.meta.url.endsWith('.ts') ? './draw-worker.ts' : './draw-worker.js',
   import.meta.url,
 )
 const HEALTHS = new WeakMap<Model, Health>()
@@ -138,7 +138,7 @@ export function healthOf(model: Model, data: Data): Health {
   let health = HEALTHS.get(model)
 
   if (!health) {
-    health = guarded("health", new Health(model, data, new Drawing(DRAW_WORKER)))
+    health = guarded('health', new Health(model, data, new Drawing(DRAW_WORKER)))
     HEALTHS.set(model, health)
   }
 
@@ -149,9 +149,9 @@ export function healthOf(model: Model, data: Data): Health {
 export function anchorsOf(model: Model, urlPath: string): Set<string> {
   const own = model.held(urlPath) ?? []
   const file = path.join(model.root, urlPath)
-  const placed = own.some((block) => INCLUDE.test(block.text))
+  const placed = own.some(block => INCLUDE.test(block.text))
     ? pageState(model.root, file, model).blocks.flatMap(
-        ({ source, id }) => model.held(source)?.find((block) => block.id === id) ?? [],
+        ({ source, id }) => model.held(source)?.find(block => block.id === id) ?? [],
       )
     : own
 
@@ -216,7 +216,7 @@ class Health {
   #retry: NodeJS.Timeout | undefined
   readonly #problems = new Map<string, Problem>()
   #sorted: { revision: number; problems: Problem[] } | undefined
-  #scope = "[]"
+  #scope = '[]'
   #dirs: string[] | undefined
   #revision = 0
   #stale = true
@@ -229,11 +229,11 @@ class Health {
 
   constructor(model: Model, data: Data, drawing: Drawing) {
     this.#root = model.root
-    this.#store = path.join(model.store, "health")
+    this.#store = path.join(model.store, 'health')
     this.#model = model
     this.#data = data
     this.#drawing = drawing
-    model.listen((changed) => {
+    model.listen(changed => {
       if (changed === undefined) {
         this.#everything = true
       } else {
@@ -244,8 +244,8 @@ class Health {
 
       this.#changed()
     })
-    model.listenFolders((dir) => this.heard(dir))
-    savedOf(model, data).listen((urlPath) => {
+    model.listenFolders(dir => this.heard(dir))
+    savedOf(model, data).listen(urlPath => {
       this.#touched.add(urlPath)
       this.#changed()
     })
@@ -279,7 +279,7 @@ class Health {
 
     return version
       ? { ready: true, problems: this.#sortedProblems(), version }
-      : { ready: false, problems: [], version: "" }
+      : { ready: false, problems: [], version: '' }
   }
 
   /**
@@ -288,7 +288,7 @@ class Health {
    */
   async checkedVersion(): Promise<string> {
     if (!this.#model.ready) {
-      return ""
+      return ''
     }
 
     await this.#model.settled()
@@ -303,7 +303,7 @@ class Health {
   /** Only what changed since the version a tab holds, or everything when that version is gone. */
   async since(version: string): Promise<HealthState | HealthDelta> {
     const now = await this.checkedVersion()
-    const from = this.#log.findIndex((entry) => entry.from === version)
+    const from = this.#log.findIndex(entry => entry.from === version)
 
     if (!now || (from < 0 && version !== now)) {
       return this.state()
@@ -318,7 +318,7 @@ class Health {
       for (const problem of entry.added) {
         const key = problemKey(problem)
 
-        if (!entry.changed.includes(key) && !removed.has(key)) {
+        if (!(entry.changed.includes(key) || removed.has(key))) {
           fresh.add(key)
         }
 
@@ -416,13 +416,13 @@ class Health {
   /** The problems at a path, once its changes and the rules that may list something there are checked. */
   async checkedAt(urlPath: string): Promise<HealthState> {
     if (!this.#model.ready) {
-      return { ready: false, problems: [], version: "" }
+      return { ready: false, problems: [], version: '' }
     }
 
     await this.#model.settled()
     this.#loaded ??= this.#load()
     await this.#loaded
-    const at = urlPath.replace(/\/$/, "")
+    const at = urlPath.replace(/\/$/, '')
     const under = (held: string) => !at || held === at || held.startsWith(`${at}/`)
     const ruling = new Set(
       conventionsOf(this.#model)
@@ -432,7 +432,7 @@ class Health {
             Object.keys(rules).length > 0 &&
             (!folder || under(folder) || at.startsWith(`${folder}/`)),
         )
-        .map((declaration) => declaration.path),
+        .map(declaration => declaration.path),
     )
     const queue: string[] = []
     const dirty = this.#takeDirty()
@@ -470,7 +470,7 @@ class Health {
 
     try {
       for (let start = 0; start < queue.length; start += SLICE) {
-        await new Promise((resolve) => setImmediate(resolve))
+        await new Promise(resolve => setImmediate(resolve))
 
         for (const urlPath of queue.slice(start, start + SLICE)) {
           await this.#recheck(urlPath, exists, anchors)
@@ -519,9 +519,7 @@ class Health {
     }
 
     const reached = new Set(
-      changed.filter(
-        (urlPath) => this.#documents.get(urlPath)?.hash !== this.#model.hashOf(urlPath),
-      ),
+      changed.filter(urlPath => this.#documents.get(urlPath)?.hash !== this.#model.hashOf(urlPath)),
     )
 
     for (const urlPath of this.#gone) {
@@ -537,7 +535,7 @@ class Health {
     }
 
     // A changed declaration may place, read and scope any document.
-    if ([...reached].some((urlPath) => path.posix.basename(urlPath) === DECLARATION)) {
+    if ([...reached].some(urlPath => path.posix.basename(urlPath) === DECLARATION)) {
       for (const urlPath of this.#model.paths()) {
         reached.add(urlPath)
       }
@@ -681,7 +679,7 @@ class Health {
     const stamps = new Map<string, string>()
 
     const names = await fs.promises.readdir(this.#store).catch(() => [])
-    const files = names.map((name) => path.join(this.#store, name))
+    const files = names.map(name => path.join(this.#store, name))
     const read: (Stored | undefined)[] = []
 
     for (let start = 0; start < files.length; start += BATCH) {
@@ -745,12 +743,12 @@ class Health {
       try {
         await fs.promises.mkdir(this.#store, { recursive: true })
       } catch (error) {
-        storeFailed(this.#model.log, this.#store, "health", error)
+        storeFailed(this.#model.log, this.#store, 'health', error)
         return
       }
 
       for (let start = 0; start < paths.length; start += BATCH) {
-        await Promise.all(paths.slice(start, start + BATCH).map((urlPath) => this.#write(urlPath)))
+        await Promise.all(paths.slice(start, start + BATCH).map(urlPath => this.#write(urlPath)))
       }
     })
   }
@@ -779,14 +777,14 @@ class Health {
         if (this.#written.get(urlPath) !== written) {
           await fs.promises.writeFile(file, text)
           this.#written.set(urlPath, written)
-          storeWrote(this.#model.log, this.#store, "health")
+          storeWrote(this.#model.log, this.#store, 'health')
         }
       } else {
         await fs.promises.rm(file, { force: true })
         this.#written.delete(urlPath)
       }
     } catch (error) {
-      storeFailed(this.#model.log, this.#store, "health", error)
+      storeFailed(this.#model.log, this.#store, 'health', error)
     }
   }
 
@@ -815,15 +813,15 @@ class Health {
     const conventions = conventionsOf(this.#model)
 
     for (const { line, block, what } of conventions.declaration(urlPath)?.problems ?? []) {
-      check.problems.push({ kind: "declaration", path: urlPath, line, block, what })
+      check.problems.push({ kind: 'declaration', path: urlPath, line, block, what })
     }
 
     const frontmatter = frontmatterOf(blocks)
 
     if (frontmatter?.fault) {
       check.problems.push({
-        kind: "frontmatter",
-        severity: "error",
+        kind: 'frontmatter',
+        severity: 'error',
         path: urlPath,
         line: frontmatter.fault.line,
         block: frontmatter.block,
@@ -836,9 +834,9 @@ class Health {
     const own = conventions.document(urlPath)
 
     for (const { line, what } of own?.problems ?? []) {
-      const block = blocks.find((found) => within(found, line))
+      const block = blocks.find(found => within(found, line))
       check.problems.push({
-        kind: "field",
+        kind: 'field',
         path: urlPath,
         line,
         ...(block && { block: block.id }),
@@ -849,9 +847,9 @@ class Health {
     check.names = [...new Set((own?.references ?? []).map(({ to }) => to))]
 
     for (const { line, what } of savedOf(this.#model, this.#data).problems(urlPath)) {
-      const block = blocks.find((found) => within(found, line))
+      const block = blocks.find(found => within(found, line))
       check.problems.push({
-        kind: "view",
+        kind: 'view',
         path: urlPath,
         line,
         ...(block && { block: block.id }),
@@ -867,14 +865,14 @@ class Health {
       )
     }
 
-    if (blocks.some((block) => INCLUDE.test(block.text))) {
+    if (blocks.some(block => INCLUDE.test(block.text))) {
       check.problems.push(...this.#includes(urlPath, check))
     }
 
     // Diagrams, charts and queries are checked as the page shows them, includes expanded.
     const shown = blocks.some(
-      (block) =>
-        block.kind === "diagram" ||
+      block =>
+        block.kind === 'diagram' ||
         block.queries ||
         CHART.test(block.text) ||
         COMPONENT.test(block.text),
@@ -890,7 +888,7 @@ class Health {
 
     if (
       blocks.some(
-        (block) => block.references || block.queries || block.claims || CHART.test(block.text),
+        block => block.references || block.queries || block.claims || CHART.test(block.text),
       )
     ) {
       const checked = await this.#dataOf(urlPath, blocks, fences)
@@ -911,7 +909,7 @@ class Health {
       }
     }
 
-    for (const at of [...[...check.includes].map((name) => path.join(this.#root, name)), ...read]) {
+    for (const at of [...[...check.includes].map(name => path.join(this.#root, name)), ...read]) {
       check.stamps[at] = stampOf(at)
     }
 
@@ -1049,7 +1047,7 @@ class Health {
       if (best && conventions.skips(best.path, best.kind)) {
         best = undefined
       } else if (best && conventions.errs(best.path, best.kind)) {
-        best = { ...best, severity: "error" }
+        best = { ...best, severity: 'error' }
       }
 
       if (!best) {
@@ -1118,7 +1116,7 @@ class Health {
       for (const { url, line } of block.links ?? []) {
         const target = linkTarget(urlPath, url)
 
-        if (!target || target.path === ".." || target.path.startsWith("../")) {
+        if (!target || target.path === '..' || target.path.startsWith('../')) {
           continue
         }
 
@@ -1143,22 +1141,22 @@ class Health {
         }
 
         if (!there) {
-          const why = unseenWhy(path.join(this.#root, target.path)) ?? "which is not there"
-          const written = target.path.replaceAll("\0", "%00")
-          found.push({ kind: "link", ...at, what: `Links to ${written}, ${why}` })
+          const why = unseenWhy(path.join(this.#root, target.path)) ?? 'which is not there'
+          const written = target.path.replaceAll('\0', '%00')
+          found.push({ kind: 'link', ...at, what: `Links to ${written}, ${why}` })
           continue
         }
 
         const fragment = target.fragment
 
-        if (!fragment || !DOCUMENT.test(target.path)) {
+        if (!(fragment && DOCUMENT.test(target.path))) {
           continue
         }
 
-        if (fragment.startsWith("^")) {
-          if (!this.#model.held(target.path)?.some((other) => other.id === fragment.slice(1))) {
+        if (fragment.startsWith('^')) {
+          if (!this.#model.held(target.path)?.some(other => other.id === fragment.slice(1))) {
             found.push({
-              kind: "link",
+              kind: 'link',
               ...at,
               what: `Links to a block no longer in ${target.path}: #${fragment}`,
             })
@@ -1174,9 +1172,9 @@ class Health {
           anchors.set(target.path, known)
         }
 
-        if (!known.has(fragment) && !known.has(fragment.replace(/^user-content-/, ""))) {
+        if (!(known.has(fragment) || known.has(fragment.replace(/^user-content-/, '')))) {
           found.push({
-            kind: "link",
+            kind: 'link',
             ...at,
             what: `Links to a heading not in ${target.path}: #${fragment}`,
           })
@@ -1198,7 +1196,7 @@ class Health {
 
     for (const file of expansion.files) {
       check.dirs.add(path.dirname(file))
-      check.includes.add(path.relative(this.#root, file).split(path.sep).join("/"))
+      check.includes.add(path.relative(this.#root, file).split(path.sep).join('/'))
     }
 
     return expansion.problems.flatMap(({ file, line, column, target, why }) => {
@@ -1206,20 +1204,20 @@ class Health {
         return []
       }
 
-      const holder = path.relative(this.#root, file).split(path.sep).join("/")
-      const block = this.#model.held(holder)?.find((found) => within(found, line))
+      const holder = path.relative(this.#root, file).split(path.sep).join('/')
+      const block = this.#model.held(holder)?.find(found => within(found, line))
       return [
         {
-          kind: why === "loop" ? "loop" : "include",
+          kind: why === 'loop' ? 'loop' : 'include',
           path: holder,
           line,
           ...(block && { block: block.id }),
           anchor: `include-${holder}:${line}:${column}`,
           ...(holder !== urlPath && { opens: urlPath }),
           what:
-            why === "loop"
+            why === 'loop'
               ? `Includes ${target}, which leads back to itself`
-              : why === "irregular"
+              : why === 'irregular'
                 ? `Includes ${target}, which is not a regular file`
                 : `Includes ${target}, which is not there`,
         } satisfies Problem,
@@ -1238,7 +1236,7 @@ class Health {
     const folder = path.join(this.#root, declaration.folder)
     const broken = (what: string): Problem[] => [
       {
-        kind: "rule",
+        kind: 'rule',
         severity: rule.severity,
         path: declaration.path,
         line: rule.line,
@@ -1252,10 +1250,7 @@ class Health {
       tables = [],
       dirs = [],
     } = await this.#data.queryReads(path.join(folder, DECLARATION), rule.query)
-    const reads = [
-      ...files.map((name) => path.join(this.#root, name)),
-      ...(missing ? [missing] : []),
-    ]
+    const reads = [...files.map(name => path.join(this.#root, name)), ...(missing ? [missing] : [])]
 
     const version = this.#data.documentsVersion(tables)
 
@@ -1278,8 +1273,8 @@ class Health {
         JSON.stringify(rule),
         this.#model.hashOf(declaration.path),
         version,
-        ...reads.map((file) => fileVersion(file) ?? file),
-      ].join("\0"),
+        ...reads.map(file => fileVersion(file) ?? file),
+      ].join('\0'),
     )
     const at = `${declaration.path}\0${name}`
     const ran = this.#ruleRuns.get(at)
@@ -1304,17 +1299,17 @@ class Health {
     folder: string,
     broken: (what: string) => Problem[],
   ): Promise<Problem[]> {
-    const { grid, error, leftOut } = await this.#data.embedQuery(rule.query, folder, "", "")
+    const { grid, error, leftOut } = await this.#data.embedQuery(rule.query, folder, '', '')
 
     if (!grid) {
-      return [...broken(error ?? "it returns no rows."), ...unread(leftOut)]
+      return [...broken(error ?? 'it returns no rows.'), ...unread(leftOut)]
     }
 
-    const names = grid.columns.map((column) => column.name)
+    const names = grid.columns.map(column => column.name)
 
-    if (!names.includes("path")) {
+    if (!names.includes('path')) {
       return [
-        ...broken("it returns no path column, so its violations land nowhere."),
+        ...broken('it returns no path column, so its violations land nowhere.'),
         ...unread(leftOut),
       ]
     }
@@ -1322,32 +1317,32 @@ class Health {
     const judged = conventionsOf(this.#model)
       .all()
       .filter(
-        (other) =>
+        other =>
           other !== declaration &&
           other.rules[name] &&
           (!declaration.folder || other.folder.startsWith(`${declaration.folder}/`)),
       )
-      .map((other) => `${other.folder}/`)
+      .map(other => `${other.folder}/`)
 
     const alike = new Map<string, number>()
-    const listed = grid.rows.flatMap((row) => {
+    const listed = grid.rows.flatMap(row => {
       const record = Object.fromEntries(names.map((column, index) => [column, row[index]]))
-      const at = String(record.path ?? "")
+      const at = String(record.path ?? '')
 
       if (
         (declaration.folder && !at.startsWith(`${declaration.folder}/`)) ||
-        judged.some((folder) => at.startsWith(folder))
+        judged.some(folder => at.startsWith(folder))
       ) {
         return []
       }
 
       const line = Number(record.line) > 0 ? Number(record.line) : 1
       const block =
-        typeof record.block === "string"
+        typeof record.block === 'string'
           ? record.block
-          : this.#model.held(at)?.find((found) => within(found, line))?.id
+          : this.#model.held(at)?.find(found => within(found, line))?.id
       const what = rule.message.replace(/\{(\w+)\}/g, (all, column: string) =>
-        Object.hasOwn(record, column) ? String(record[column] ?? "") : all,
+        Object.hasOwn(record, column) ? String(record[column] ?? '') : all,
       )
 
       const key = `${at}\0${line}\0${what}`
@@ -1356,7 +1351,7 @@ class Health {
 
       return [
         {
-          kind: "rule",
+          kind: 'rule',
           severity: rule.severity,
           path: at,
           line,
@@ -1371,18 +1366,18 @@ class Health {
       const counted = await this.#data.embedQuery(
         `select count(*) as n from (${rule.query})`,
         folder,
-        "",
-        "",
+        '',
+        '',
       )
       const all = Number(counted.grid?.rows[0]?.[0] ?? Number.NaN)
-      const shown = grid.rows.length.toLocaleString("en")
+      const shown = grid.rows.length.toLocaleString('en')
       listed.push({
-        kind: "rule",
+        kind: 'rule',
         severity: rule.severity,
         path: declaration.path,
         line: rule.line,
         block: rule.block,
-        what: `The rule ${name} returns more rows than health lists: ${shown} of ${Number.isNaN(all) ? "more" : all.toLocaleString("en")} shown.`,
+        what: `The rule ${name} returns more rows than health lists: ${shown} of ${Number.isNaN(all) ? 'more' : all.toLocaleString('en')} shown.`,
       })
     }
 
@@ -1400,14 +1395,14 @@ class Health {
     const found: Problem[] = []
     const whole = /\.(mermaid|mmd)$/i.test(urlPath)
     const diagrams = whole
-      ? blocks.slice(0, 1).map((block) => ({
+      ? blocks.slice(0, 1).map(block => ({
           block,
           source: unmarked(shown?.text ?? block.text),
-          unresolved: (shown?.text ?? "").includes(MARKED),
+          unresolved: (shown?.text ?? '').includes(MARKED),
         }))
-      : fences.flatMap((fence) => {
-          const block = blocks.find((held) => within(held, fence.line))
-          return fence.lang === "mermaid" && block
+      : fences.flatMap(fence => {
+          const block = blocks.find(held => within(held, fence.line))
+          return fence.lang === 'mermaid' && block
             ? [{ block, source: fence.text, unresolved: fence.unresolved }]
             : []
         })
@@ -1430,7 +1425,7 @@ class Health {
 
       if (error) {
         found.push({
-          kind: "diagram",
+          kind: 'diagram',
           path: urlPath,
           line: block.lines[0],
           block: block.id,
@@ -1446,7 +1441,7 @@ class Health {
   #keepDiagram(key: string, checking: Promise<string | undefined>): void {
     if (this.#diagrams.size > 2 * this.#diagramsLive + DIAGRAMS_SLACK) {
       const held = new Set(
-        [...this.#documents.values()].flatMap((check) => Object.keys(check.diagrams)),
+        [...this.#documents.values()].flatMap(check => Object.keys(check.diagrams)),
       )
 
       for (const kept of this.#diagrams.keys()) {
@@ -1471,15 +1466,15 @@ class Health {
     const components = componentsOf(this.#model)
     const found: Problem[] = []
 
-    for (const fence of fences.filter(({ lang }) => lang === "component")) {
-      const block = blocks.find((held) => within(held, fence.line))
+    for (const fence of fences.filter(({ lang }) => lang === 'component')) {
+      const block = blocks.find(held => within(held, fence.line))
 
       if (!block) {
         continue
       }
 
       const at = {
-        kind: "component" as const,
+        kind: 'component' as const,
         path: urlPath,
         line: block.lines[0],
         block: block.id,
@@ -1511,10 +1506,10 @@ class Health {
       if (holders.length === 0) {
         found.push({ ...at, what: missingComponent(name, components.folders.length) })
       } else if (holders.length > 1) {
-        const [first, ...rest] = holders.map((folder) => path.relative(this.#root, folder) || ".")
+        const [first, ...rest] = holders.map(folder => path.relative(this.#root, folder) || '.')
         found.push({
           ...at,
-          what: `${name}.js is in ${[first, ...rest].join(" and ")}; pages draw the one in ${first}.`,
+          what: `${name}.js is in ${[first, ...rest].join(' and ')}; pages draw the one in ${first}.`,
         })
       }
     }
@@ -1574,7 +1569,7 @@ class Health {
         tables = [],
         dirs: matched = [],
       } = await this.#data.queryReads(file, sql)
-      versions.push(...files.map((name) => fileVersion(path.join(this.#root, name)) ?? name))
+      versions.push(...files.map(name => fileVersion(path.join(this.#root, name)) ?? name))
 
       for (const dir of matched) {
         dirs.add(dir)
@@ -1595,14 +1590,14 @@ class Health {
       }
 
       for (const read of [
-        ...files.map((name) => path.join(this.#root, name)),
+        ...files.map(name => path.join(this.#root, name)),
         ...(missing ? [missing] : []),
       ]) {
         dirs.add(path.dirname(read))
       }
     }
 
-    const key = hash(`${this.#model.hashOf(urlPath)}\0${versions.join("\0")}`)
+    const key = hash(`${this.#model.hashOf(urlPath)}\0${versions.join('\0')}`)
     const held = this.#checked.get(urlPath)
 
     if (held?.key === key && held.problems.length === 0) {
@@ -1618,7 +1613,7 @@ class Health {
     const checked = {
       key,
       problems,
-      dirs: [...dirs].filter((dir) => isInside(this.#root, dir)),
+      dirs: [...dirs].filter(dir => isInside(this.#root, dir)),
       files: [...read],
       tables: readTables,
     }
@@ -1634,14 +1629,14 @@ class Health {
   ): Promise<Problem[]> {
     const at = { path: urlPath, line: block.lines[0], block: block.id }
     const found: Problem[] = []
-    const tied = new Set(block.claims?.map((claim) => claim.reference))
-    const own = fences.filter((fence) => within(block, fence.line))
-    const chart = own.find((fence) => fence.lang === "vega-lite")
+    const tied = new Set(block.claims?.map(claim => claim.reference))
+    const own = fences.filter(fence => within(block, fence.line))
+    const chart = own.find(fence => fence.lang === 'vega-lite')
 
     // A chart missing an include is listed for that include alone, as its page does not draw it.
     if (chart && !chart.unresolved) {
       try {
-        const spec = await chartSpec(chart.text, async (reference) => {
+        const spec = await chartSpec(chart.text, async reference => {
           const embedded = await this.#data.embedReference(file, reference)
           found.push(...unread(embedded.leftOut))
 
@@ -1654,7 +1649,7 @@ class Health {
         const error = await this.#drawing.chart(spec)
 
         if (error) {
-          found.push({ kind: "chart", ...at, what: `The chart cannot be drawn: ${error}` })
+          found.push({ kind: 'chart', ...at, what: `The chart cannot be drawn: ${error}` })
         }
       } catch (error) {
         const { reference } = error as { reference?: string }
@@ -1662,7 +1657,7 @@ class Health {
           reference
             ? { kind: kindOf(reference), ...at, what: `${reference}: ${(error as Error).message}` }
             : {
-                kind: "chart",
+                kind: 'chart',
                 ...at,
                 what: `The chart cannot be drawn: ${(error as Error).message}`,
               },
@@ -1672,11 +1667,11 @@ class Health {
 
     // A chart's data is checked as it draws, above; a component sharing its block has its entries read here.
     const entries = chart
-      ? own.flatMap((fence) => (fence.lang === "component" ? componentData(fence.text) : []))
+      ? own.flatMap(fence => (fence.lang === 'component' ? componentData(fence.text) : []))
       : (block.references ?? [])
 
     for (const reference of new Set(entries)) {
-      if (tied.has(reference) && kindOf(reference) === "data") {
+      if (tied.has(reference) && kindOf(reference) === 'data') {
         continue
       }
 
@@ -1689,22 +1684,22 @@ class Health {
     }
 
     for (const { sql } of queryFences(own)) {
-      const { error, leftOut } = await this.#data.embedQuery(sql, path.dirname(file), "", "")
+      const { error, leftOut } = await this.#data.embedQuery(sql, path.dirname(file), '', '')
       found.push(...unread(leftOut))
 
       if (error) {
-        found.push({ kind: "query", ...at, what: `The query fails: ${error}` })
+        found.push({ kind: 'query', ...at, what: `The query fails: ${error}` })
       }
     }
 
     for (const claim of await claimStates(this.#data, file, block.claims ?? [])) {
-      if (claim.state === "contradicted") {
+      if (claim.state === 'contradicted') {
         found.push({
-          kind: "figure",
+          kind: 'figure',
           ...at,
           what: `${claim.figure} is contradicted: the data says ${claim.live} (${claim.reference})`,
         })
-      } else if (claim.state === "unchecked" && !claim.deliberate) {
+      } else if (claim.state === 'unchecked' && !claim.deliberate) {
         found.push({
           kind: kindOf(claim.reference),
           ...at,
@@ -1719,7 +1714,7 @@ class Health {
 
 function unread(leftOut: LeftOut[] = []): Problem[] {
   return leftOut.map(({ path: at, reason }) => ({
-    kind: "data",
+    kind: 'data',
     path: at,
     line: Number(/\b(?:at|in) line (\d+)/.exec(reason)?.[1] ?? 1),
     what: `Left out of the patterns matching it: ${reason}`,
@@ -1727,15 +1722,15 @@ function unread(leftOut: LeftOut[] = []): Problem[] {
 }
 
 function rank(problem: Problem): string {
-  return problem.opens === undefined ? "" : `~${problem.opens}`
+  return problem.opens === undefined ? '' : `~${problem.opens}`
 }
 
 function same(a: Problem | undefined, b: Problem): boolean {
   return a !== undefined && JSON.stringify(a) === JSON.stringify(b)
 }
 
-function kindOf(reference: string): "query" | "data" {
-  return reference.startsWith("#") || /\.sql(#|$)/i.test(reference) ? "query" : "data"
+function kindOf(reference: string): 'query' | 'data' {
+  return reference.startsWith('#') || /\.sql(#|$)/i.test(reference) ? 'query' : 'data'
 }
 
 function within(block: Block, line: number): boolean {
@@ -1743,16 +1738,16 @@ function within(block: Block, line: number): boolean {
 }
 
 function hash(text: string): string {
-  return createHash("sha1").update(text).digest("hex").slice(0, 16)
+  return createHash('sha1').update(text).digest('hex').slice(0, 16)
 }
 
 function stampOf(at: string): string {
-  return fileVersion(at) ?? "-"
+  return fileVersion(at) ?? '-'
 }
 
 async function readJson<T>(file: string): Promise<T | undefined> {
   try {
-    return JSON.parse(await fs.promises.readFile(file, "utf8"))
+    return JSON.parse(await fs.promises.readFile(file, 'utf8'))
   } catch {
     return undefined
   }

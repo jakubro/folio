@@ -3,12 +3,12 @@
  * server; answers with its JSON, made here, since aliases can make a small file expand without end.
  */
 
-import { parentPort } from "node:worker_threads"
-import { parseAllDocuments } from "yaml"
-import { cycleIn } from "../client/cycles.ts"
+import { parentPort } from 'node:worker_threads'
+import { parseAllDocuments } from 'yaml'
+import { cycleIn } from '../client/cycles.ts'
 
 parentPort?.on(
-  "message",
+  'message',
   ({ text, aliases, bytes }: { text: string; aliases: number; bytes: number }) =>
     parentPort?.postMessage(parsed(text, aliases, bytes)),
 )
@@ -17,8 +17,8 @@ function parsed(text: string, aliases: number, bytes: number): { json?: string; 
   try {
     const documents = parseAllDocuments(text, { merge: true, intAsBigInt: true })
     const all = Array.isArray(documents) ? documents : [documents]
-    const errors = all.flatMap((document) => document.errors.map((error) => error.message))
-    const values = all.map((document) => document.toJS({ maxAliasCount: aliases }))
+    const errors = all.flatMap(document => document.errors.map(error => error.message))
+    const values = all.map(document => document.toJS({ maxAliasCount: aliases }))
     const value = values.length === 1 ? values[0] : values
     const loop = cycleIn(value)
 
@@ -28,7 +28,7 @@ function parsed(text: string, aliases: number, bytes: number): { json?: string; 
         ? { error: `The file expands to more than ${bytes / 1024 / 1024} MB.` }
         : { json: JSON.stringify(value, plain), ...(errors.length > 0 && { error: errors[0] }) }
   } catch (error) {
-    return { error: (error as Error).message.split("\n")[0] }
+    return { error: (error as Error).message.split('\n')[0] }
   }
 }
 
@@ -42,7 +42,7 @@ function plain(this: Record<string, unknown>, key: string, value: unknown): unkn
     ? [...own]
     : own instanceof Uint8Array
       ? `${own.byteLength} bytes`
-      : typeof value === "bigint"
+      : typeof value === 'bigint'
         ? Number.isSafeInteger(Number(value))
           ? Number(value)
           : (JSON as JSON & { rawJSON(text: string): unknown }).rawJSON(String(value))
@@ -56,10 +56,10 @@ function plain(this: Record<string, unknown>, key: string, value: unknown): unkn
 function expanded(value: unknown, limit: number): number {
   const sizes = new Map<object, number>()
   const size = (node: unknown): number => {
-    if (node === null || typeof node !== "object") {
-      return typeof node === "bigint"
+    if (node === null || typeof node !== 'object') {
+      return typeof node === 'bigint'
         ? String(node).length
-        : (JSON.stringify(node) ?? "null").length
+        : (JSON.stringify(node) ?? 'null').length
     }
 
     const known = sizes.get(node)

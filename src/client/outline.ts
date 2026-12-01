@@ -1,10 +1,10 @@
 /** The outline beside every page: its headings, the one being read highlighted, its problems. */
 
-import type { Problem } from "../server/health.ts"
+import type { Problem } from '../server/health.ts'
 
 const PANELS = new WeakMap<HTMLElement, HTMLElement>()
 const PROBLEMS_SHOWN = 5
-const SCROLL_KEYS = new Set([" ", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"])
+const SCROLL_KEYS = new Set([' ', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'])
 
 /** A page drawing a side panel of its own shows it in place of its headings. */
 export function panelOf(article: HTMLElement, panel: HTMLElement): void {
@@ -12,11 +12,11 @@ export function panelOf(article: HTMLElement, panel: HTMLElement): void {
 }
 
 export class Outline {
-  readonly element = document.createElement("aside")
-  readonly header = document.createElement("div")
-  readonly footer = document.createElement("div")
-  readonly related = document.createElement("div")
-  readonly #problems = document.createElement("div")
+  readonly element = document.createElement('aside')
+  readonly header = document.createElement('div')
+  readonly footer = document.createElement('div')
+  readonly related = document.createElement('div')
+  readonly #problems = document.createElement('div')
   #headings: HTMLElement[] = []
   #section: HTMLElement | undefined
   #links: HTMLAnchorElement[] = []
@@ -25,37 +25,37 @@ export class Outline {
   onSection: (heading: HTMLElement | undefined) => void = () => {}
 
   constructor() {
-    this.element.className = "outline"
-    this.element.setAttribute("aria-label", "Outline")
-    this.#problems.className = "outline-problems"
+    this.element.className = 'outline'
+    this.element.setAttribute('aria-label', 'Outline')
+    this.#problems.className = 'outline-problems'
     this.#problems.hidden = true
-    window.addEventListener("scroll", () => this.#schedule(), { passive: true })
-    window.addEventListener("resize", () => this.#schedule())
+    window.addEventListener('scroll', () => this.#schedule(), { passive: true })
+    window.addEventListener('resize', () => this.#schedule())
     new ResizeObserver(() => this.#schedule()).observe(document.body)
     const stay = () => {
       this.#following = false
     }
 
-    for (const type of ["wheel", "touchmove"]) {
+    for (const type of ['wheel', 'touchmove']) {
       this.element.addEventListener(type, stay, { passive: true })
     }
 
     // A press on the panel itself past its content's width is a press on its scrollbar.
-    this.element.addEventListener("pointerdown", (event) => {
+    this.element.addEventListener('pointerdown', event => {
       if (event.target === this.element && event.offsetX >= this.element.clientWidth) {
         stay()
       }
     })
-    this.element.addEventListener("keydown", (event) => {
-      if (SCROLL_KEYS.has(event.key) && !(event.target as Element).closest("button")) {
+    this.element.addEventListener('keydown', event => {
+      if (SCROLL_KEYS.has(event.key) && !(event.target as Element).closest('button')) {
         stay()
       }
     })
-    this.element.addEventListener("click", (event) => {
+    this.element.addEventListener('click', event => {
       const plain =
         event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
 
-      if (plain && (event.target as Element).closest("a[href]")) {
+      if (plain && (event.target as Element).closest('a[href]')) {
         this.follow()
       }
     })
@@ -78,18 +78,18 @@ export class Outline {
 
     this.#headings = [
       ...article.querySelectorAll<HTMLElement>(
-        "h1[id], h2[id], h3[id], h4[id], h5[id], h6[id], summary[id][data-outline]",
+        'h1[id], h2[id], h3[id], h4[id], h5[id], h6[id], summary[id][data-outline]',
       ),
-    ].filter((heading) => !folded(heading))
-    this.#links = this.#headings.map((heading) => {
-      const link = document.createElement("a")
-      const details = heading.matches("summary") ? heading.parentElement : null
+    ].filter(heading => !folded(heading))
+    this.#links = this.#headings.map(heading => {
+      const link = document.createElement('a')
+      const details = heading.matches('summary') ? heading.parentElement : null
       link.href = `#${encodeURIComponent(heading.id)}`
       link.textContent = ownText(heading)
       link.className = `outline-${details ? `h${heading.dataset.outline}` : heading.tagName.toLowerCase()}`
 
       if (details instanceof HTMLDetailsElement) {
-        link.addEventListener("click", () => {
+        link.addEventListener('click', () => {
           details.open = true
         })
       }
@@ -98,9 +98,9 @@ export class Outline {
     })
 
     if (this.#links.length === 0) {
-      const empty = document.createElement("p")
-      empty.className = "panel-empty"
-      empty.textContent = "No headings"
+      const empty = document.createElement('p')
+      empty.className = 'panel-empty'
+      empty.textContent = 'No headings'
       this.element.replaceChildren(this.header, empty, this.#problems, this.footer, this.related)
     } else {
       this.element.replaceChildren(
@@ -116,40 +116,40 @@ export class Outline {
   }
 
   showProblems(problems: Problem[], land: (problem: Problem) => void): void {
-    const links = problems.map((problem) => {
-      const link = document.createElement("a")
-      link.className = "outline-problem"
+    const links = problems.map(problem => {
+      const link = document.createElement('a')
+      link.className = 'outline-problem'
       link.href = problem.anchor
         ? `#${encodeURIComponent(problem.anchor)}`
         : problem.block
           ? `#^${encodeURIComponent(problem.block)}`
           : `#L${problem.line}`
       link.append(
-        Object.assign(document.createElement("span"), {
-          className: "outline-problem-line",
+        Object.assign(document.createElement('span'), {
+          className: 'outline-problem-line',
           textContent: String(problem.line),
         }),
         ` ${problem.what}`,
       )
-      link.addEventListener("click", (event) => {
+      link.addEventListener('click', event => {
         event.preventDefault()
         land(problem)
       })
       return link
     })
     const rest = links.slice(PROBLEMS_SHOWN)
-    const more = Object.assign(document.createElement("button"), {
-      type: "button",
-      className: "outline-problems-more",
+    const more = Object.assign(document.createElement('button'), {
+      type: 'button',
+      className: 'outline-problems-more',
       textContent: `${rest.length} more`,
     })
 
-    more.addEventListener("click", () => more.replaceWith(...rest))
+    more.addEventListener('click', () => more.replaceWith(...rest))
     this.#problems.hidden = links.length === 0
     this.#problems.replaceChildren(
-      Object.assign(document.createElement("p"), {
-        className: "outline-problems-title",
-        textContent: "Problems",
+      Object.assign(document.createElement('p'), {
+        className: 'outline-problems-title',
+        textContent: 'Problems',
       }),
       ...links.slice(0, PROBLEMS_SHOWN),
       ...(rest.length > 0 ? [more] : []),
@@ -171,7 +171,7 @@ export class Outline {
    * the page it is the last shown heading, which may never reach the top.
    */
   #highlight(): void {
-    const line = (document.querySelector(".bar")?.getBoundingClientRect().bottom ?? 0) + 16
+    const line = (document.querySelector('.bar')?.getBoundingClientRect().bottom ?? 0) + 16
     const atBottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 2
     const shown = [...this.#headings.entries()].filter(([, heading]) => heading.checkVisibility())
     let current = (atBottom ? shown.at(-1) : shown[0])?.[0] ?? -1
@@ -187,7 +187,7 @@ export class Outline {
     }
 
     for (const [index, link] of this.#links.entries()) {
-      link.classList.toggle("current", index === current)
+      link.classList.toggle('current', index === current)
     }
 
     if (this.#headings[current] !== this.#section) {
@@ -200,7 +200,7 @@ export class Outline {
 
   /** Scrolls only the outline itself; scrollIntoView would also scroll the page being read. */
   #reveal(link: HTMLAnchorElement | undefined): void {
-    if (!link || !this.#following) {
+    if (!(link && this.#following)) {
       return
     }
 
@@ -222,11 +222,11 @@ export class Outline {
 /** A block's title stays in view while it is closed, so only a heading in its content is folded away. */
 function folded(heading: Element): boolean {
   for (
-    let details = heading.closest("details");
+    let details = heading.closest('details');
     details;
-    details = details.parentElement?.closest("details") ?? null
+    details = details.parentElement?.closest('details') ?? null
   ) {
-    if (!details.querySelector(":scope > summary")?.contains(heading)) {
+    if (!details.querySelector(':scope > summary')?.contains(heading)) {
       return true
     }
   }
@@ -238,9 +238,9 @@ function folded(heading: Element): boolean {
 function ownText(heading: HTMLElement): string {
   const copy = heading.cloneNode(true) as HTMLElement
 
-  for (const live of copy.querySelectorAll(".claim-live")) {
+  for (const live of copy.querySelectorAll('.claim-live')) {
     live.remove()
   }
 
-  return copy.textContent ?? ""
+  return copy.textContent ?? ''
 }

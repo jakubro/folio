@@ -1,9 +1,9 @@
 /** Git, read only: what the repository a file belongs to knows of it. */
 
-import { execFile } from "node:child_process"
-import fs from "node:fs"
-import path from "node:path"
-import { isInside, lstatOf, readRegularText, statOf } from "./files.ts"
+import { execFile } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { isInside, lstatOf, readRegularText, statOf } from './files.ts'
 
 const TIMEOUT_MS = 10_000
 const MAX_BUFFER = 256 * 1024 * 1024
@@ -13,31 +13,31 @@ const MAX_BUFFER = 256 * 1024 * 1024
  */
 const ENV = {
   ...process.env,
-  GIT_OPTIONAL_LOCKS: "0",
-  GIT_TERMINAL_PROMPT: "0",
-  GIT_PAGER: "cat",
-  GIT_LITERAL_PATHSPECS: "1",
-  LC_ALL: "C",
+  GIT_OPTIONAL_LOCKS: '0',
+  GIT_TERMINAL_PROMPT: '0',
+  GIT_PAGER: 'cat',
+  GIT_LITERAL_PATHSPECS: '1',
+  LC_ALL: 'C',
 }
 /**
  * A repository's own config may name programs to run; each key that can is overridden, as a
  * command-line setting outranks every config file.
  */
 const SAFE = [
-  "core.fsmonitor=false",
-  "core.hooksPath=/dev/null",
-  "core.pager=cat",
-  "core.untrackedCache=false",
-  "core.sshCommand=false",
-  "core.askPass=false",
-  "credential.helper=",
-  "log.showSignature=false",
-  "gpg.program=false",
-  "gpg.ssh.program=false",
-  "gpg.x509.program=false",
-  "diff.external=",
-  "protocol.allow=never",
-].flatMap((setting) => ["-c", setting])
+  'core.fsmonitor=false',
+  'core.hooksPath=/dev/null',
+  'core.pager=cat',
+  'core.untrackedCache=false',
+  'core.sshCommand=false',
+  'core.askPass=false',
+  'credential.helper=',
+  'log.showSignature=false',
+  'gpg.program=false',
+  'gpg.ssh.program=false',
+  'gpg.x509.program=false',
+  'diff.external=',
+  'protocol.allow=never',
+].flatMap(setting => ['-c', setting])
 
 export interface Commit {
   /** The file's blob at the commit; forty zeros where the commit removed it. */
@@ -78,14 +78,14 @@ export async function repositoryOf(dir: string, root: string): Promise<string | 
 function topLevel(dir: string): Promise<string | undefined> {
   let mark = dir
 
-  while (!fs.existsSync(path.join(mark, ".git")) && path.dirname(mark) !== mark) {
+  while (!fs.existsSync(path.join(mark, '.git')) && path.dirname(mark) !== mark) {
     mark = path.dirname(mark)
   }
 
   let found = marked.get(mark)
 
   if (!found) {
-    found = git(mark, ["rev-parse", "--show-toplevel"]).then((out) => out?.trim() || undefined)
+    found = git(mark, ['rev-parse', '--show-toplevel']).then(out => out?.trim() || undefined)
     marked.set(mark, found)
   }
 
@@ -95,13 +95,13 @@ function topLevel(dir: string): Promise<string | undefined> {
 /** Checked again whenever what it rests on moves, since a pointer may be added to a git directory later. */
 async function trustedTop(top: string, root: string): Promise<boolean> {
   // A `.git` file may be pointed elsewhere at any time, so its git directory is asked again when it moves.
-  const pointer = pointerOf(path.join(top, ".git"))
+  const pointer = pointerOf(path.join(top, '.git'))
   let asked = gitDirs.get(top)
 
   if (asked?.pointer !== pointer) {
     asked = {
       pointer,
-      named: git(top, ["rev-parse", "--absolute-git-dir"]).then((out) => {
+      named: git(top, ['rev-parse', '--absolute-git-dir']).then(out => {
         const dir = out?.trim()
         return dir && fs.existsSync(dir) ? fs.realpathSync.native(dir) : undefined
       }),
@@ -139,7 +139,7 @@ function trusted(gitDir: string, root: string): boolean {
   }
 
   for (let dir = root; ; dir = path.dirname(dir)) {
-    if (isInside(path.join(dir, ".git"), gitDir)) {
+    if (isInside(path.join(dir, '.git'), gitDir)) {
       return true
     }
 
@@ -152,34 +152,32 @@ function trusted(gitDir: string, root: string): boolean {
 /** Every file a repository's commits touched in a period, in milliseconds, as absolute paths. */
 export async function touched(top: string, from: number, to: number): Promise<string[]> {
   const output = await git(top, [
-    "-c",
-    "core.quotePath=false",
-    "log",
+    '-c',
+    'core.quotePath=false',
+    'log',
     `--since=@${Math.floor(from / 1000)}`,
     `--until=@${Math.floor(to / 1000)}`,
-    "--no-renames",
-    "--no-show-signature",
-    "--name-only",
-    "--format=",
+    '--no-renames',
+    '--no-show-signature',
+    '--name-only',
+    '--format=',
   ])
 
-  return [...new Set((output ?? "").split("\n").filter(Boolean))].map((file) =>
-    path.join(top, file),
-  )
+  return [...new Set((output ?? '').split('\n').filter(Boolean))].map(file => path.join(top, file))
 }
 
 export function gitText(file: string, blob: string): Promise<string | undefined> {
-  return git(placed(file).cwd, ["cat-file", "blob", blob])
+  return git(placed(file).cwd, ['cat-file', 'blob', blob])
 }
 
 /** Every file a repository tracks, as absolute paths. */
 export async function tracked(top: string): Promise<Set<string>> {
-  const output = await git(top, ["ls-files", "-z"])
+  const output = await git(top, ['ls-files', '-z'])
   return new Set(
-    (output ?? "")
-      .split("\0")
+    (output ?? '')
+      .split('\0')
       .filter(Boolean)
-      .map((file) => path.join(top, file)),
+      .map(file => path.join(top, file)),
   )
 }
 
@@ -196,30 +194,30 @@ async function logOf(top: string): Promise<Map<string, Commit[]>> {
   }
 
   const files = git(top, [
-    "-c",
-    "core.quotePath=false",
-    "log",
+    '-c',
+    'core.quotePath=false',
+    'log',
     `-n${LOGGED}`,
-    "--no-renames",
-    "--no-show-signature",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--raw",
-    "--no-abbrev",
-    "--format=%x01%ct%x00%an",
-  ]).then((output) => {
+    '--no-renames',
+    '--no-show-signature',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--raw',
+    '--no-abbrev',
+    '--format=%x01%ct%x00%an',
+  ]).then(output => {
     const found = new Map<string, Commit[]>()
 
-    for (const record of (output ?? "").split("\x01")) {
-      const [head, ...rest] = record.split("\n")
-      const [time, by] = head.split("\0")
+    for (const record of (output ?? '').split('\x01')) {
+      const [head, ...rest] = record.split('\n')
+      const [time, by] = head.split('\0')
 
       for (const line of rest) {
-        const [fields, name] = line.split("\t")
+        const [fields, name] = line.split('\t')
 
-        if (line.startsWith(":") && name !== undefined) {
+        if (line.startsWith(':') && name !== undefined) {
           const file = path.join(top, name)
-          const blob = fields.split(" ")[3]
+          const blob = fields.split(' ')[3]
           const commit = { blob, at: Number(time) * 1000, by }
           const held = found.get(file)
 
@@ -240,22 +238,22 @@ async function logOf(top: string): Promise<Map<string, Commit[]>> {
 }
 
 async function headOf(top: string): Promise<string> {
-  const dir = path.join(top, ".git")
-  const stamp = ["logs/HEAD", "HEAD", "packed-refs"].map((name) => {
+  const dir = path.join(top, '.git')
+  const stamp = ['logs/HEAD', 'HEAD', 'packed-refs'].map(name => {
     const stat = statOf(path.join(dir, name))
-    return stat ? `${stat.mtimeMs}:${stat.size}` : ""
+    return stat ? `${stat.mtimeMs}:${stat.size}` : ''
   })
 
-  return stamp[0] ? stamp.join("|") : ((await git(top, ["rev-parse", "HEAD"])) ?? "")
+  return stamp[0] ? stamp.join('|') : ((await git(top, ['rev-parse', 'HEAD'])) ?? '')
 }
 
 /** Run git in a folder; undefined when git is missing, the folder is in no repository, or it fails. */
 function git(cwd: string, args: string[]): Promise<string | undefined> {
-  return new Promise((resolve) => {
+  return new Promise(resolve => {
     execFile(
-      "git",
-      ["--no-pager", ...SAFE, ...args],
-      { cwd, env: ENV, timeout: TIMEOUT_MS, maxBuffer: MAX_BUFFER, encoding: "utf8" },
+      'git',
+      ['--no-pager', ...SAFE, ...args],
+      { cwd, env: ENV, timeout: TIMEOUT_MS, maxBuffer: MAX_BUFFER, encoding: 'utf8' },
       (error, stdout) => resolve(error ? undefined : stdout),
     )
   })
@@ -279,11 +277,11 @@ function placed(file: string): { cwd: string; spec: string } {
  * through links before `..`; a quoted alternate or a config including another file is refused outright.
  */
 function pointsWithin(gitDir: string, root: string): boolean {
-  if (irregular(path.join(gitDir, "commondir"))) {
+  if (irregular(path.join(gitDir, 'commondir'))) {
     return false
   }
 
-  const pointer = textOf(path.join(gitDir, "commondir"))?.trim()
+  const pointer = textOf(path.join(gitDir, 'commondir'))?.trim()
   const common = pointer ? realOf(under(gitDir, pointer)) : gitDir
 
   if (common === undefined || !isInside(root, common)) {
@@ -291,7 +289,7 @@ function pointsWithin(gitDir: string, root: string): boolean {
   }
 
   for (const dir of new Set([gitDir, common])) {
-    for (const name of ["objects", "refs", "packed-refs", "HEAD", "logs", "info", "config"]) {
+    for (const name of ['objects', 'refs', 'packed-refs', 'HEAD', 'logs', 'info', 'config']) {
       const found = realOf(path.join(dir, name))
 
       if (found !== undefined && !isInside(root, found)) {
@@ -299,33 +297,33 @@ function pointsWithin(gitDir: string, root: string): boolean {
       }
     }
 
-    for (const name of ["config", "config.worktree"]) {
+    for (const name of ['config', 'config.worktree']) {
       const config = path.join(dir, name)
 
       // Anywhere, not only at a line's start: git honours `[core][include]` and a byte-order mark before it.
-      if (irregular(config) || /\[[ \t]*include/i.test(textOf(config) ?? "")) {
+      if (irregular(config) || /\[[ \t]*include/i.test(textOf(config) ?? '')) {
         return false
       }
     }
   }
 
-  const stores = [realOf(path.join(common, "objects")) ?? path.join(common, "objects")]
+  const stores = [realOf(path.join(common, 'objects')) ?? path.join(common, 'objects')]
 
   for (let at = 0; at < stores.length; at++) {
     if (!linksWithin(stores[at], root, 1)) {
       return false
     }
 
-    const alternates = path.join(stores[at], "info", "alternates")
+    const alternates = path.join(stores[at], 'info', 'alternates')
 
     if (irregular(alternates)) {
       return false
     }
 
-    for (const line of (textOf(alternates) ?? "").split("\n")) {
+    for (const line of (textOf(alternates) ?? '').split('\n')) {
       const written = line.trim()
 
-      if (!written || written.startsWith("#")) {
+      if (!written || written.startsWith('#')) {
         continue
       }
 
@@ -345,32 +343,32 @@ function pointsWithin(gitDir: string, root: string): boolean {
     }
   }
 
-  return linksWithin(path.join(common, "refs"), root, Number.POSITIVE_INFINITY)
+  return linksWithin(path.join(common, 'refs'), root, Number.POSITIVE_INFINITY)
 }
 
 /** What a trust check reads, by time and inode, and where each alternate leads: any of them moving moves it. */
 function stampOf(gitDir: string): string {
-  const pointer = textOf(path.join(gitDir, "commondir"))?.trim()
+  const pointer = textOf(path.join(gitDir, 'commondir'))?.trim()
   const common = (pointer && realOf(under(gitDir, pointer))) || gitDir
-  const objects = path.join(common, "objects")
-  const configs = [gitDir, common].flatMap((dir) =>
-    ["config", "config.worktree"].map((name) => path.join(dir, name)),
+  const objects = path.join(common, 'objects')
+  const configs = [gitDir, common].flatMap(dir =>
+    ['config', 'config.worktree'].map(name => path.join(dir, name)),
   )
-  const parts = [gitDir, common, path.join(gitDir, "commondir"), ...configs, objects]
-    .concat(entriesOf(objects).map((name) => path.join(objects, name)))
+  const parts = [gitDir, common, path.join(gitDir, 'commondir'), ...configs, objects]
+    .concat(entriesOf(objects).map(name => path.join(objects, name)))
     .concat([
-      path.join(common, "refs"),
-      ...entriesOf(path.join(common, "refs")).map((name) => path.join(common, "refs", name)),
+      path.join(common, 'refs'),
+      ...entriesOf(path.join(common, 'refs')).map(name => path.join(common, 'refs', name)),
     ])
   const stores = [realOf(objects) ?? objects]
   const led: string[] = []
 
   for (let at = 0; at < stores.length; at++) {
-    const alternates = path.join(stores[at], "info", "alternates")
+    const alternates = path.join(stores[at], 'info', 'alternates')
     parts.push(alternates)
 
-    for (const line of (textOf(alternates) ?? "").split("\n").map((written) => written.trim())) {
-      const store = line && !line.startsWith("#") ? realOf(under(stores[at], line)) : undefined
+    for (const line of (textOf(alternates) ?? '').split('\n').map(written => written.trim())) {
+      const store = line && !line.startsWith('#') ? realOf(under(stores[at], line)) : undefined
       led.push(store ?? `-${line}`)
 
       if (store !== undefined && !stores.includes(store)) {
@@ -380,17 +378,17 @@ function stampOf(gitDir: string): string {
   }
 
   return parts
-    .map((at) => {
+    .map(at => {
       const stat = lstatOf(at)
-      return stat ? `${stat.ino}:${stat.mtimeMs}:${stat.size}` : "-"
+      return stat ? `${stat.ino}:${stat.mtimeMs}:${stat.size}` : '-'
     })
     .concat(led)
-    .join(",")
+    .join(',')
 }
 
 /** Joined as written, never normalised, so a `..` after a link climbs from where the link leads. */
 function under(dir: string, written: string): string {
-  return written.startsWith("/") ? written : `${dir}/${written}`
+  return written.startsWith('/') ? written : `${dir}/${written}`
 }
 
 function realOf(at: string): string | undefined {
@@ -422,7 +420,7 @@ function pointerOf(dotGit: string): string {
   const named = text && /^gitdir:[ \t]*(.*?)[ \t]*$/m.exec(text)?.[1]
   const led = named ? realOf(path.resolve(path.dirname(dotGit), named)) : realOf(dotGit)
 
-  return stat ? `${stat.ino}:${stat.mtimeMs}:${stat.size}:${text ?? ""}:${led ?? "-"}` : "-"
+  return stat ? `${stat.ino}:${stat.mtimeMs}:${stat.size}:${text ?? ''}:${led ?? '-'}` : '-'
 }
 
 function entriesOf(dir: string): string[] {

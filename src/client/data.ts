@@ -8,10 +8,10 @@ import type {
   DataTable,
   Filter,
   Grid,
-} from "../server/data.ts"
-import { comparedView, findingsOf } from "./compare.ts"
-import { copyButton } from "./copy.ts"
-import { panelOf } from "./outline.ts"
+} from '../server/data.ts'
+import { comparedView, findingsOf } from './compare.ts'
+import { copyButton } from './copy.ts'
+import { panelOf } from './outline.ts'
 import {
   type Collection,
   collectionOf,
@@ -22,7 +22,7 @@ import {
   opened,
   recordList,
   reopen,
-} from "./records.ts"
+} from './records.ts'
 import {
   conditionOf,
   FieldsPanel,
@@ -35,8 +35,8 @@ import {
   profilesIn,
   profilesOf,
   strips,
-} from "./stats.ts"
-import { type Asking, extend, mirror, serve, stale } from "./tableviews.ts"
+} from './stats.ts'
+import { type Asking, extend, mirror, serve, stale } from './tableviews.ts'
 
 const OPEN_DEPTH = 2
 /** A table this short inside a document reads at a glance: its spreads would only repeat it. */
@@ -44,14 +44,14 @@ const SPREAD_ROWS = 20
 /** The items of a longer list start folded, so opening the page builds one line per item. */
 const CROWDED = 1000
 const BATCH = 1000
-const NUMBER = new Intl.NumberFormat("en")
+const NUMBER = new Intl.NumberFormat('en')
 const COMPARED_AT_LEAST = 20
 const BRANCHES = new WeakMap<Element, string>()
 const RESUMES = new WeakMap<HTMLElement, () => Resume>()
 const EXACT = new WeakMap<object, Set<string>>()
 
-type Drawn = "Table" | "Records" | "Tree"
-type View = Drawn | "Compare"
+type Drawn = 'Table' | 'Records' | 'Tree'
+type View = Drawn | 'Compare'
 
 /** What a reader opened or folded, kept by the records it belongs to, not by place. */
 interface Memory {
@@ -91,11 +91,11 @@ export async function fetchData(
   rows?: number,
 ): Promise<DataPage | undefined> {
   const response = await fetch(
-    `${address(urlPath)}?${asked(table, filter)}${rows ? `&rows=${rows}` : ""}`,
+    `${address(urlPath)}?${asked(table, filter)}${rows ? `&rows=${rows}` : ''}`,
   )
   const found: DataPage | undefined = response.ok ? await response.json() : undefined
 
-  for (const keys of (found?.exact ?? []).filter((path) => path.length > 0)) {
+  for (const keys of (found?.exact ?? []).filter(path => path.length > 0)) {
     const holder = keys
       .slice(0, -1)
       .reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], found?.value) as object
@@ -116,49 +116,49 @@ export function dataArticle(
   picked?: Picked,
   resume?: Resume,
 ): HTMLElement {
-  const article = document.createElement("article")
-  const name = urlPath.split("/").pop() ?? urlPath
+  const article = document.createElement('article')
+  const name = urlPath.split('/').pop() ?? urlPath
 
-  article.className = "markdown-body data-page"
-  article.append(heading("h1", page?.table ?? name))
+  article.className = 'markdown-body data-page'
+  article.append(heading('h1', page?.table ?? name))
 
   if (resume) {
     RESUMES.set(article, () => resume)
   }
 
   if (!page) {
-    article.append(paragraph("Nothing to show.", "data-info"))
+    article.append(paragraph('Nothing to show.', 'data-info'))
     return article
   }
 
-  article.append(paragraph(about(page), "data-info"))
+  article.append(paragraph(about(page), 'data-info'))
 
   if (page.table !== undefined) {
-    const back = document.createElement("a")
-    back.href = `/${urlPath.split("/").map(encodeURIComponent).join("/")}`
+    const back = document.createElement('a')
+    back.href = `/${urlPath.split('/').map(encodeURIComponent).join('/')}`
     back.textContent = `All tables of ${name}`
-    article.append(paragraphOf(back, "data-info"))
+    article.append(paragraphOf(back, 'data-info'))
   }
 
-  if (page.format === "sql" && page.text !== undefined) {
+  if (page.format === 'sql' && page.text !== undefined) {
     const query = page.text
-    const pre = document.createElement("pre")
-    const code = pre.appendChild(document.createElement("code"))
-    code.className = "language-sql"
+    const pre = document.createElement('pre')
+    const code = pre.appendChild(document.createElement('code'))
+    code.className = 'language-sql'
     code.textContent = query
-    pre.append(copyButton(() => query.replace(/\r?\n$/, ""), "Copy code", "code-copy"))
+    pre.append(copyButton(() => query.replace(/\r?\n$/, ''), 'Copy code', 'code-copy'))
     article.append(pre)
   }
 
   if (page.error) {
-    article.append(paragraph(page.error, "data-error"))
+    article.append(paragraph(page.error, 'data-error'))
   }
 
   if (page.grid) {
     const grid = page.grid
     const first = fromGrid(grid)
     const pager =
-      (grid.partial || resume?.loaded !== undefined) && page.format !== "sql"
+      (grid.partial || resume?.loaded !== undefined) && page.format !== 'sql'
         ? new Pager(
             urlPath,
             page.table,
@@ -172,11 +172,11 @@ export function dataArticle(
         : undefined
     const found = () => pager?.found ?? first
     const counting =
-      page.format === "sql"
+      page.format === 'sql'
         ? undefined
         : {
             stats: (filter?: Filter) => fetchStats(urlPath, page.table, filter),
-            query: `/${urlPath}${page.table === undefined ? "" : `#${page.table}`}`,
+            query: `/${urlPath}${page.table === undefined ? '' : `#${page.table}`}`,
             compare: (spec: Compared) => fetchComparison(urlPath, page.table, spec),
           }
 
@@ -185,7 +185,7 @@ export function dataArticle(
       table: HTMLTableElement,
       memory: Memory,
       rowsOf: (found: Collection) => HTMLTableRowElement[],
-      asked: (asking: Asking) => Asking = (asking) => asking,
+      asked: (asking: Asking) => Asking = asking => asking,
     ) => {
       const reopened = () => reopen(table, memory.records.get(label) ?? [])
 
@@ -194,7 +194,7 @@ export function dataArticle(
       if (pager) {
         serve(
           table,
-          (asking) => {
+          asking => {
             memory.records.set(label, new Set(opened(table, memory.records.get(label))))
             return pager.ask(asked(asking), table, rowsOf)
           },
@@ -217,35 +217,35 @@ export function dataArticle(
       ...views(
         first,
         {
-          Table: (memory) =>
-            served("Table", collectionTable(found()), memory, (rows) => [
+          Table: memory =>
+            served('Table', collectionTable(found()), memory, rows => [
               ...collectionTable(rows).tBodies[0].rows,
             ]),
-          Records: (memory) => {
+          Records: memory => {
             const view = recordList(found(), true, !pager)
             const table = view instanceof HTMLTableElement ? view : tableIn(view)
 
             if (table) {
-              served("Records", table, memory, (rows) => recordRows(rows), recordsAsking)
+              served('Records', table, memory, rows => recordRows(rows), recordsAsking)
             }
 
             return view
           },
-          Tree: (memory) =>
+          Tree: memory =>
             tree(
               found().entries.map(([, row]) => row),
               0,
               undefined,
               false,
               true,
-              { path: "", opened: memory.branches, folded: memory.folded },
+              { path: '', opened: memory.branches, folded: memory.folded },
             ),
         },
-        "same",
+        'same',
         counting && { article, counting, picked },
         pager,
         resume,
-        (getter) => RESUMES.set(article, getter),
+        getter => RESUMES.set(article, getter),
       ),
     )
   }
@@ -255,12 +255,12 @@ export function dataArticle(
   }
 
   if (page.value !== undefined) {
-    const exact = page.exact?.some((keys) => keys.length === 0)
+    const exact = page.exact?.some(keys => keys.length === 0)
     article.append(...nested(page.value, article, picked, `/${urlPath}`, resume, exact))
   }
 
-  if (page.text !== undefined && page.format !== "sql") {
-    const pre = document.createElement("pre")
+  if (page.text !== undefined && page.format !== 'sql') {
+    const pre = document.createElement('pre')
     pre.textContent = page.text
     article.append(pre)
   }
@@ -286,16 +286,16 @@ export function recordsTable(
 function views(
   found: Collection,
   draw: Record<Drawn, (memory: Memory) => HTMLElement>,
-  tree: "whole" | "same" = "same",
+  tree: 'whole' | 'same' = 'same',
   counted?: { article: HTMLElement; counting: Counting; picked: Picked | undefined },
   pager?: Pager,
   resume?: Resume,
   keep?: (getter: () => Resume) => void,
 ): HTMLElement[] {
-  const partial = tree === "whole" && found.entries.length < found.total
-  const usual: View = partial ? "Tree" : mixed(found) ? "Records" : "Table"
+  const partial = tree === 'whole' && found.entries.length < found.total
+  const usual: View = partial ? 'Tree' : mixed(found) ? 'Records' : 'Table'
   const first: View =
-    resume && (resume.view in draw || (resume.view === "Compare" && resume.compared?.view))
+    resume && (resume.view in draw || (resume.view === 'Compare' && resume.compared?.view))
       ? resume.view
       : usual
   const shown = new Map<View, HTMLElement>()
@@ -305,31 +305,31 @@ function views(
   let restored: (() => void) | undefined
   const remember = () => {
     for (const [label, view] of shown) {
-      if (label === "Tree") {
+      if (label === 'Tree') {
         Object.assign(memory, branchesOf(view, memory))
-      } else if (label !== "Compare") {
+      } else if (label !== 'Compare') {
         memory.records.set(label, new Set(opened(tableIn(view) ?? view, memory.records.get(label))))
       }
     }
   }
-  const switcher = document.createElement("p")
+  const switcher = document.createElement('p')
   let counts: (() => void) | undefined
   const choiceOf = (label: View) => {
-    const choice = document.createElement("button")
-    choice.type = "button"
+    const choice = document.createElement('button')
+    choice.type = 'button'
     choice.textContent = label
-    choice.className = "data-switch"
+    choice.className = 'data-switch'
     // Every time, as a served table another view's rows replaced asks for its own again once shown.
-    choice.addEventListener("click", () => {
+    choice.addEventListener('click', () => {
       choose(label)
-      shown.get(label)?.dispatchEvent(new CustomEvent("folio:tables", { bubbles: true }))
+      shown.get(label)?.dispatchEvent(new CustomEvent('folio:tables', { bubbles: true }))
     })
     return choice
   }
   const choices = (Object.keys(draw) as Drawn[]).map(choiceOf)
   const drawOnce = (label: Drawn) => {
     if (!shown.has(label)) {
-      const view = partial && label !== "Tree" ? held(draw[label](memory)) : draw[label](memory)
+      const view = partial && label !== 'Tree' ? held(draw[label](memory)) : draw[label](memory)
       ;[...shown.values()].at(-1)?.after(view)
       shown.set(label, view)
     }
@@ -337,7 +337,7 @@ function views(
   let choose = (label: View) => {
     current = label
 
-    if (label !== "Compare") {
+    if (label !== 'Compare') {
       drawOnce(label)
     }
 
@@ -346,34 +346,34 @@ function views(
     }
 
     for (const choice of choices) {
-      choice.setAttribute("aria-pressed", String(choice.textContent === label))
+      choice.setAttribute('aria-pressed', String(choice.textContent === label))
     }
   }
   const held = (view: HTMLElement) => {
-    const part = document.createElement("div")
+    const part = document.createElement('div')
     part.append(
       paragraph(
         `The first ${NUMBER.format(found.entries.length)} of ${NUMBER.format(found.total)} records; the tree holds them all.`,
-        "data-info",
+        'data-info',
       ),
       view,
     )
     return part
   }
 
-  switcher.className = "data-info data-controls"
+  switcher.className = 'data-info data-controls'
   switcher.append(...choices)
 
   if (counted) {
     const table = () => {
-      const view = shown.get("Table")
-      return view && (view.tagName === "TABLE" ? view : view.querySelector("table"))
+      const view = shown.get('Table')
+      return view && (view.tagName === 'TABLE' ? view : view.querySelector('table'))
     }
     const panel = new FieldsPanel(found.names, counted.counting.query)
     const keyed = found.keyed
     const pick = (next: Picked | undefined) =>
       counted.article.dispatchEvent(
-        new CustomEvent("folio:filter", { bubbles: true, detail: next }),
+        new CustomEvent('folio:filter', { bubbles: true, detail: next }),
       )
     let profiles: Map<string, Profile> | undefined
     let failed: string | undefined
@@ -403,14 +403,14 @@ function views(
 
     panel.onPick = pick
     panel.onSort = (field, descending, adding) => {
-      if (!shown.has("Table")) {
-        choose("Table")
-        table()?.dispatchEvent(new CustomEvent("folio:tables", { bubbles: true }))
+      if (!shown.has('Table')) {
+        choose('Table')
+        table()?.dispatchEvent(new CustomEvent('folio:tables', { bubbles: true }))
       }
 
-      choose("Table")
+      choose('Table')
       table()?.dispatchEvent(
-        new CustomEvent("folio:sort", {
+        new CustomEvent('folio:sort', {
           bubbles: true,
           detail: { column: field, descending, adding },
         }),
@@ -422,18 +422,18 @@ function views(
     switcher.append(statistics)
 
     const compared = (view: HTMLElement) => {
-      const before = shown.get("Compare")
+      const before = shown.get('Compare')
 
       if (before) {
         before.replaceWith(view)
       } else {
-        const choice = choiceOf("Compare")
+        const choice = choiceOf('Compare')
         choices.push(choice)
         statistics.before(choice)
         ;[...shown.values()].at(-1)?.after(view)
       }
 
-      shown.set("Compare", view)
+      shown.set('Compare', view)
     }
 
     if (compare) {
@@ -441,18 +441,18 @@ function views(
         comparing = { by, shows }
         const comparison = await compare({ by, filter: counted.picked?.filter })
         const view = comparison?.error
-          ? paragraph(comparison.error, "data-error")
+          ? paragraph(comparison.error, 'data-error')
           : comparison && comparedView(comparison, by)
 
         if (view && switcher.isConnected && comparing.by === by) {
           comparing = { by, shows: false }
           compared(view)
-          choose(shows ? "Compare" : current)
-          view.dispatchEvent(new CustomEvent("folio:tables", { bubbles: true }))
+          choose(shows ? 'Compare' : current)
+          view.dispatchEvent(new CustomEvent('folio:tables', { bubbles: true }))
         }
       }
 
-      panel.onCompare = (by) => compareBy(by, true)
+      panel.onCompare = by => compareBy(by, true)
 
       if (resume?.compared) {
         const { by, shows, view } = resume.compared
@@ -494,7 +494,7 @@ function views(
         }
       })
     } else {
-      void counted.counting.stats().then((all) => {
+      void counted.counting.stats().then(all => {
         profiles = all?.profiles
         failed = all?.error
         panel.update(profiles, all?.total, undefined, undefined, failed)
@@ -506,7 +506,7 @@ function views(
     choose = (label: View) => {
       drawn(label)
 
-      if (label === "Table") {
+      if (label === 'Table') {
         recount()
       }
     }
@@ -514,25 +514,25 @@ function views(
 
   // Drawn in the order the page before drew them, each table keeps the place its view is known by.
   for (const label of resume?.drawn ?? []) {
-    if (label === "Compare") {
+    if (label === 'Compare') {
       restored?.()
     } else {
       drawOnce(label)
     }
   }
 
-  choose(first === "Compare" && !shown.has(first) ? usual : first)
+  choose(first === 'Compare' && !shown.has(first) ? usual : first)
   keep?.(() => {
     remember()
 
     return {
       view: current,
       drawn: [...shown.keys()],
-      ...(comparing && { compared: { ...comparing, view: shown.get("Compare") } }),
+      ...(comparing && { compared: { ...comparing, view: shown.get('Compare') } }),
       ...(pager && {
         loaded: Math.max(pager.held, pager.size),
         stale: [...shown].flatMap(([label, view]) => {
-          const table = label === "Compare" ? undefined : tableIn(view)
+          const table = label === 'Compare' ? undefined : tableIn(view)
           return table && stale(table) ? [label] : []
         }),
         size: pager.size,
@@ -551,8 +551,8 @@ function views(
     return [switcher, ...shown.values()]
   }
 
-  const bar = paragraph("", "data-info data-more-rows")
-  const more = document.createElement("button")
+  const bar = paragraph('', 'data-info data-more-rows')
+  const more = document.createElement('button')
   const told = () => {
     const loaded = pager.found.entries.length
     bar.hidden = loaded >= pager.total
@@ -560,9 +560,9 @@ function views(
     more.textContent = `Show ${NUMBER.format(Math.min(pager.size, pager.total - loaded))} more`
   }
 
-  more.type = "button"
-  more.className = "data-switch"
-  more.addEventListener("click", () => {
+  more.type = 'button'
+  more.className = 'data-switch'
+  more.addEventListener('click', () => {
     more.disabled = true
     void pager.more().finally(() => {
       more.disabled = false
@@ -570,17 +570,17 @@ function views(
   })
   // A served table is never drawn again: the asker gets rows through its view, more via extend().
   // Another takes them when it asks for the same rows, and otherwise asks again once shown.
-  pager.onChange = (added) => {
+  pager.onChange = added => {
     remember()
 
     for (const [label, view] of [...shown]) {
       const table = tableIn(view)
 
-      if (label === "Compare") {
+      if (label === 'Compare') {
         continue
       }
 
-      if (label === "Tree") {
+      if (label === 'Tree') {
         if (view.hidden) {
           view.remove()
           shown.delete(label)
@@ -588,13 +588,13 @@ function views(
           const next = draw.Tree(memory)
           view.replaceWith(next)
           shown.set(label, next)
-          next.dispatchEvent(new CustomEvent("folio:tables", { bubbles: true }))
+          next.dispatchEvent(new CustomEvent('folio:tables', { bubbles: true }))
         }
       } else if (table && table === pager.askedBy) {
         if (added) {
           extend(
             table,
-            label === "Records" ? recordRows(added) : [...collectionTable(added).tBodies[0].rows],
+            label === 'Records' ? recordRows(added) : [...collectionTable(added).tBodies[0].rows],
           )
           reopen(table, memory.records.get(label) ?? [])
         }
@@ -602,7 +602,7 @@ function views(
         mirror(
           table,
           pager.plain || pager.restored
-            ? label === "Records"
+            ? label === 'Records'
               ? recordRows(pager.found)
               : [...collectionTable(pager.found).tBodies[0].rows]
             : undefined,
@@ -619,17 +619,17 @@ function views(
 }
 
 function statisticsSwitch(article: HTMLElement): HTMLButtonElement {
-  const button = document.createElement("button")
+  const button = document.createElement('button')
 
-  button.type = "button"
-  button.className = "data-switch"
-  button.textContent = "Statistics"
-  button.setAttribute("aria-pressed", String(statistics))
-  article.classList.toggle("data-no-stats", !statistics)
-  button.addEventListener("click", () => {
+  button.type = 'button'
+  button.className = 'data-switch'
+  button.textContent = 'Statistics'
+  button.setAttribute('aria-pressed', String(statistics))
+  article.classList.toggle('data-no-stats', !statistics)
+  button.addEventListener('click', () => {
     statistics = !statistics
-    button.setAttribute("aria-pressed", String(statistics))
-    article.classList.toggle("data-no-stats", !statistics)
+    button.setAttribute('aria-pressed', String(statistics))
+    article.classList.toggle('data-no-stats', !statistics)
   })
   return button
 }
@@ -669,32 +669,32 @@ async function fetchStats(
 }
 
 function address(urlPath: string): string {
-  return `/${urlPath.split("/").map(encodeURIComponent).join("/")}`
+  return `/${urlPath.split('/').map(encodeURIComponent).join('/')}`
 }
 
 function asked(table: string | undefined, filter: Filter | undefined): string {
   const query = new URLSearchParams()
 
   if (table !== undefined) {
-    query.set("table", table)
+    query.set('table', table)
   }
 
   if (filter) {
-    query.set("filter", JSON.stringify(filter))
+    query.set('filter', JSON.stringify(filter))
   }
 
-  return `data${query.size > 0 ? `&${query}` : ""}`
+  return `data${query.size > 0 ? `&${query}` : ''}`
 }
 
 function forgotten(): Memory {
   return { records: new Map(), branches: new Set(), folded: new Set() }
 }
 
-function branchesOf(view: Element, memory: Memory): Pick<Memory, "branches" | "folded"> {
+function branchesOf(view: Element, memory: Memory): Pick<Memory, 'branches' | 'folded'> {
   const branches = new Set(memory.branches)
   const folded = new Set(memory.folded)
 
-  for (const branch of [view, ...view.querySelectorAll("details.data-tree")]) {
+  for (const branch of [view, ...view.querySelectorAll('details.data-tree')]) {
     const path = BRANCHES.get(branch)
 
     if (path !== undefined && branch instanceof HTMLDetailsElement) {
@@ -725,7 +725,7 @@ function servesTable(
 ): void {
   serve(
     table,
-    async (asking) => {
+    async asking => {
       const sent = await fetchRows(urlPath, part, undefined, asking, 0, rows)
       return (
         sent && {
@@ -743,13 +743,13 @@ async function fetchValues(
   urlPath: string,
   part: string | undefined,
   filter: Filter | undefined,
-  search: Asking["search"],
+  search: Asking['search'],
   column: number,
 ): Promise<[string, number][] | undefined> {
   const query = new URLSearchParams({ values: String(column) })
 
   if (search) {
-    query.set("search", JSON.stringify(search))
+    query.set('search', JSON.stringify(search))
   }
 
   try {
@@ -774,19 +774,19 @@ async function fetchRows(
   const query = new URLSearchParams()
 
   if (asking.order) {
-    query.set("sort", JSON.stringify(asking.order))
+    query.set('sort', JSON.stringify(asking.order))
   }
 
   if (asking.search) {
-    query.set("search", JSON.stringify(asking.search))
+    query.set('search', JSON.stringify(asking.search))
   }
 
   if (offset > 0) {
-    query.set("offset", String(offset))
+    query.set('offset', String(offset))
   }
 
   if (rows !== undefined) {
-    query.set("rows", String(rows))
+    query.set('rows', String(rows))
   }
 
   try {
@@ -838,7 +838,7 @@ class Pager {
 
   /** Rows as written, in the file's order: any view asking for them so can share them. */
   get plain(): boolean {
-    return !this.#asking.order && !this.#asking.search
+    return !(this.#asking.order || this.#asking.search)
   }
 
   get asking(): Asking {
@@ -893,7 +893,7 @@ class Pager {
     return { rows, kept: this.total }
   }
 
-  values(search: Asking["search"], column: number): Promise<[string, number][] | undefined> {
+  values(search: Asking['search'], column: number): Promise<[string, number][] | undefined> {
     return fetchValues(this.#urlPath, this.#part, this.#filter, search, column)
   }
 
@@ -929,7 +929,7 @@ function about(page: DataPage): string {
   const grid = page.grid
 
   if (page.count !== undefined) {
-    parts.push(`${NUMBER.format(page.count)} ${page.count === 1 ? "row" : "rows"}`)
+    parts.push(`${NUMBER.format(page.count)} ${page.count === 1 ? 'row' : 'rows'}`)
   } else if (grid?.partial && grid.total === undefined) {
     parts.push(`showing its first ${NUMBER.format(grid.rows.length)} rows`)
   } else if (grid?.partial && grid.total !== undefined) {
@@ -937,47 +937,47 @@ function about(page: DataPage): string {
       `showing the first ${NUMBER.format(grid.rows.length)} of ${NUMBER.format(grid.total)} rows`,
     )
   } else if (grid) {
-    parts.push(`${NUMBER.format(grid.rows.length)} ${grid.rows.length === 1 ? "row" : "rows"}`)
+    parts.push(`${NUMBER.format(grid.rows.length)} ${grid.rows.length === 1 ? 'row' : 'rows'}`)
   }
 
   if (page.tables) {
-    parts.push(`${page.tables.length} ${page.tables.length === 1 ? "table" : "tables"}`)
+    parts.push(`${page.tables.length} ${page.tables.length === 1 ? 'table' : 'tables'}`)
   }
 
-  if (page.text !== undefined && !page.error && page.format !== "sql") {
+  if (page.text !== undefined && !page.error && page.format !== 'sql') {
     parts.push(`too large to show whole; showing its start`)
   }
 
   if (page.counting) {
-    parts.push("still counting")
+    parts.push('still counting')
   }
 
   if (page.note) {
     parts.push(page.note)
   }
 
-  return parts.join(" · ")
+  return parts.join(' · ')
 }
 
 function databaseTables(urlPath: string, tables: DataTable[]): HTMLElement[] {
   if (tables.length === 0) {
-    return [paragraph("This database holds no tables.", "data-info")]
+    return [paragraph('This database holds no tables.', 'data-info')]
   }
 
-  return tables.flatMap((found) => {
-    const open = document.createElement("a")
-    const columns = found.columns.map(({ name, type }) => `${name} ${type}`).join(", ")
+  return tables.flatMap(found => {
+    const open = document.createElement('a')
+    const columns = found.columns.map(({ name, type }) => `${name} ${type}`).join(', ')
 
-    open.href = `/${urlPath.split("/").map(encodeURIComponent).join("/")}?table=${encodeURIComponent(found.name)}`
-    open.textContent = "Open the whole table"
+    open.href = `/${urlPath.split('/').map(encodeURIComponent).join('/')}?table=${encodeURIComponent(found.name)}`
+    open.textContent = 'Open the whole table'
 
     const info = paragraph(
-      `${NUMBER.format(found.total)} ${found.total === 1 ? "row" : "rows"} · ${columns} · `,
-      "data-info",
+      `${NUMBER.format(found.total)} ${found.total === 1 ? 'row' : 'rows'} · ${columns} · `,
+      'data-info',
     )
     info.append(open)
     if (found.error) {
-      return [heading("h2", found.name), paragraph(found.error, "data-error")]
+      return [heading('h2', found.name), paragraph(found.error, 'data-error')]
     }
 
     const table = collectionTable(fromGrid(found.first))
@@ -986,7 +986,7 @@ function databaseTables(urlPath: string, tables: DataTable[]): HTMLElement[] {
       servesTable(table, urlPath, found.name, found.first.rows.length, found.total)
     }
 
-    return [heading("h2", found.name), info, table]
+    return [heading('h2', found.name), info, table]
   })
 }
 
@@ -1002,54 +1002,54 @@ function nested(
   const whole = collectionOf(value)
 
   if (!whole) {
-    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
       panelOf(article, keysPanel(value as Record<string, unknown>, article))
     }
 
     const memory = resume?.memory ?? forgotten()
     const shown = tree(value, 0, undefined, false, false, {
-      path: "",
+      path: '',
       opened: memory.branches,
       folded: memory.folded,
       exact,
     })
     RESUMES.set(article, () => ({
-      view: "Tree",
+      view: 'Tree',
       memory: { ...memory, ...branchesOf(shown, memory) },
     }))
     return [
       ...(hasSpreads(value)
-        ? [paragraphOf(statisticsSwitch(article), "data-info data-controls")]
+        ? [paragraphOf(statisticsSwitch(article), 'data-info data-controls')]
         : []),
       shown,
     ]
   }
 
   const filter = picked?.filter
-  const found = filter ? kept(whole, (row) => keeps(filter, row[filter.field])) : whole
+  const found = filter ? kept(whole, row => keeps(filter, row[filter.field])) : whole
   const rows = (records: Collection) => (records.all ?? records.entries).map(([, row]) => row)
 
   return views(
     found,
     {
-      Table: (memory) => reopened(collectionTable(found), memory, "Table"),
-      Records: (memory) => reopened(recordList(found), memory, "Records"),
-      Tree: (memory) =>
+      Table: memory => reopened(collectionTable(found), memory, 'Table'),
+      Records: memory => reopened(recordList(found), memory, 'Records'),
+      Tree: memory =>
         tree(filter ? rows(found) : value, 0, undefined, false, true, {
-          path: "",
+          path: '',
           opened: memory.branches,
           folded: memory.folded,
         }),
     },
-    "whole",
+    'whole',
     {
       article,
       picked,
       counting: {
         stats: async (asked?: Filter) => {
           // Counted once the page has drawn: a hundred thousand records take a second or two.
-          await new Promise((resolve) => setTimeout(resolve))
-          const records = asked ? kept(whole, (row) => keeps(asked, row[asked.field])) : whole
+          await new Promise(resolve => setTimeout(resolve))
+          const records = asked ? kept(whole, row => keeps(asked, row[asked.field])) : whole
           const profiles = profilesIn(whole.names, rows(records))
           return {
             profiles,
@@ -1064,19 +1064,19 @@ function nested(
     },
     undefined,
     resume,
-    (getter) => RESUMES.set(article, getter),
+    getter => RESUMES.set(article, getter),
   )
 }
 
 function hasSpreads(value: unknown, depth = 0): boolean {
-  if (value === null || typeof value !== "object" || depth > OPEN_DEPTH + 2) {
+  if (value === null || typeof value !== 'object' || depth > OPEN_DEPTH + 2) {
     return false
   }
 
   const found = collectionOf(value)
   return found
     ? found.total >= SPREAD_ROWS
-    : Object.values(value).some((item) => hasSpreads(item, depth + 1))
+    : Object.values(value).some(item => hasSpreads(item, depth + 1))
 }
 
 /**
@@ -1089,17 +1089,17 @@ function tree(
   key?: string,
   crowded = false,
   root = false,
-  at: { path: string; opened?: Set<string>; folded?: Set<string>; exact?: boolean } = { path: "" },
+  at: { path: string; opened?: Set<string>; folded?: Set<string>; exact?: boolean } = { path: '' },
 ): HTMLElement {
-  const label = key === undefined ? "" : `${key}: `
+  const label = key === undefined ? '' : `${key}: `
   const found = root ? undefined : collectionOf(value)
 
-  if (value === null || typeof value !== "object") {
-    const leaf = document.createElement("div")
-    const shown = document.createElement("span")
+  if (value === null || typeof value !== 'object') {
+    const leaf = document.createElement('div')
+    const shown = document.createElement('span')
 
-    leaf.className = "data-leaf"
-    shown.className = `data-${at.exact ? "number" : value === null ? "null" : typeof value}`
+    leaf.className = 'data-leaf'
+    shown.className = `data-${at.exact ? 'number' : value === null ? 'null' : typeof value}`
     shown.textContent = at.exact ? String(value) : (JSON.stringify(value) ?? String(value))
     leaf.append(document.createTextNode(label), shown)
 
@@ -1112,19 +1112,19 @@ function tree(
   const entries: [string, unknown][] = Array.isArray(value)
     ? value.map((item, index) => [String(index), item])
     : Object.entries(value)
-  const branch = document.createElement("details")
-  const summary = document.createElement("summary")
+  const branch = document.createElement('details')
+  const summary = document.createElement('summary')
   const count = Array.isArray(value) ? `[${entries.length}]` : `{${entries.length}}`
 
   // A branch draws its children when first opened, a batch at a time.
   // A list of a hundred thousand items is neither built at once nor spread into one call, overflowing the stack.
   let drawn = 0
-  const more = document.createElement("button")
+  const more = document.createElement('button')
   const fill = () => {
     if (found && found.total > 1) {
       branch.append(...records(found))
       more.remove()
-      branch.dispatchEvent(new CustomEvent("folio:tables", { bubbles: true }))
+      branch.dispatchEvent(new CustomEvent('folio:tables', { bubbles: true }))
       return
     }
 
@@ -1151,11 +1151,11 @@ function tree(
     }
   }
 
-  more.type = "button"
-  more.className = "data-switch data-more"
-  more.addEventListener("click", fill)
+  more.type = 'button'
+  more.className = 'data-switch data-more'
+  more.addEventListener('click', fill)
 
-  branch.className = "data-tree"
+  branch.className = 'data-tree'
   summary.textContent = `${label}${count}`
   branch.append(summary, more)
   BRANCHES.set(branch, at.path)
@@ -1168,7 +1168,7 @@ function tree(
     branch.open = true
     fill()
   } else {
-    branch.addEventListener("toggle", fill, { once: true })
+    branch.addEventListener('toggle', fill, { once: true })
   }
 
   return branch
@@ -1200,8 +1200,8 @@ function records(found: Collection): HTMLElement[] {
     return [view]
   }
 
-  const bar = paragraph("", "data-info data-more-rows")
-  const button = document.createElement("button")
+  const bar = paragraph('', 'data-info data-more-rows')
+  const button = document.createElement('button')
   const told = () => {
     bar.hidden = count >= found.total
     bar.replaceChildren(
@@ -1211,15 +1211,15 @@ function records(found: Collection): HTMLElement[] {
     button.textContent = `Show ${NUMBER.format(Math.min(BATCH, found.total - count))} more`
   }
 
-  button.type = "button"
-  button.className = "data-switch"
-  button.addEventListener("click", () => {
+  button.type = 'button'
+  button.className = 'data-switch'
+  button.addEventListener('click', () => {
     count = Math.min(found.total, count + BATCH)
     const next = draw(count)
     view.replaceWith(next)
     view = next
     told()
-    next.dispatchEvent(new CustomEvent("folio:tables", { bubbles: true }))
+    next.dispatchEvent(new CustomEvent('folio:tables', { bubbles: true }))
   })
   told()
   return [view, bar]
@@ -1228,7 +1228,7 @@ function records(found: Collection): HTMLElement[] {
 function tableIn(view: HTMLElement): HTMLTableElement | undefined {
   return view instanceof HTMLTableElement
     ? view
-    : (view.querySelector<HTMLTableElement>("table") ?? undefined)
+    : (view.querySelector<HTMLTableElement>('table') ?? undefined)
 }
 
 function recordRows(found: Collection): HTMLTableRowElement[] {
@@ -1251,7 +1251,7 @@ function recordsAsking({ search }: Asking): Asking {
 }
 
 function size(bytes: number): string {
-  const units = ["bytes", "KB", "MB", "GB", "TB"]
+  const units = ['bytes', 'KB', 'MB', 'GB', 'TB']
   let scaled = bytes
   let unit = 0
 
@@ -1263,7 +1263,7 @@ function size(bytes: number): string {
   return unit === 0 ? `${bytes} bytes` : `${scaled.toFixed(scaled < 10 ? 1 : 0)} ${units[unit]}`
 }
 
-function heading(tag: "h1" | "h2", content: string): HTMLElement {
+function heading(tag: 'h1' | 'h2', content: string): HTMLElement {
   const element = document.createElement(tag)
   element.textContent = content
   element.id = content
@@ -1271,14 +1271,14 @@ function heading(tag: "h1" | "h2", content: string): HTMLElement {
 }
 
 function paragraph(content: string, className: string): HTMLParagraphElement {
-  const element = document.createElement("p")
+  const element = document.createElement('p')
   element.className = className
   element.textContent = content
   return element
 }
 
 function paragraphOf(child: Node, className: string): HTMLParagraphElement {
-  const element = document.createElement("p")
+  const element = document.createElement('p')
   element.className = className
   element.append(child)
   return element

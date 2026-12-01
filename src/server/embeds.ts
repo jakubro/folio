@@ -1,14 +1,14 @@
 /** What a document reads from the folder's data: its embeds, charts, components and queries. */
 
-import type { Code, Nodes, Root } from "mdast"
-import remarkParse from "remark-parse"
-import { unified } from "unified"
-import { parse as parseYaml } from "yaml"
-import { readComponent } from "../client/component.ts"
-import { cycleIn } from "../client/cycles.ts"
-import { MARKED, unmarked } from "../client/unresolved.ts"
-import { gfm } from "./gfm.ts"
-import type { Expansion } from "./includes.ts"
+import type { Code, Nodes, Root } from 'mdast'
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
+import { parse as parseYaml } from 'yaml'
+import { readComponent } from '../client/component.ts'
+import { cycleIn } from '../client/cycles.ts'
+import { MARKED, unmarked } from '../client/unresolved.ts'
+import { gfm } from './gfm.ts'
+import type { Expansion } from './includes.ts'
 
 export interface Claim {
   reference: string
@@ -30,8 +30,8 @@ const CODES = new Map<string, Code[]>()
 const CODES_KEPT = 32
 
 export function queriesIn(text: string): QueryFence[] {
-  return codesOf(text).flatMap((code) => {
-    const match = code.lang === "sql" ? QUERY.exec(code.meta ?? "") : null
+  return codesOf(text).flatMap(code => {
+    const match = code.lang === 'sql' ? QUERY.exec(code.meta ?? '') : null
 
     return match
       ? [
@@ -59,7 +59,7 @@ export interface Fence {
 export function fencesOf({ text, instances, owners }: Expansion): Fence[] {
   const own = instances[0]
 
-  return codesOf(text).flatMap((code) => {
+  return codesOf(text).flatMap(code => {
     const at = code.position?.start.line ?? 0
     const index = own && owners[at] === 0 ? own.starts.indexOf(at) : -1
 
@@ -67,8 +67,8 @@ export function fencesOf({ text, instances, owners }: Expansion): Fence[] {
       ? []
       : [
           {
-            lang: code.lang ?? "",
-            meta: code.meta ?? "",
+            lang: code.lang ?? '',
+            meta: code.meta ?? '',
             line: own.first + index,
             text: unmarked(code.value),
             unresolved: code.value.includes(MARKED),
@@ -107,7 +107,7 @@ export function queriesOf(expansion: Expansion): QueryFence[] {
 
 export function queryFences(fences: Fence[]): QueryFence[] {
   return fences.flatMap(({ lang, meta, line, text }) => {
-    const match = lang === "sql" ? QUERY.exec(meta) : null
+    const match = lang === 'sql' ? QUERY.exec(meta) : null
     return match ? [{ ...(match[1] && { name: match[1] }), line, sql: text }] : []
   })
 }
@@ -121,9 +121,9 @@ export function referencesIn(text: string): string[] {
   const found: string[] = claimsOf(tree).map(({ reference }) => reference)
   const visit = (node: Nodes) => {
     if (
-      node.type === "paragraph" &&
+      node.type === 'paragraph' &&
       node.children.length === 1 &&
-      node.children[0].type === "text"
+      node.children[0].type === 'text'
     ) {
       const table = tableIn(node.children[0].value)
 
@@ -133,13 +133,13 @@ export function referencesIn(text: string): string[] {
       }
     }
 
-    if (node.type === "text") {
+    if (node.type === 'text') {
       for (const match of valuesIn(node.value)) {
         found.push(match[1])
       }
     }
 
-    if ("children" in node) {
+    if ('children' in node) {
       node.children.forEach(visit)
     }
   }
@@ -147,11 +147,11 @@ export function referencesIn(text: string): string[] {
   visit(tree)
 
   for (const code of codeIn(tree)) {
-    if (code.lang === "vega-lite") {
+    if (code.lang === 'vega-lite') {
       found.push(...chartUrls(code.value))
     }
 
-    if (code.lang === "component") {
+    if (code.lang === 'component') {
       found.push(...componentData(code.value))
     }
   }
@@ -163,18 +163,18 @@ export function referencesIn(text: string): string[] {
 function claimsOf(tree: Root): Claim[] {
   const found: Claim[] = []
   const visit = (node: Nodes) => {
-    if (!("children" in node)) {
+    if (!('children' in node)) {
       return
     }
 
     let open: { reference: string; figure: string } | undefined
 
     for (const child of node.children as Nodes[]) {
-      const opening = child.type === "html" ? claimOpening(child.value.trim()) : undefined
+      const opening = child.type === 'html' ? claimOpening(child.value.trim()) : undefined
 
       if (opening !== undefined) {
-        open = { reference: opening.trim(), figure: "" }
-      } else if (open && child.type === "html" && CLAIM_CLOSE.test(child.value.trim())) {
+        open = { reference: opening.trim(), figure: '' }
+      } else if (open && child.type === 'html' && CLAIM_CLOSE.test(child.value.trim())) {
         found.push({ reference: open.reference, figure: open.figure.trim() })
         open = undefined
       } else if (open) {
@@ -190,19 +190,19 @@ function claimsOf(tree: Root): Claim[] {
 }
 
 function plain(node: Nodes): string {
-  return "value" in node && node.type !== "html"
+  return 'value' in node && node.type !== 'html'
     ? node.value
-    : "children" in node
-      ? (node.children as Nodes[]).map(plain).join("")
-      : ""
+    : 'children' in node
+      ? (node.children as Nodes[]).map(plain).join('')
+      : ''
 }
 
 function codeIn(tree: Root): Code[] {
   const found: Code[] = []
   const visit = (node: Nodes) => {
-    if (node.type === "code") {
+    if (node.type === 'code') {
       found.push(node)
-    } else if ("children" in node) {
+    } else if ('children' in node) {
       node.children.forEach(visit)
     }
   }
@@ -238,13 +238,13 @@ function chartUrls(source: string): string[] {
 
   const found: string[] = []
   const visit = (node: unknown) => {
-    if (node === null || typeof node !== "object") {
+    if (node === null || typeof node !== 'object') {
       return
     }
 
     const url = (node as { data?: { url?: unknown } }).data?.url
 
-    if (typeof url === "string") {
+    if (typeof url === 'string') {
       found.push(url)
     }
 
@@ -256,7 +256,7 @@ function chartUrls(source: string): string[] {
 }
 
 export function withValuesAs(text: string, shown: string): string {
-  let out = ""
+  let out = ''
   let at = 0
 
   for (const match of valuesIn(text)) {
@@ -276,8 +276,8 @@ function valuesIn(text: string): RegExpMatchArray[] {
   const found: RegExpMatchArray[] = []
   let region: Region | undefined
 
-  for (let start = text.indexOf("{value:"); start >= 0; ) {
-    const close = text.indexOf("}", start + 7)
+  for (let start = text.indexOf('{value:'); start >= 0; ) {
+    const close = text.indexOf('}', start + 7)
 
     if (close < 0) {
       break
@@ -298,7 +298,7 @@ function valuesIn(text: string): RegExpMatchArray[] {
       )
     }
 
-    start = text.indexOf("{value:", reference === undefined ? start + 1 : close + 1)
+    start = text.indexOf('{value:', reference === undefined ? start + 1 : close + 1)
   }
 
   return found
@@ -315,21 +315,21 @@ interface Region {
 /** A paragraph that is only `{table: reference}`, as `/^\s*\{table:\s*([^}\n]+?)\s*\}\s*$/` reads it. */
 function tableIn(text: string): string | undefined {
   const opening = /^\s*\{table:/.exec(text)
-  const close = opening ? text.indexOf("}", opening[0].length) : -1
+  const close = opening ? text.indexOf('}', opening[0].length) : -1
 
-  if (!opening || close < 0 || text.slice(close + 1).trim() !== "") {
+  if (!opening || close < 0 || text.slice(close + 1).trim() !== '') {
     return undefined
   }
 
   const inner = text.slice(opening[0].length, close)
   const body = inner.trim()
 
-  if (body !== "") {
-    return body.includes("\n") ? undefined : body
+  if (body !== '') {
+    return body.includes('\n') ? undefined : body
   }
 
   for (let at = inner.length - 1; at >= 0; at--) {
-    if (inner[at] !== "\n") {
+    if (inner[at] !== '\n') {
       return inner[at]
     }
   }
@@ -340,7 +340,7 @@ function tableIn(text: string): string | undefined {
 function regionOf(text: string, close: number): Region {
   let first = close
 
-  while (first > 0 && text[first - 1] !== "}") {
+  while (first > 0 && text[first - 1] !== '}') {
     first--
   }
 
@@ -351,7 +351,7 @@ function regionOf(text: string, close: number): Region {
   let last = first
 
   for (let at = close - 1; at >= first; at--) {
-    breaks[at] = text[at] === "\n" ? at : breaks[at + 1]
+    breaks[at] = text[at] === '\n' ? at : breaks[at + 1]
     solid[at] = WHITE.test(text[at]) ? solid[at + 1] : at
 
     if (last === first && !WHITE.test(text[at])) {
@@ -364,7 +364,7 @@ function regionOf(text: string, close: number): Region {
     const after = bar + 1 < close && WHITE.test(text[bar + 1]) ? solid[bar + 1] : -1
     const formatted =
       WHITE.test(text[at]) &&
-      text[bar] === "|" &&
+      text[bar] === '|' &&
       after >= 0 &&
       (after >= last || breaks[after] >= last)
     ending[at] = solid[at] === close || formatted ? at : ending[at + 1]
@@ -398,7 +398,7 @@ function referenceAt(
 function claimOpening(text: string): string | undefined {
   const length = text.length
 
-  if (!/^<data(?![A-Za-z0-9_])/i.test(text) || text[length - 1] !== ">") {
+  if (!/^<data(?![A-Za-z0-9_])/i.test(text) || text[length - 1] !== '>') {
     return undefined
   }
 
@@ -415,7 +415,7 @@ function claimOpening(text: string): string | undefined {
   const tag = closes[5]
 
   for (let at = 5; at < tag; at++) {
-    if (!WHITE.test(text[at]) || text.slice(at + 1, at + 6).toLowerCase() !== "value") {
+    if (!WHITE.test(text[at]) || text.slice(at + 1, at + 6).toLowerCase() !== 'value') {
       continue
     }
 
@@ -425,7 +425,7 @@ function claimOpening(text: string): string | undefined {
       sign++
     }
 
-    if (text[sign] !== "=") {
+    if (text[sign] !== '=') {
       continue
     }
 

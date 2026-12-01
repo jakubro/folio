@@ -18,7 +18,7 @@ export class Reading {
   embedsOf: (block: HTMLElement) => Record<string, string> = () => ({})
   /** Where in a block, as fractions of its height, the change it is marked for lies. */
   changedSpan: (block: HTMLElement) => [number, number] | undefined = () => undefined
-  readonly #observer = new IntersectionObserver((entries) => this.#seen(entries))
+  readonly #observer = new IntersectionObserver(entries => this.#seen(entries))
   readonly #timers = new Map<HTMLElement, ReturnType<typeof setTimeout>>()
   readonly #watched = new Set<HTMLElement>()
   readonly #touching = new Set<HTMLElement>()
@@ -28,13 +28,13 @@ export class Reading {
   readonly #covered = new WeakMap<HTMLElement, { shows: string; spans: [number, number][] }>()
 
   constructor() {
-    for (const type of ["scroll", "resize"]) {
+    for (const type of ['scroll', 'resize']) {
       addEventListener(type, () => this.#schedule(), { passive: true })
     }
 
-    document.addEventListener("folio:folds", () => this.#schedule())
-    document.addEventListener("toggle", () => this.#schedule(), true)
-    document.addEventListener("visibilitychange", () => {
+    document.addEventListener('folio:folds', () => this.#schedule())
+    document.addEventListener('toggle', () => this.#schedule(), true)
+    document.addEventListener('visibilitychange', () => {
       for (const block of this.#onScreen) {
         this.#time(block)
       }
@@ -125,7 +125,7 @@ export class Reading {
     clearTimeout(this.#timers.get(block))
     this.#timers.delete(block)
 
-    if (document.visibilityState !== "visible" || this.#read.get(block) === this.#shows(block)) {
+    if (document.visibilityState !== 'visible' || this.#read.get(block) === this.#shows(block)) {
       return
     }
 

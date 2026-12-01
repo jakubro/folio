@@ -68,12 +68,12 @@ export const ICONS = {
   ),
 }
 
-export function button(icon: string, label: string, className = "icon-button"): HTMLButtonElement {
-  const element = document.createElement("button")
-  element.type = "button"
+export function button(icon: string, label: string, className = 'icon-button'): HTMLButtonElement {
+  const element = document.createElement('button')
+  element.type = 'button'
   element.className = className
   element.title = label
-  element.setAttribute("aria-label", label)
+  element.setAttribute('aria-label', label)
   element.innerHTML = icon
   return element
 }

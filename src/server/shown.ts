@@ -1,11 +1,11 @@
 /** What Folio's own pages last showed, kept beside the model so they open at once after a restart. */
 
-import fs from "node:fs"
-import path from "node:path"
-import type { Data } from "./data.ts"
-import { type HealthState, healthOf } from "./health.ts"
-import type { Log } from "./http.ts"
-import type { Model } from "./model.ts"
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Data } from './data.ts'
+import { type HealthState, healthOf } from './health.ts'
+import type { Log } from './http.ts'
+import type { Model } from './model.ts'
 import {
   attentionNeeds,
   changedNeeds,
@@ -14,11 +14,11 @@ import {
   needsFrom,
   problemNeeds,
   problemNeedsIn,
-} from "./needs.ts"
-import { storeFailed, storeWrote } from "./store.ts"
-import { type ChangedDocument, changesState } from "./versions.ts"
+} from './needs.ts'
+import { storeFailed, storeWrote } from './store.ts'
+import { type ChangedDocument, changesState } from './versions.ts'
 
-type Part = "problems" | "attention" | "changed" | "health" | "changes"
+type Part = 'problems' | 'attention' | 'changed' | 'health' | 'changes'
 
 interface Answered<T> {
   state: T | undefined
@@ -33,10 +33,10 @@ interface ChangesState {
 const WAIT_MS = 300
 const FORMAT = 1
 const SHOWNS = new WeakMap<Model, Shown>()
-const LATE = Symbol("late")
+const LATE = Symbol('late')
 
 export async function shownNeeds(model: Model, data: Data): Promise<NeedsState> {
-  const problems = shownOf(model).answer<NeedsPart>("problems", problemNeeds(model, data))
+  const problems = shownOf(model).answer<NeedsPart>('problems', problemNeeds(model, data))
   const { checking: _, ...needs } = await neededNow(model, data, problems)
   return needs
 }
@@ -48,7 +48,7 @@ export async function latestNeeds(
   at?: string,
 ): Promise<(NeedsState & { checking: boolean }) | undefined> {
   if (!model.ready) {
-    return (await shownOf(model).keeps(["problems", "attention", "changed"]))
+    return (await shownOf(model).keeps(['problems', 'attention', 'changed']))
       ? { ...(await shownNeeds(model, data)), ready: false, checking: true }
       : undefined
   }
@@ -57,16 +57,16 @@ export async function latestNeeds(
   const problems =
     at === undefined
       ? shownOf(model)
-          .answer<NeedsPart>("problems", problemNeeds(model, data))
-          .then(async (answered) =>
+          .answer<NeedsPart>('problems', problemNeeds(model, data))
+          .then(async answered =>
             answered.fresh || !health.checked
               ? answered
               : { state: await problemNeedsIn(model, health.checked), fresh: false },
           )
       : health
           .checkedAt(at)
-          .then((checked) => problemNeedsIn(model, checked))
-          .then((state) => ({ state, fresh: state !== undefined }))
+          .then(checked => problemNeedsIn(model, checked))
+          .then(state => ({ state, fresh: state !== undefined }))
 
   return neededNow(model, data, problems)
 }
@@ -80,8 +80,8 @@ async function neededNow(
   const [parts] = await Promise.all([
     Promise.all([
       problems,
-      shown.answer<NeedsPart>("attention", attentionNeeds(model, data)),
-      shown.answer<NeedsPart>("changed", changedNeeds(model, data)),
+      shown.answer<NeedsPart>('attention', attentionNeeds(model, data)),
+      shown.answer<NeedsPart>('changed', changedNeeds(model, data)),
     ]),
     // Health is worked out for the problems anyway; keeping it too lets health open at once.
     shownHealth(model, data),
@@ -95,7 +95,7 @@ async function neededNow(
 
 /** The folder's health as worked out now, or else as last kept; unready only with nothing kept. */
 export async function shownHealth(model: Model, data: Data): Promise<HealthState> {
-  return (await healthPart(model, data)).state ?? { ready: false, problems: [], version: "" }
+  return (await healthPart(model, data)).state ?? { ready: false, problems: [], version: '' }
 }
 
 /** As shownHealth, saying whether a check is still to come; unready while the folder is read. */
@@ -111,7 +111,7 @@ export async function latestHealth(
   }
 
   return {
-    ...(latest ?? { problems: [], version: "" }),
+    ...(latest ?? { problems: [], version: '' }),
     ready: model.ready && latest !== undefined,
     checking: !fresh,
   }
@@ -120,24 +120,24 @@ export async function latestHealth(
 /** The catch-up list as worked out now, or else as last kept; empty only with nothing kept. */
 export async function shownChanges(model: Model, data: Data): Promise<ChangesState> {
   const work = model.ready ? changesState(model.root, model, data) : Promise.resolve(undefined)
-  const { state } = await shownOf(model).answer<ChangesState>("changes", work)
+  const { state } = await shownOf(model).answer<ChangesState>('changes', work)
 
-  return state ?? { documents: [], version: "" }
+  return state ?? { documents: [], version: '' }
 }
 
 /** The catch-up list as last kept, never worked out afresh; undefined with none kept. */
 export async function keptChanges(model: Model): Promise<ChangesState | undefined> {
-  return (await shownOf(model).answer<ChangesState>("changes", Promise.resolve(undefined))).state
+  return (await shownOf(model).answer<ChangesState>('changes', Promise.resolve(undefined))).state
 }
 
 function healthPart(model: Model, data: Data): Promise<Answered<HealthState>> {
   const work = model.ready
     ? healthOf(model, data)
         .state()
-        .then((state) => (state.ready ? state : undefined))
+        .then(state => (state.ready ? state : undefined))
     : Promise.resolve(undefined)
 
-  return shownOf(model).answer<HealthState>("health", work)
+  return shownOf(model).answer<HealthState>('health', work)
 }
 
 /** The one record of a model, so every page and the update hub share what is kept. */
@@ -145,7 +145,7 @@ export function shownOf(model: Model): Shown {
   let shown = SHOWNS.get(model)
 
   if (!shown) {
-    shown = new Shown(path.join(model.store, "shown"), model.log)
+    shown = new Shown(path.join(model.store, 'shown'), model.log)
     SHOWNS.set(model, shown)
   }
 
@@ -176,7 +176,7 @@ class Shown {
   async keeps(parts: Part[]): Promise<boolean> {
     this.#loaded ??= this.#load()
     await this.#loaded
-    return parts.some((part) => this.#kept.has(part))
+    return parts.some(part => this.#kept.has(part))
   }
 
   /**
@@ -184,7 +184,7 @@ class Shown {
    * the work goes on. Work finding undefined cannot tell yet, and leaves what is kept alone.
    */
   async answer<T>(part: Part, work: Promise<T | undefined>): Promise<Answered<T>> {
-    const done = work.then((state) => {
+    const done = work.then(state => {
       if (state !== undefined) {
         this.#keep(part, state)
       }
@@ -196,7 +196,7 @@ class Shown {
     this.#loaded ??= this.#load()
     await this.#loaded
     let timer: NodeJS.Timeout | undefined
-    const late = new Promise<typeof LATE>((resolve) => {
+    const late = new Promise<typeof LATE>(resolve => {
       timer = setTimeout(() => resolve(LATE), WAIT_MS)
     })
     const first = await Promise.race([done, late]).finally(() => clearTimeout(timer))
@@ -207,6 +207,10 @@ class Shown {
   }
 
   #keep(part: Part, state: unknown): void {
+    if (this.#kept.get(part)?.state === state) {
+      return
+    }
+
     const text = JSON.stringify(state)
 
     if (this.#kept.get(part)?.text === text) {
@@ -228,19 +232,19 @@ class Shown {
         await fs.promises.rename(`${file}.tmp`, file)
       })
       .then(
-        () => storeWrote(this.#log, this.#dir, "shown"),
-        (error: unknown) => storeFailed(this.#log, this.#dir, "shown", error),
+        () => storeWrote(this.#log, this.#dir, 'shown'),
+        (error: unknown) => storeFailed(this.#log, this.#dir, 'shown', error),
       )
   }
 
   async #load(): Promise<void> {
-    const parts: Part[] = ["problems", "attention", "changed", "health", "changes"]
+    const parts: Part[] = ['problems', 'attention', 'changed', 'health', 'changes']
 
     await Promise.all(
-      parts.map(async (part) => {
+      parts.map(async part => {
         const stored = await fs.promises
-          .readFile(path.join(this.#dir, `${part}.json`), "utf8")
-          .then((text) => JSON.parse(text) as { format: number; state: unknown })
+          .readFile(path.join(this.#dir, `${part}.json`), 'utf8')
+          .then(text => JSON.parse(text) as { format: number; state: unknown })
           .catch(() => undefined)
 
         if (stored?.format === FORMAT && !this.#kept.has(part)) {
