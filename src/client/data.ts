@@ -303,6 +303,7 @@ function views(
   let current = first
   let comparing: { by: string; shows: boolean } | undefined
   let restored: (() => void) | undefined
+
   const remember = () => {
     for (const [label, view] of shown) {
       if (label === 'Tree') {
@@ -312,8 +313,10 @@ function views(
       }
     }
   }
+
   const switcher = document.createElement('p')
   let counts: (() => void) | undefined
+
   const choiceOf = (label: View) => {
     const choice = document.createElement('button')
     choice.type = 'button'
@@ -326,7 +329,9 @@ function views(
     })
     return choice
   }
+
   const choices = (Object.keys(draw) as Drawn[]).map(choiceOf)
+
   const drawOnce = (label: Drawn) => {
     if (!shown.has(label)) {
       const view = partial && label !== 'Tree' ? held(draw[label](memory)) : draw[label](memory)
@@ -334,6 +339,7 @@ function views(
       shown.set(label, view)
     }
   }
+
   let choose = (label: View) => {
     current = label
 
@@ -349,6 +355,7 @@ function views(
       choice.setAttribute('aria-pressed', String(choice.textContent === label))
     }
   }
+
   const held = (view: HTMLElement) => {
     const part = document.createElement('div')
     part.append(
@@ -369,6 +376,7 @@ function views(
       const view = shown.get('Table')
       return view && (view.tagName === 'TABLE' ? view : view.querySelector('table'))
     }
+
     const panel = new FieldsPanel(found.names, counted.counting.query)
     const keyed = found.keyed
     const pick = (next: Picked | undefined) =>
@@ -377,11 +385,13 @@ function views(
       )
     let profiles: Map<string, Profile> | undefined
     let failed: string | undefined
+
     const hide = (rows: Iterable<HTMLTableRowElement>) => {
       if (counted.picked && profiles) {
         hideEmpty(rows, found.names, keyed, profiles)
       }
     }
+
     const recount = () => {
       const shownTable = table() as HTMLTableElement | null | undefined
 
@@ -402,6 +412,7 @@ function views(
     }
 
     panel.onPick = pick
+
     panel.onSort = (field, descending, adding) => {
       if (!shown.has('Table')) {
         choose('Table')
@@ -416,6 +427,7 @@ function views(
         }),
       )
     }
+
     panelOf(counted.article, panel.element)
     const statistics = statisticsSwitch(counted.article)
     const compare = counted.counting.compare
@@ -503,6 +515,7 @@ function views(
     }
 
     const drawn = choose
+
     choose = (label: View) => {
       drawn(label)
 
@@ -553,6 +566,7 @@ function views(
 
   const bar = paragraph('', 'data-info data-more-rows')
   const more = document.createElement('button')
+
   const told = () => {
     const loaded = pager.found.entries.length
     bar.hidden = loaded >= pager.total
@@ -568,6 +582,7 @@ function views(
       more.disabled = false
     })
   })
+
   // A served table is never drawn again: the asker gets rows through its view, more via extend().
   // Another takes them when it asks for the same rows, and otherwise asks again once shown.
   pager.onChange = added => {
@@ -614,6 +629,7 @@ function views(
     counts?.()
     told()
   }
+
   told()
   return [switcher, ...shown.values(), bar]
 }
@@ -976,6 +992,7 @@ function databaseTables(urlPath: string, tables: DataTable[]): HTMLElement[] {
       'data-info',
     )
     info.append(open)
+
     if (found.error) {
       return [heading('h2', found.name), paragraph(found.error, 'data-error')]
     }
@@ -1106,6 +1123,7 @@ function tree(
     if (depth === 1 && key !== undefined) {
       leaf.dataset.key = key
     }
+
     return leaf
   }
 
@@ -1120,6 +1138,7 @@ function tree(
   // A list of a hundred thousand items is neither built at once nor spread into one call, overflowing the stack.
   let drawn = 0
   const more = document.createElement('button')
+
   const fill = () => {
     if (found && found.total > 1) {
       branch.append(...records(found))
@@ -1183,6 +1202,7 @@ function records(found: Collection): HTMLElement[] {
           all.map(([, row]) => row),
         )
       : undefined
+
   const draw = (count: number) => {
     const shown = { ...found, entries: all.slice(0, count) }
     const view = mixed(shown) ? recordList(shown) : collectionTable(shown)
@@ -1193,6 +1213,7 @@ function records(found: Collection): HTMLElement[] {
 
     return view
   }
+
   let count = found.entries.length
   let view = draw(count)
 
@@ -1202,6 +1223,7 @@ function records(found: Collection): HTMLElement[] {
 
   const bar = paragraph('', 'data-info data-more-rows')
   const button = document.createElement('button')
+
   const told = () => {
     bar.hidden = count >= found.total
     bar.replaceChildren(

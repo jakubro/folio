@@ -46,6 +46,7 @@ test("the same tree as remark-gfm for GitHub's own autolink and footnote example
 
 test('the same tree as remark-gfm for thousands of texts made of the characters autolinks and footnotes turn on', () => {
   let seed = 20261028
+
   const random = () => {
     seed = (seed + 0x6d2b79f5) | 0
     let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed)
@@ -62,12 +63,14 @@ test('the same tree as remark-gfm for thousands of texts made of the characters 
 
 test('the same tree as remark-gfm for thousands of texts of emphasis, strikethrough, links and footnotes', () => {
   let seed = 20261029
+
   const random = () => {
     seed = (seed + 0x6d2b79f5) | 0
     let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed)
     mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
     return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296
   }
+
   const tokens = [
     ...'*_~*_~ab. ,!()[]^`\\\n',
     ...['**', '__', '~~', '***', '___', '~~~', '*a*', '_a_', '~~a~~', '](u)', '![', '[^a]'],

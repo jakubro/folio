@@ -276,11 +276,14 @@ function ownDevice(file: string, mounts: Map<string, string>): string | undefine
 function deviceOf(pid: string, info: string, mounts: Map<string, string>): string | undefined {
   const mount = /^mnt_id:\s*(\d+)/m.exec(info)?.[1]
 
-  if (!mounts.has(pid)) {
-    mounts.set(pid, fs.readFileSync(`/proc/${pid}/mountinfo`, 'utf8'))
+  let mountinfo = mounts.get(pid)
+
+  if (mountinfo === undefined) {
+    mountinfo = fs.readFileSync(`/proc/${pid}/mountinfo`, 'utf8')
+    mounts.set(pid, mountinfo)
   }
 
-  return (mounts.get(pid) as string)
+  return mountinfo
     .split('\n')
     .find(line => line.startsWith(`${mount} `))
     ?.split(' ')[2]

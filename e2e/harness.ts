@@ -255,7 +255,13 @@ export async function keepFrame(page: Page): Promise<void> {
     ;(window as { kept?: boolean }).kept = true
 
     for (const selector of ['.bar', '.tree', '.outline']) {
-      ;(document.querySelector(selector) as HTMLElement).dataset.kept = ''
+      const element = document.querySelector<HTMLElement>(selector)
+
+      if (!element) {
+        throw new Error(`${selector} is missing`)
+      }
+
+      element.dataset.kept = ''
     }
   })
 }
@@ -265,7 +271,7 @@ export async function frameOf(page: Page) {
     kept:
       (window as { kept?: boolean }).kept === true &&
       ['.bar', '.tree', '.outline'].every(
-        selector => (document.querySelector(selector) as HTMLElement).dataset.kept === '',
+        selector => document.querySelector<HTMLElement>(selector)?.dataset.kept === '',
       ),
     url: location.href,
     title: document.title,
@@ -301,13 +307,19 @@ export async function rewriteInPlace(file: string, text: string, holdMs: number)
 
 export async function mark(page: Page): Promise<void> {
   await page.evaluate(() => {
-    ;(document.querySelector('.markdown-body') as HTMLElement).dataset.mark = ''
+    const body = document.querySelector<HTMLElement>('.markdown-body')
+
+    if (!body) {
+      throw new Error('.markdown-body is missing')
+    }
+
+    body.dataset.mark = ''
   })
 }
 
 export async function marked(page: Page): Promise<boolean> {
   return page.evaluate(
-    () => (document.querySelector('.markdown-body') as HTMLElement).dataset.mark === '',
+    () => document.querySelector<HTMLElement>('.markdown-body')?.dataset.mark === '',
   )
 }
 

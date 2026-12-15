@@ -47,6 +47,7 @@ test('outlived documents: unchanged for a year, never read, linked from nowhere,
   )
 
   const listed = async () => (await staleOf(model, data)).documents.map(({ path: at }) => at).sort()
+
   const until = async (test: () => Promise<boolean>) => {
     for (let tries = 0; !(await test()); tries++) {
       assert.ok(tries < 200, 'timed out')
@@ -132,6 +133,7 @@ test('the times worked out are kept in the store, so a model started again lists
   const engine = new Data(root, store)
   let asked = 0
   await again.start()
+
   ;(again.history as unknown as { versions: () => Promise<[]> }).versions = async () => {
     asked++
     return []

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { messageOf } from '../checks.ts'
 import { PATHS, type RESOURCES } from './api.ts'
 import { DEFAULT_PORT } from './args.ts'
 import { addressOf, ask } from './check.ts'
@@ -238,7 +239,7 @@ const TOOLS: Tool[] = [
           type: 'string',
           minLength: 1,
           description:
-            "One SELECT. A data file is a table named by its path in single quotes, relative to folder, from the served folder after a slash, or absolute under the served folder: 'data/daily.csv', 'archive.sqlite#readings', or 'queries/q.sql' for a query file's result; * and ** patterns read many files at once. Documents are folio.documents(path, filename: the name without its folder, title: the one h1 outside <details>, kind), folio.headings(path, line, level, text, anchor), folio.links(path, line, url, target, fragment, context), folio.tasks(path, line, done, text), folio.frontmatter(path, key, value), folio.tables(path, line, row, header, cells), and kind.<name>(path and a column per field the kind declares)",
+            "One SELECT. A data file is a table named by its path in single quotes, relative to folder, from the served folder after a slash, or absolute under the served folder: 'data/daily.csv', 'archive.sqlite#readings', or 'queries/q.sql' for a query file's result; * and ** patterns read many files at once. Documents are folio.documents(path, filename: the name without its folder, title: the one h1 outside <details>; null with no h1, an empty one or several, kind), folio.headings(path, line, level, text, anchor), folio.links(path, line, url, target, fragment, context), folio.tasks(path, line, done, text), folio.frontmatter(path, key, value), folio.tables(path, line, row, header, cells), and kind.<name>(path and a column per field the kind declares)",
         },
         folder: {
           type: 'string',
@@ -264,7 +265,7 @@ const TOOLS: Tool[] = [
     name: 'folio_embed',
     title: 'Resolve a reference a document writes',
     description:
-      "Resolve one data reference as a document writes it in {table: ...}, {value: ...}, a figure or a chart, from that document's folder, and return what it shows there. Use it to check a reference before writing it into a document, or to read the value a page shows; for a question of your own over the data use folio_query. Answers {version, grid: {columns, rows, total, partial} for a table, value: for a reference naming one value, error: why the reference resolves to nothing, waiting: why it shows nothing yet - Folio still reads the folder, for a reference reading the documents as tables, so ask again shortly}. A list cut to fit one answer adds omitted, how many entries each list left out, and narrow, how to ask for less.",
+      "Resolve one data reference as a document writes it in {table: ...}, {value: ...}, a figure or a chart, from that document's folder, and return what it shows there. Use it to check a reference before writing it into a document, or to read the value a page shows; for a question of your own over the data use folio_query. A component fence's query reads the fence's options through {option} in a quoted file name, so a reference a fence writes shows what the fence shows only with block: take the block's id from folio_document. Answers {version, grid: {columns, rows, total, partial} for a table, value: for a reference naming one value, error: why the reference resolves to nothing, waiting: why it shows nothing yet - Folio still reads the folder, for a reference reading the documents as tables, so ask again shortly}. A list cut to fit one answer adds omitted, how many entries each list left out, and narrow, how to ask for less.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -279,6 +280,17 @@ const TOOLS: Tool[] = [
           minLength: 1,
           description:
             'The reference as written: a data file relative to the document (data/daily.csv) or absolute under the served folder, a part of it after # (data/daily.csv#0.rain_mm, archive.sqlite#readings), a .sql file, or #name for a query fenced in the document (#totals, #totals#0.rain_mm)',
+        },
+        block: {
+          type: 'string',
+          minLength: 1,
+          description:
+            "The id of the block holding the component fence that writes the reference, 8 hex characters, as folio_document lists it; the answer is read with that fence's options. An id whose block does not name the reference is an error; omit for a reference no component fence writes",
+        },
+        source: {
+          type: 'string',
+          description:
+            "The file the block's text comes from when an include brings it onto the page, as folio_document's page names it; omit for the page's own blocks",
         },
       },
       required: ['path', 'reference'],
@@ -299,7 +311,7 @@ const TOOLS: Tool[] = [
     name: 'folio_kinds',
     title: 'Read the declared kinds and rules',
     description:
-      "Read what the FOLIO.md declarations applying at a path declare: the kinds of documents with the fields each carries, the rules - queries whose every row is a violation - and the health entries, layered from the served folder down as Folio applies them. Use it before writing a document of a kind, to learn its fields and the rules it must keep; for one document's own kind and field values use folio_document, and for the rules broken now folio_health. Answers {declarations: [FOLIO.md paths, outermost first], kinds: [{name, declaredIn, where, fields: {name: {from, type, of, key, pattern, to, by, empty}}}], rules: [{name, declaredIn, query, message, severity, line and block: where it is declared}], health: [{declaredIn, where, skip, error}]}, every list empty where nothing is declared; while Folio still reads the folder it is refused saying so - ask again shortly. where lists path patterns as the FOLIO.md writes them, relative to declaredIn's folder: ** crosses folders, * and ? stay in one, so *.md names only that folder's own files. Each field gives its options as declared or their defaults, pattern and to only when declared: from - frontmatter, label, section, folder, name or title, the text of the document's one h1; type and of, what a list holds; key, the frontmatter key, label or heading it is read from; pattern, the regular expression matched against the file name, as written; to and by, the kind and field a link names by id; empty, the texts written for no value. A list cut to fit one answer adds omitted, how many entries each list left out, and narrow, how to ask for less.",
+      "Read what the FOLIO.md declarations applying at a path declare: the kinds of documents with the fields each carries, the rules - queries whose every row is a violation - and the health entries, layered from the served folder down as Folio applies them. Use it before writing a document of a kind, to learn its fields and the rules it must keep; for one document's own kind and field values use folio_document, and for the rules broken now folio_health. Answers {declarations: [FOLIO.md paths, outermost first], kinds: [{name, declaredIn, where, fields: {name: {from, type, of, key, pattern, to, by, empty}}}], rules: [{name, declaredIn, query, message, severity, line and block: where it is declared}], health: [{declaredIn, where, skip, error}]}, every list empty where nothing is declared; while Folio still reads the folder it is refused saying so - ask again shortly. where lists path patterns as the FOLIO.md writes them, relative to declaredIn's folder: ** crosses folders, * and ? stay in one, so *.md names only that folder's own files. Each field gives its options as declared or their defaults, pattern and to only when declared: from - frontmatter, label, section, folder, name or title, the text of the document's one h1 outside <details>, nothing with no h1, an empty one or several; type and of, what a list holds; key, the frontmatter key, label or heading it is read from; pattern, the regular expression matched against the file name, as written; to and by, the kind and field a link names by id; empty, the texts written for no value. A list cut to fit one answer adds omitted, how many entries each list left out, and narrow, how to ask for less.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -611,6 +623,7 @@ export async function mcp(given: Reach | undefined, version: string, log: Log): 
   let rooting = Promise.resolve()
   let said: string | undefined
   let watching = Promise.resolve()
+
   const locate = (): Located => {
     if (given) {
       return { reach: given }
@@ -628,6 +641,7 @@ export async function mcp(given: Reach | undefined, version: string, log: Log): 
 
     return { reach: { port: DEFAULT_PORT }, unserved: folders }
   }
+
   const look = async () => {
     const located = locate()
     session.located = located
@@ -652,6 +666,7 @@ export async function mcp(given: Reach | undefined, version: string, log: Log): 
       session.served = now
     }
   }
+
   const askRoots = () => {
     if (given || !listsRoots) {
       return
@@ -664,6 +679,7 @@ export async function mcp(given: Reach | undefined, version: string, log: Log): 
     })
     process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'roots/list' })}\n`)
   }
+
   const session: Session = {
     version,
     given: given !== undefined,
@@ -696,7 +712,7 @@ export async function mcp(given: Reach | undefined, version: string, log: Log): 
       return watching
     },
     failed: (what, error) => {
-      log(`${what} failed: ${(error as Error).message}`)
+      log(`${what} failed: ${messageOf(error)}`)
       return { code: -32603, message: UNANSWERED }
     },
   }
@@ -949,7 +965,7 @@ async function call(
       ? `${capitalized(unserved(folders))}, and none answers`
       : 'No Folio answers'
     return failed(
-      `${none} ${addressOf(reach)} (${(error as Error).message}). These tools read a Folio serving the folder, and the user starts one: ask them to run \`folio FOLDER\`, or, ${rematch}; then call again. Start no process yourself.`,
+      `${none} ${addressOf(reach)} (${messageOf(error)}). These tools read a Folio serving the folder, and the user starts one: ask them to run \`folio FOLDER\`, or, ${rematch}; then call again. Start no process yourself.`,
     )
   }
 }
@@ -986,6 +1002,7 @@ function fitted(body: string, { lists, narrow }: Tool): string {
 
     return JSON.stringify({ ...answer, omitted, narrow })
   }
+
   let [low, high] = [0, Math.max(...found.map(({ list }) => list.length))]
 
   while (low < high) {

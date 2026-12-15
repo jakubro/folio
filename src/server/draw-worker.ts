@@ -1,6 +1,7 @@
 /** The drawing check's worker thread: tells whether a diagram or a chart would draw, away from requests. */
 
 import { parentPort } from 'node:worker_threads'
+import { messageOf } from '../checks.ts'
 
 interface Request {
   id: number
@@ -84,6 +85,7 @@ async function load(): Promise<{ mermaid: Mermaid; laidOut: Set<string> }> {
   const window = new Window()
   const scope = globalThis as unknown as Record<string, unknown>
   const page = window as unknown as Record<string, unknown>
+
   const box = function (this: Element) {
     return { x: 0, y: 0, width: (this.textContent ?? '').length * GLYPH_PX, height: LINE_PX }
   }
@@ -93,6 +95,7 @@ async function load(): Promise<{ mermaid: Mermaid; laidOut: Set<string> }> {
 
     if (prototype) {
       prototype.getBBox = box
+
       prototype.getComputedTextLength = function (this: Element) {
         return (this.textContent ?? '').length * GLYPH_PX
       }
@@ -140,7 +143,7 @@ async function load(): Promise<{ mermaid: Mermaid; laidOut: Set<string> }> {
  * fault and what was expected are kept, the quoted source and the caret are not.
  */
 function reason(error: unknown): string {
-  const lines = String((error as Error)?.message ?? error)
+  const lines = messageOf(error)
     .split('\n')
     .map(line => line.trim())
     .filter(Boolean)

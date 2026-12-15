@@ -1,5 +1,6 @@
 /** The page: lays out toolbar, tree, content and outline, then renders the file or folder this address names. */
 
+import { must } from '../checks.ts'
 import type { DataPage } from '../server/data.ts'
 import type { HealthState, Problem } from '../server/health.ts'
 import { Backlinks } from './backlinks.ts'
@@ -231,6 +232,7 @@ tables.onChange = typed => {
   writeViews(typed)
   marks.place()
 }
+
 tables.marked = row => marks.marksRow(row)
 marks.writtenRows = table => tables.viewed(table)?.written
 document.addEventListener('folio:digested', event => {
@@ -248,6 +250,7 @@ reading.held = block => marks.holding(block) || waitingIn(marks.subjectOf(block)
 reading.hidden = block => foldedUnder(block) !== undefined
 reading.embedsOf = block => embedVersions(marks.subjectOf(block) ?? block)
 reading.changedSpan = block => marks.changedSpan(block)
+
 reading.onRead = blocks => {
   const removed = blocks.filter(block => block.version === 'removed')
   const read = blocks
@@ -324,10 +327,12 @@ for (const direction of ['previous', 'next'] as Step[]) {
 
 handOffOnLinks()
 showPrefs()
+
 tree.onChange = () => {
   tree.mark(changedPaths())
   void live.resubscribe()
 }
+
 void tree.load((history.state as { tree?: number } | null)?.tree)
 void showChanges()
 void showProblems()
@@ -358,15 +363,17 @@ for (const type of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
     { passive: true },
   )
 }
+
 addEventListener('pointerdown', event => {
-  scroller = sidewaysScroller(event.target as Element)
+  scroller = event.target instanceof Element ? sidewaysScroller(event.target) : undefined
 })
 addEventListener('keydown', event => {
   const direction = STEP_KEYS[event.key]
   const panel = PANEL_KEYS[event.key]
   const modified = event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
   const altOnly = event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
-  const inComponent = Boolean((event.target as Element | null)?.closest?.('folio-component'))
+  const inComponent =
+    event.target instanceof Element && event.target.closest('folio-component') !== null
 
   // Alt+arrows are the browser's back and forward, taken over so they never leave the page.
   if (panel && altOnly && !event.defaultPrevented) {
@@ -389,7 +396,7 @@ addEventListener('keydown', event => {
 })
 addEventListener('popstate', returned)
 document.addEventListener('folio:embedded', event => {
-  if (article.contains(event.target as Node)) {
+  if (event.target instanceof Node && article.contains(event.target)) {
     tables.attach(article, urlPath)
     provenance.flag(article)
     clearTimeout(embedded)
@@ -417,16 +424,22 @@ document.addEventListener('folio:sort', event => {
   const { column, descending, adding } = (
     event as CustomEvent<{ column: string; descending: boolean; adding: boolean }>
   ).detail
-  tables.sort(event.target as HTMLTableElement, column, descending, adding)
+
+  if (event.target instanceof HTMLTableElement) {
+    tables.sort(event.target, column, descending, adding)
+  }
 })
 document.addEventListener('folio:tables', event => {
-  if (article.contains(event.target as Node)) {
+  if (event.target instanceof Node && article.contains(event.target)) {
     tables.attach(article, urlPath)
   }
 })
 document.addEventListener('click', follow)
 main.addEventListener('pointerover', event => {
-  const block = (event.target as Element).closest<HTMLElement>('.markdown-body [data-folio-id]')
+  const block =
+    event.target instanceof Element
+      ? event.target.closest<HTMLElement>('.markdown-body [data-folio-id]')
+      : null
 
   if (block !== pointed) {
     pointed = block
@@ -439,6 +452,7 @@ main.addEventListener('pointerleave', () => {
 })
 document.addEventListener('visibilitychange', lookSoon)
 sharing.toggle = paused => live.tell({ type: 'share', paused })
+
 live.onSharing = paused => {
   sharing.paused = paused
   told = ''
@@ -452,6 +466,7 @@ live.onSharing = paused => {
     })
   }
 }
+
 live.start()
 showLive()
 
@@ -498,7 +513,7 @@ async function showChanges(): Promise<void> {
 }
 
 async function showProblems(): Promise<void> {
-  const response = await fetch('/?health-data')
+  const response = await fetch('/?health-data', { priority: 'low' })
   markProblems(response.ok ? await response.json() : undefined)
 }
 
@@ -585,7 +600,7 @@ async function refreshMarks(told?: string | null): Promise<void> {
     return
   }
 
-  const response = await fetch(`${href(shown)}?read`)
+  const response = await fetch(`${href(shown)}?read`, { priority: 'low' })
   const read: Marked | undefined = response.ok
     ? { ...(await response.json()), revision: revisionOf(response) }
     : undefined
@@ -621,7 +636,7 @@ function showPrefs(): void {
 }
 
 function onControl(event: Event): boolean {
-  return (event.target as Element).closest('button, a') !== null
+  return event.target instanceof Element && event.target.closest('button, a') !== null
 }
 
 function showLive(): void {
@@ -901,7 +916,7 @@ function keepOpen(current: Node[], next: Node[], kept: Map<Node, Node>): void {
   for (const [at, fresh] of next.entries()) {
     // Drawn before its file was parsed, a block has no id yet, so it pairs by its last kept neighbour.
     const above = next.slice(0, at).findLast(node => kept.has(node))
-    const from = above ? current.indexOf(kept.get(above) as Node) + 1 : 0
+    const from = above ? current.indexOf(must(kept.get(above), 'the kept block')) + 1 : 0
     const old = kept.has(fresh)
       ? undefined
       : (replaced.find(node => sameBlock(node, fresh)) ??
@@ -951,6 +966,7 @@ async function swap(next: HTMLElement, position: () => void): Promise<void> {
   } else {
     announce(urlPath, 'load', before, blocksIn(article))
   }
+
   const versions = await imageVersions(article, images)
 
   if (article === next) {
@@ -962,7 +978,8 @@ async function swap(next: HTMLElement, position: () => void): Promise<void> {
 
 /** Plain clicks to another page or folder, or on a heading's mark, are Folio's; the rest stay the browser's. */
 function follow(event: MouseEvent): void {
-  const link = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+  const closest = event.target instanceof Element ? event.target.closest('a[href]') : null
+  const link = closest instanceof HTMLAnchorElement ? closest : null
   const url = link && URL.canParse(link.href) && new URL(link.href)
   const plain =
     event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
@@ -1301,6 +1318,7 @@ function queueStep(direction: Step): void {
       await go(new URL(href(target), location.href), 'push')
     }
   }
+
   stepping = stepping.then(work, work)
 }
 

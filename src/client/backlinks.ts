@@ -32,7 +32,7 @@ export class Backlinks {
   /** Refetch the links into a page, a refusal keeping `told`; false if another page was shown. */
   async refresh(urlPath: string, told: string | null): Promise<boolean> {
     this.#shown = urlPath
-    const response = await fetch(`${href(urlPath)}?links`)
+    const response = await fetch(`${href(urlPath)}?links`, { priority: 'low' })
     const state: LinksState | undefined = response.ok
       ? { ...(await response.json()), revision: revisionOf(response) }
       : undefined

@@ -7,7 +7,9 @@ set -euo pipefail
 # A python shim changes the environment, so bash saves its own first and python restores it.
 if [[ -z ${RUN_CAPPED_REAPER:-} ]]; then
   saved=$(mktemp)
-  cat /proc/$$/environ >"$saved"
+  exec 3</proc/self/environ
+  cat <&3 >"$saved"
+  exec 3<&-
   RUN_CAPPED_REAPER=$saved exec python3 -I -c '
 import ctypes, os, signal, sys
 saved = os.environ["RUN_CAPPED_REAPER"]
@@ -34,7 +36,19 @@ shift 3
 
 POLL_SECONDS=0.5
 
-OWN_GROUP=$(ps -o pgid= -p $$ | tr -d ' ')
+# Rootless podman keeps one pause process for the life of its user namespace and records it here.
+# Killing it leaves a pid file naming a dead process, and every later podman call fails.
+PAUSE_PID_FILE=${XDG_RUNTIME_DIR:-/run/user/${_CONTAINERS_ROOTLESS_UID:-$UID}}/libpod/tmp/pause.pid
+
+# /proc may be an outer pid namespace's, as in a nested container: there $$ names another process, and ps cannot read it.
+# So the monitor reads its own entry through /proc/self, and every pid from /proc comes with its pid in this namespace.
+read -r SELF_STAT </proc/self/stat
+SELF_PID=${SELF_STAT%% *}
+read -r _ _ OWN_GROUP _ <<<"${SELF_STAT##*) }"
+
+while read -r key pids; do
+  [[ $key == NSpid: ]] && NS_DEPTH=$(wc -w <<<"$pids")
+done </proc/self/status
 
 # The backstops hold if this monitor dies: timeout keeps its own clock a minute past the time cap.
 # The kernel enforces the address-space limit on every process the command starts.
@@ -83,7 +97,7 @@ stop() {
   local code=$1 reason=$2 pids=$3
 
   echo "run-capped: $reason, killing:" >&2
-  ps -o pid=,rss=,args= -p "${pids// /,}" --sort=-rss | head -5 | cut -c1-160 >&2 || true
+  describe "$pids" >&2 || true
   halt
   exit "$code"
 }
@@ -92,12 +106,13 @@ stop() {
 halt() {
   local -A frozen=()
   local -a fresh
-  local pid
+  local pid token
 
   while :; do
     fresh=()
 
-    for pid in $(tree); do
+    for token in $(tree); do
+      pid=${token%%:*}
       [[ -v frozen[$pid] ]] || fresh+=("$pid")
     done
 
@@ -116,48 +131,91 @@ halt() {
   wait 2>/dev/null || true
 }
 
-# Every live descendant of this monitor outside its own process group, which holds only its helpers.
+# Every live descendant of this monitor outside its own process group, which holds only its helpers, as own:proc pairs:
+# the pid in this namespace, which kill takes, and the pid in /proc, which names its files there.
 # The monitor is a child subreaper, so orphans and setsid escapees stay in the walk.
 tree() {
-  ps -eo pid=,ppid=,pgid=,stat= | awk -v root="$$" -v own="$OWN_GROUP" '
-    { parent[$1] = $2; group[$1] = $3; state[$1] = $4 }
+  local spare=
+
+  { read -r spare <"$PAUSE_PID_FILE"; } 2>/dev/null || true
+
+  # awk reads /proc only through its input: mawk aborts on a file whose process exits while it is read
+  {
+    cat /proc/[0-9]*/stat 2>/dev/null || true
+    grep -H '^NSpid:' /proc/[0-9]*/status 2>/dev/null || true
+  } | awk -v root="$SELF_PID" -v own="$OWN_GROUP" -v depth="$NS_DEPTH" -v spare="$spare" '
+    /^\/proc\// {
+      split($0, path, "/")
+      split($0, parts, "[ \t]+")
+      ns[path[3]] = parts[depth + 1]
+      next
+    }
+    {
+      rest = $0
+      sub(/^.*\) /, "", rest)
+      split(rest, field, " ")
+      parent[$1] = field[2]; group[$1] = field[3]; state[$1] = field[1]
+    }
     END {
       found[root] = 1; grew = 1
       while (grew) {
         grew = 0
         for (p in parent) if (!(p in found) && (parent[p] in found)) { found[p] = 1; grew = 1 }
       }
-      for (p in found) if (p != root && group[p] != own && state[p] !~ /^Z/) out = out (out == "" ? "" : " ") p
+      for (p in found) {
+        if (p == root || group[p] == own || state[p] ~ /^Z/) continue
+        mine = ns[p]
+        if (mine != "" && mine != spare) out = out (out == "" ? "" : " ") mine ":" p
+      }
       print out
     }'
+}
+
+describe() {
+  local token proc key value rss args
+
+  for token in $1; do
+    proc=${token##*:}
+    rss=0
+
+    while read -r key value _; do
+      [[ $key == VmRSS: ]] && rss=$value
+    done 2>/dev/null <"/proc/$proc/status" || true
+
+    args=$(tr '\0' ' ' 2>/dev/null <"/proc/$proc/cmdline") || true
+    echo "${token%%:*} $rss $args"
+  done | sort -k2 -rn | head -5 | cut -c1-160
 }
 
 # PSS counts a page shared between processes once, where summing RSS counts it once per process.
 # A process whose smaps_rollup this user cannot read, another user's or a non-dumpable one, counts by its RSS.
 pss_kb() {
-  local pid pids files=()
+  local token proc key value kb total=0
 
-  read -ra pids <<<"$1"
+  for token in $1; do
+    proc=${token##*:}
+    kb=
 
-  for pid in "${pids[@]}"; do
-    files+=("/proc/$pid/smaps_rollup")
+    while read -r key value _; do
+      if [[ $key == Pss: ]]; then
+        kb=$value
+        break
+      fi
+    done 2>/dev/null <"/proc/$proc/smaps_rollup" || true
+
+    if [[ -z $kb ]]; then
+      while read -r key value _; do
+        if [[ $key == VmRSS: ]]; then
+          kb=$value
+          break
+        fi
+      done 2>/dev/null <"/proc/$proc/status" || true
+    fi
+
+    total=$((total + ${kb:-0}))
   done
 
-  ((${#files[@]})) || {
-    echo 0
-    return
-  }
-  {
-    grep -H '^Pss:' "${files[@]}" 2>/dev/null || true
-    ps -o pid=,rss= -p "${1// /,}" 2>/dev/null | sed 's/^ */rss /' || true
-  } | awk '
-    /^rss / { rss[$2] = $3; next }
-    { split($1, parts, "/"); pss[parts[3]] = $2 }
-    END {
-      for (p in pss) total += pss[p]
-      for (p in rss) if (!(p in pss)) total += rss[p]
-      print total + 0
-    }'
+  echo "$total"
 }
 
 main

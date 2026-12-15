@@ -400,6 +400,7 @@ test("a block's version moves with what its reader sees - a nested list item, th
     assert.equal(list('- pumps run\n  at night'), list('- pumps run at night'))
     assert.notEqual(list('- pumps\n- valves'), list('- pumps\n- gates'))
   }
+
   for (const [text, kind] of [
     ['```\nif a:\n  b\n```', 'code'],
     ['Valves close\nwhen full.', 'paragraph'],

@@ -5,6 +5,7 @@
  */
 
 import type { ElementContent, Element as HastElement, Nodes as HastNodes, Text } from 'hast'
+import { messageOf } from '../checks.ts'
 import type { Embedded } from '../server/data.ts'
 import { singleValue, type Verdict, verdict } from './claims.ts'
 import type { Script } from './components.ts'
@@ -406,7 +407,7 @@ async function drawing(
       try {
         checked = verdict(element.dataset.figure ?? '', value)
       } catch (error) {
-        unchecked(element, (error as Error).message)
+        unchecked(element, messageOf(error))
         return
       }
 
@@ -466,7 +467,7 @@ async function drawing(
       element.removeAttribute('title')
     })
   } catch (error) {
-    const reason = (error as Error).message
+    const reason = messageOf(error)
 
     if (error instanceof Waiting) {
       steady(element, () => waiting(element, kind, reason))
@@ -528,6 +529,7 @@ function waiting(element: HTMLElement, kind: string | undefined, reason: string)
 
   element.classList.remove('embed-missing', 'drawn', 'showing-source', 'claim-contradicted')
   element.removeAttribute('title')
+
   for (const old of element.querySelectorAll(
     ':scope > :is(.embed-waiting, .query-result, .chart, .chart-reason, .component-reason, .data-info, .drawn-toolbar, .claim-live, folio-component)',
   )) {

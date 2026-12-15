@@ -49,6 +49,7 @@ test("Heading, long page, Block, long page, GitHub's form, Reload: a page drawn 
   })
   const block = paragraphs[150]
   const gaps: [string, number][] = []
+
   const opened = async (hash: string) => {
     const page = await context.newPage()
 
@@ -614,6 +615,7 @@ test('Never shown, Back to a deep page, Reload, Move with its row in view, Move 
         inside: row.top >= box.top && row.bottom <= box.bottom,
       }
     })
+
   const scrollTree = async (to: number) => {
     await page.$eval('.tree', (panel, top) => panel.scrollTo(0, top), to)
     await page.waitForTimeout(400)

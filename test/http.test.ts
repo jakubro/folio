@@ -122,6 +122,7 @@ test('every page shell carries its icon inline, the picture /favicon.ico answers
   assert.equal((await get('/favicon.ico?v=2')).status, 404)
 
   fs.mkdirSync(path.join(root, 'favicon.ico'))
+
   try {
     assert.equal((await get('/favicon.ico')).status, 301)
   } finally {
@@ -129,6 +130,7 @@ test('every page shell carries its icon inline, the picture /favicon.ico answers
   }
 
   fs.writeFileSync(path.join(root, 'favicon.ico'), "the folder's own")
+
   try {
     const own = await get('/favicon.ico')
     assert.equal(own.headers['content-type'], 'image/x-icon')
@@ -262,6 +264,7 @@ test('serves what a document embeds, resolved against its folder or the root, an
   assert.equal((await embed('notes/a.md', '../data/scores.csv#1.score')).value, 12)
   assert.equal((await embed('guide.md', '/data/scores.csv#0.name')).value, 'ada')
   assert.equal((await embed('guide.md', 'data/scores.csv')).grid.rows.length, 2)
+
   for (const [reference, subject] of [
     ['data/absent.csv', /data\/absent\.csv/],
     ['secret.env', /secret\.env/],
@@ -270,6 +273,7 @@ test('serves what a document embeds, resolved against its folder or the root, an
   ] as const) {
     assert.match((await embed('guide.md', reference)).error ?? '', subject, reference)
   }
+
   assert.equal((await get('/data/scores.csv?embed=x.csv')).status, 404)
 })
 
@@ -341,7 +345,7 @@ test('a YAML file or chart description that refers to itself is refused in place
   }
 })
 
-test('a page read before, and its read record, answer at once while slow work no tab waits on fills the engine', async () => {
+test('a page read before, and its read record, answer at once while slow work no tab waits on fills the engine, or the query a read embed shows runs', async () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-http-lane-')))
   fs.writeFileSync(path.join(folder, 't.csv'), 'a\n1\n')
   fs.writeFileSync(path.join(folder, 'q.sql'), "select * from 't.csv'")
@@ -384,6 +388,17 @@ test('a page read before, and its read record, answer at once while slow work no
     )
 
     assert.deepEqual(waited, ['?page 200 at once', '?read 200 at once'])
+
+    fs.writeFileSync(path.join(folder, 'q.sql'), slow)
+    const rewritten = Date.now()
+    const unanswered = await Promise.all(
+      ['?page', '?read'].map(async asked => {
+        const answered = await fetch(`${otherBase}/page.md${asked}`)
+        return `${asked} ${answered.status} ${Date.now() - rewritten < 2000 ? 'at once' : 'late'}`
+      }),
+    )
+
+    assert.deepEqual(unanswered, ['?page 200 at once', '?read 200 at once'])
   } finally {
     await Promise.all(background)
     other.close()
@@ -464,6 +479,7 @@ test('tells where a document moved from an address it left, and that Folio is st
     GIT_COMMITTER_EMAIL: 'a@a',
   }
   fs.writeFileSync(path.join(tracked, 'leaving.md'), '# Leaving\n')
+
   for (const args of [
     ['init', '-q'],
     ['add', '.'],
@@ -471,6 +487,7 @@ test('tells where a document moved from an address it left, and that Folio is st
   ]) {
     execFileSync('git', args, { cwd: tracked, env })
   }
+
   const moving = new Model(
     tracked,
     fs.mkdtempSync(path.join(os.tmpdir(), 'folio-http-')),
@@ -538,12 +555,15 @@ test("an unexpected failure answers with the part it escaped, the innermost firs
   const health = healthOf(model, data) as unknown as Record<string, unknown>
   // The model's impact keeps the first Data it gets; the failing handler must not hand it the stub.
   impactOf(model, data)
+
   conventions.kindOf = () => {
     throw new Error('alias unresolved')
   }
+
   history.lastDigest = () => {
     throw new Error('history unreadable')
   }
+
   health.state = () => Promise.reject(new Error('health stuck'))
 
   try {
@@ -587,6 +607,7 @@ test("an unexpected failure answers with the part it escaped, the innermost firs
 
   {
     const said: string[] = []
+
     const serve = async (tables: Data) => {
       const other = http.createServer(
         createHandler(root, assets, 'build-1', model, tables, (line, level) =>
@@ -595,13 +616,17 @@ test("an unexpected failure answers with the part it escaped, the innermost firs
       )
       return { other, at: `http://localhost:${await listen(other, 0)}` }
     }
+
     const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'folio-http-query-'))
     const declared = guarded('data engine', new Data(root, scratch()))
+
     const failing = (part: 'history' | 'read record') => {
       const tables = guarded('data engine', new Data(root, scratch()))
       tables.useDocuments({
         ready: true,
         versionOf: () => '1',
+        standing: () => ({ all: 0, revisions: {} }),
+        changes: () => undefined,
         table: () =>
           within(part, () => {
             throw new Error(`${part} unreadable`)
@@ -609,16 +634,20 @@ test("an unexpected failure answers with the part it escaped, the innermost firs
       })
       return tables
     }
+
     const conventions = conventionsOf(model) as unknown as Record<string, unknown>
+
     const ask = async (at: string, sql: string) => {
       const answered = await fetch(`${at}/?api=query&sql=${encodeURIComponent(sql)}`)
       return `${answered.status} ${await answered.text()}`
     }
 
     declared.useDocuments(documentsOf(model))
+
     conventions.kindOf = () => {
       throw new Error('alias unresolved')
     }
+
     const servers = await Promise.all(
       [declared, failing('history'), failing('read record')].map(serve),
     )
@@ -767,6 +796,7 @@ test('serves a page as its expanded text, its version and the blocks every file 
 test("a page opened has its blocks' past worked out ahead, those its includes bring in too; one fetched before it is opened has not", async () => {
   const prepared: string[] = []
   const prepare = model.history.prepare.bind(model.history)
+
   model.history.prepare = (urlPath, current) => {
     prepared.push(urlPath)
     return prepare(urlPath, current)
@@ -805,6 +835,7 @@ test('served from inside a repository, history reads nothing outside the folder'
   fs.writeFileSync(path.join(outer, 'secret.md'), '# Secret words\n')
   fs.writeFileSync(path.join(outer, 'served/page.md'), '# Page\n')
   fs.symlinkSync('../secret.md', path.join(outer, 'served/link.md'))
+
   for (const args of [
     ['init', '-q'],
     ['add', '.'],
@@ -812,6 +843,7 @@ test('served from inside a repository, history reads nothing outside the folder'
   ]) {
     execFileSync('git', args, { cwd: outer, env })
   }
+
   const folder = path.join(outer, 'served')
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-http-repo-model-'))
   const own = new Model(folder, store, indexer, () => {})
@@ -892,6 +924,7 @@ test('the API lists its resources and answers each as JSON, refusing what names 
     assert.match(response.headers['content-type'] ?? '', /^application\/json/)
     return JSON.parse(response.body)
   }
+
   const index = await json('/?api')
 
   assert.ok(index.resources.document.address.includes('?api=document'))
@@ -930,6 +963,7 @@ test('the API takes a path absolute under the served folder and a folder with or
     const response = await get(urlPath)
     return `${response.status} ${response.body}`
   }
+
   const sql = (folder: string, query: string) =>
     answered(`${folder}?api=query&sql=${encodeURIComponent(query)}`)
   const rule = 'a path is relative to it, or absolute under it.'
@@ -998,6 +1032,7 @@ test('the API takes a path absolute under the served folder and a folder with or
   } finally {
     fs.rmSync(path.join(root, twin.split('/')[0]), { recursive: true, force: true })
   }
+
   for (const [folder, query, named] of [
     ['/', `select * from '${root}/data/absent.csv'`, `${root}/data/absent.csv`],
     ['/data/', "select * from '../../outside.csv'", '../../outside.csv'],
@@ -1020,6 +1055,7 @@ test('the API takes a path absolute under the served folder and a folder with or
     })
     const asked = (resource: string, at: string) =>
       api(fixture.root, fixture.model, fixture.data, at, new URLSearchParams({ api: resource }))
+
     const kinds = async (at: string) => {
       const { declarations, rules } = (await asked('kinds', at)) as {
         declarations: string[]
@@ -1030,6 +1066,7 @@ test('the API takes a path absolute under the served folder and a folder with or
         rules: rules.map(({ name, declaredIn, severity }) => [name, declaredIn, severity]),
       }
     }
+
     const station = {
       declarations: ['FOLIO.md', 'stations/FOLIO.md'],
       rules: [['titled', 'stations/FOLIO.md', 'error']],
@@ -1110,6 +1147,7 @@ test('the API takes a path absolute under the served folder and a folder with or
       for (const resource of ['documents', 'reads']) {
         await refused(resource, 'nope/', ['nope/', fixture.root])
       }
+
       await refused('documents', 'report.md', ['report.md', fixture.root])
       await refused('query', 'nope/', ['nope/', fixture.root], { sql: 'select 1' })
       assert.deepEqual(await asked('documents', 'notes/'), {
@@ -1132,6 +1170,7 @@ test('the API takes a path absolute under the served folder and a folder with or
       for (const more of modes) {
         await refused('history', 'never-existed.md', ['never-existed.md', fixture.root], more)
       }
+
       await refused('history', 'report.md', ['report.md', 'zzzzzzzz'], { block: 'zzzzzzzz' })
 
       for (let save = 0; save < 201; save++) {
@@ -1141,6 +1180,7 @@ test('the API takes a path absolute under the served folder and a folder with or
           Date.now() - 400_000 + save,
         )
       }
+
       await refused('history', 'many.md', ['many.md', '200', 'zzzzzzzz'], { block: 'zzzzzzzz' })
 
       const gone = (await asked('history', 'gone/old.md')) as { versions: { removed?: true }[] }
@@ -1221,6 +1261,7 @@ test('health, needs, changes and stale narrow to a document or the folder under 
       ((await asked('health', 'notes/')) as { version: string }).version,
       ((await asked('health', '')) as { version: string }).version,
     )
+
     for (const nowhere of ['nope/', 'notes/x.csv']) {
       await assert.rejects(asked('health', nowhere), (error: Refusal) => {
         assert.equal(error.status, 404)
@@ -1248,6 +1289,7 @@ test("related refuses blocks none of which its page holds, whatever the declarat
       '# Other\n\nAphids gather under cucumber leaves when the weather turns warm.\n',
     'loose.md': '# Loose\n\nThe north pump stops when the storage tank is completely full.\n',
   })
+
   const related = (at: string, blocks: string[], source?: string) => {
     const query = new URLSearchParams({ api: 'related', ...(source && { source }) })
 
@@ -1260,6 +1302,7 @@ test("related refuses blocks none of which its page holds, whatever the declarat
       state?: { status: string }
     }>
   }
+
   const refused = (at: string, blocks: string[], status: number, named: string[] = []) =>
     assert.rejects(related(at, blocks), (error: Refusal) => {
       assert.equal(error.status, status)
@@ -1308,6 +1351,7 @@ test("related refuses blocks none of which its page holds, whatever the declarat
 
       await fixture.model.settled()
     }
+
     const file = path.join(fixture.root, 'kept/page.md')
     const rewriter = spawn(process.execPath, [
       '-e',
@@ -1480,9 +1524,11 @@ test("the API answers every time as ISO 8601 and takes a digest's period as ISO,
     })) as { from: unknown; to: unknown }
 
     assert.ok(read.marks.length > 0 && read.removed.length > 0, JSON.stringify(read))
+
     for (const { at } of [...read.marks, ...read.removed, ...history.versions, ...block.versions]) {
       assert.match(String(at), iso)
     }
+
     assert.deepEqual(period, {
       ...period,
       from: '2026-11-02T00:00:00.000Z',
@@ -1701,6 +1747,50 @@ test("a query that fails through the API names files by their place in the folde
     fs.rmSync(path.join(root, 'data/broken.json'))
     fs.rmSync(path.join(root, 'data/whole.json'))
     fs.rmSync(path.join(root, 'data/pattern.sql'), { force: true })
+  }
+})
+
+test('an embed read with a block is read with the options of the component fence that writes the reference there, and a block that does not name it is refused', async () => {
+  for (const [name, content] of Object.entries({
+    'boards/one/rows.csv': 'n\n1\n',
+    'boards/two/rows.csv': 'n\n2\n',
+    'boards/rows.sql': "select * from '/boards/{board}/rows.csv'",
+    'fenced.md':
+      '# Fenced\n\n```component list\nboard: two\ndata:\n  rows: boards/rows.sql\n```\n\nplain\n\n> ```component list\n> board: one\n> data:\n>   rows: boards/rows.sql\n> ```\n',
+  })) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), content)
+  }
+
+  try {
+    await model.settled()
+    const blocks: { id: string; text: string }[] = JSON.parse(
+      (await get('/fenced.md?api=document')).body,
+    ).blocks
+    const fence = blocks.find(({ text }) => text.startsWith('```component'))?.id ?? ''
+    const quoted = blocks.find(({ text }) => text.startsWith('> ```component'))?.id ?? ''
+    const plain = blocks.find(({ text }) => text.includes('plain'))?.id ?? ''
+    const embed = (block?: string) =>
+      get(`/fenced.md?api=embed&reference=boards/rows.sql${block ? `&block=${block}` : ''}`)
+
+    const { version, ...shown } = JSON.parse((await embed(fence)).body)
+    assert.ok(version)
+    assert.deepEqual(shown, {
+      grid: { columns: [{ name: 'n', type: 'BIGINT' }], rows: [[2]], total: 1, partial: false },
+    })
+    assert.deepEqual(JSON.parse((await embed()).body).grid.rows, [])
+    assert.deepEqual(JSON.parse((await embed(quoted)).body).grid.rows, [[1]])
+
+    const refused = async (block: string) => {
+      const { status, body } = await embed(block)
+      return `${status} ${body}`
+    }
+
+    assert.equal(await refused(plain), '404 That block does not name boards/rows.sql.\n')
+    assert.equal(await refused('00000000'), '404 No such block on this page.\n')
+  } finally {
+    fs.rmSync(path.join(root, 'boards'), { recursive: true })
+    fs.rmSync(path.join(root, 'fenced.md'))
   }
 })
 

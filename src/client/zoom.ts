@@ -309,7 +309,7 @@ class Overlay {
     if (
       event.button !== 0 ||
       !this.#view ||
-      (event.target as Element).closest('.viewer-controls')
+      (event.target instanceof Element && event.target.closest('.viewer-controls'))
     ) {
       return
     }

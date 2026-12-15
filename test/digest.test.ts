@@ -76,6 +76,7 @@ test('a document copied in with an old file time is created the day it appeared,
 
   try {
     await model.start()
+
     for (let tries = 0; (await model.history.savedIn(0, Date.now())).length === 0; tries++) {
       assert.ok(tries < 200, 'the first text was never kept')
       await new Promise(resolve => setTimeout(resolve, 25))
@@ -103,6 +104,7 @@ test('a document Folio knew from the start keeps its earlier changes in digests 
   fs.writeFileSync(file, '# Notes\n\nFirst known.\n')
   fs.utimesSync(file, old, old)
   const model = new Model(root, store, parsing, () => {})
+
   const saves = async (count: number) => {
     for (
       let tries = 0;
@@ -113,6 +115,7 @@ test('a document Folio knew from the start keeps its earlier changes in digests 
       await new Promise(resolve => setTimeout(resolve, 25))
     }
   }
+
   const pause = () => new Promise(resolve => setTimeout(resolve, 150))
 
   try {

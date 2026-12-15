@@ -21,6 +21,12 @@ export interface Standing {
   revisions: Record<string, number>
 }
 
+export interface TableChanges {
+  columns: DocumentTable['columns']
+  paths: string[]
+  rows: Record<string, unknown>[]
+}
+
 const STRUCTURE: Record<string, { name: string; type: string }[]> = {
   documents: columns('path VARCHAR', 'filename VARCHAR', 'title VARCHAR', 'kind VARCHAR'),
   headings: columns(
@@ -53,6 +59,7 @@ const TASK = /^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+(?!\s)(.*)$/
 const DIVIDER = /^\s*(?:\|\s*)?:?-+:?\s*(?:\|\s*:?-+:?\s*)*(?:\|\s*)?$/
 const DOCUMENTS = new WeakMap<Model, Documents>()
 const MOVES = 64
+const PATCHED = 256
 
 /** The one set of document tables of a model, so every query shares it. */
 export function documentsOf(model: Model): Documents {
@@ -71,7 +78,10 @@ export class Documents {
   readonly #conventions: Conventions
   /** Each table's revision moves only when a change reaches its rows; `#all` moves them all at once. */
   readonly #revisions = new Map<string, number>()
-  readonly #moves = new Map<string, { revision: number; onlyBy?: string }[]>()
+  readonly #moves = new Map<
+    string,
+    { revision: number; onlyBy?: string; paths?: readonly string[] }[]
+  >()
   readonly #rowsOf = new Map<
     string,
     { hash: string; rows: Record<string, Record<string, unknown>[]> }
@@ -124,6 +134,52 @@ export class Documents {
         )
       })
     )
+  }
+
+  /** Undefined is not "nothing moved": it means only the whole table tells what it holds now. */
+  changes(table: string, { all, revisions }: Standing): TableChanges | undefined {
+    const [schema, name] = [table.slice(0, table.indexOf('.')), table.slice(table.indexOf('.') + 1)]
+    const revision = revisions[table]
+
+    if (schema !== 'kind' || revision === undefined || all !== this.#all || !this.#kindsKnown) {
+      return undefined
+    }
+
+    const since = (this.#moves.get(table) ?? []).filter(move => move.revision > revision)
+
+    if (
+      since.length !== (this.#revisions.get(table) ?? 0) - revision ||
+      since.some(move => move.paths === undefined)
+    ) {
+      return undefined
+    }
+
+    const paths = [...new Set(since.flatMap(move => move.paths ?? []))].sort()
+    const fields = this.#fields(name)
+
+    if (paths.length > PATCHED || !fields) {
+      return undefined
+    }
+
+    const shape = JSON.stringify(fields)
+    const moved = new Map<string, Record<string, unknown>>()
+
+    for (const urlPath of paths) {
+      const found =
+        this.#kindOf.get(urlPath) === name ? this.#conventions.document(urlPath) : undefined
+
+      if (found) {
+        moved.set(urlPath, this.#row(urlPath, found, fields, shape))
+      }
+    }
+
+    const current = [...this.#kindOf].flatMap(([urlPath, kind]) => {
+      const row =
+        kind === name ? (moved.get(urlPath) ?? this.#kindRows.get(urlPath)?.row) : undefined
+      return row ? [row] : []
+    })
+
+    return { columns: typed(fields, current), paths, rows: [...moved.values()] }
   }
 
   /** A table by its schema and name: `folio.<structure>` or `kind.<name>`; undefined when there is none. */
@@ -209,7 +265,7 @@ export class Documents {
     }
 
     for (const [kind, by] of kinds) {
-      this.#bump(`kind.${kind}`, by.size === 1 ? [...by][0] : undefined)
+      this.#bump(`kind.${kind}`, by.size === 1 ? [...by][0] : undefined, [...by])
     }
 
     // A kind whose ids moved moves every kind naming its documents by id.
@@ -231,10 +287,13 @@ export class Documents {
     }
   }
 
-  #bump(table: string, onlyBy?: string): void {
+  #bump(table: string, onlyBy?: string, paths?: readonly string[]): void {
     const revision = (this.#revisions.get(table) ?? 0) + 1
     this.#revisions.set(table, revision)
-    this.#moves.set(table, [...(this.#moves.get(table) ?? []), { revision, onlyBy }].slice(-MOVES))
+    this.#moves.set(
+      table,
+      [...(this.#moves.get(table) ?? []), { revision, onlyBy, paths }].slice(-MOVES),
+    )
   }
 
   #held(urlPath: string): Record<string, Record<string, unknown>[]> {
@@ -303,22 +362,10 @@ export class Documents {
     }
   }
 
-  /**
-   * A kind's columns are its fields as every declaration naming it declares them; a field typed apart by
-   * two declarations is text, each document's value read as its own declaration types it.
-   */
   #kind(name: string): DocumentTable | undefined {
-    const fields = new Map<string, Set<string>>()
+    const fields = this.#fields(name)
 
-    for (const declaration of this.#conventions.all()) {
-      for (const [field, definition] of Object.entries(declaration.kinds[name]?.fields ?? {})) {
-        const types = fields.get(field) ?? new Set<string>()
-        types.add(definition.type === 'list' ? `list:${definition.of}` : definition.type)
-        fields.set(field, types)
-      }
-    }
-
-    if (!this.#conventions.all().some(declaration => declaration.kinds[name])) {
+    if (!fields) {
       return undefined
     }
 
@@ -335,15 +382,39 @@ export class Documents {
       this.#kindsKnown = true
     }
 
-    const placed = [...this.#kindOf]
+    const shape = JSON.stringify(fields)
+    const rows = [...this.#kindOf]
       .flatMap(([urlPath, kind]) => (kind === name ? [urlPath] : []))
-      .sort()
+      .sort(byCodePoint)
       .flatMap(urlPath => {
         const found = this.#conventions.document(urlPath)
         this.#kindValues.set(urlPath, valuesOf(found))
-        return found ? [{ urlPath, found }] : []
+        return found ? [this.#row(urlPath, found, fields, shape)] : []
       })
-    const columns = [...fields].map(([field, types]) => {
+
+    return { columns: typed(fields, rows), rows }
+  }
+
+  /**
+   * A kind's columns are its fields as every declaration naming it declares them.
+   * A field typed apart by two declarations is text, each document's value read as its own declaration types it.
+   */
+  #fields(name: string): { field: string; type: string }[] | undefined {
+    const fields = new Map<string, Set<string>>()
+
+    for (const declaration of this.#conventions.all()) {
+      for (const [field, definition] of Object.entries(declaration.kinds[name]?.fields ?? {})) {
+        const types = fields.get(field) ?? new Set<string>()
+        types.add(definition.type === 'list' ? `list:${definition.of}` : definition.type)
+        fields.set(field, types)
+      }
+    }
+
+    if (!this.#conventions.all().some(declaration => declaration.kinds[name])) {
+      return undefined
+    }
+
+    return [...fields].map(([field, types]) => {
       const [type] = types
       const scalar = (of: string) => (of === 'date' ? 'date' : (SCALARS[of] ?? 'VARCHAR'))
 
@@ -354,44 +425,68 @@ export class Documents {
           }
         : { field, type: type.startsWith('list:') ? `${scalar(type.slice(5))}[]` : scalar(type) }
     })
-    const shape = JSON.stringify(columns)
-    const rows: Record<string, unknown>[] = placed.map(({ urlPath, found }) => {
-      const held = this.#kindRows.get(urlPath)
+  }
 
-      if (held?.found === found && held.shape === shape) {
-        return held.row
-      }
+  #row(
+    urlPath: string,
+    found: Document,
+    fields: { field: string; type: string }[],
+    shape: string,
+  ): Record<string, unknown> {
+    const held = this.#kindRows.get(urlPath)
 
-      const row = {
-        path: urlPath,
-        ...Object.fromEntries(
-          columns.map(({ field, type }) => [
-            field,
-            cellOf(found.fields[field]?.value ?? null, type),
-          ]),
-        ),
-      }
-      this.#kindRows.set(urlPath, { found, shape, row })
-      return row
-    })
-    const dated = (field: string) =>
-      rows.some(row =>
-        [row[field]].flat().some(value => typeof value === 'string' && value.length > 10),
-      )
-        ? 'TIMESTAMP'
-        : 'DATE'
+    if (held?.found === found && held.shape === shape) {
+      return held.row
+    }
 
-    return {
-      columns: [
-        { name: 'path', type: 'VARCHAR' },
-        ...columns.map(({ field, type }) => ({
-          name: field,
-          type: type.replace(/^date/, () => dated(field)),
-        })),
-      ],
-      rows,
+    const row = {
+      path: urlPath,
+      ...Object.fromEntries(
+        fields.map(({ field, type }) => [field, cellOf(found.fields[field]?.value ?? null, type)]),
+      ),
+    }
+    this.#kindRows.set(urlPath, { found, shape, row })
+    return row
+  }
+}
+
+function typed(
+  fields: { field: string; type: string }[],
+  rows: Record<string, unknown>[],
+): DocumentTable['columns'] {
+  const dated = (field: string) =>
+    rows.some(row =>
+      [row[field]].flat().some(value => typeof value === 'string' && value.length > 10),
+    )
+      ? 'TIMESTAMP'
+      : 'DATE'
+
+  return [
+    { name: 'path', type: 'VARCHAR' },
+    ...fields.map(({ field, type }) => ({
+      name: field,
+      type: type.replace(/^date/, () => dated(field)),
+    })),
+  ]
+}
+
+/** The engine orders text by code point, where JavaScript's default sort orders by UTF-16 unit. */
+function byCodePoint(a: string, b: string): number {
+  const length = Math.min(a.length, b.length)
+
+  for (let at = 0; at < length; at++) {
+    const [x, y] = [a.charCodeAt(at), b.charCodeAt(at)]
+
+    if (x !== y) {
+      return unit(x) - unit(y)
     }
   }
+
+  return a.length - b.length
+}
+
+function unit(code: number): number {
+  return code >= 0xe000 ? code - 0x800 : code >= 0xd800 ? code + 0x2000 : code
 }
 
 function valuesOf(found: Document | undefined): string | undefined {

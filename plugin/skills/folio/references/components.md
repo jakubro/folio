@@ -1,6 +1,6 @@
 # Writing a Folio component
 
-A component draws a ` ```component <name> ` fence with a script of the folder's own: `<name>.js` at the top of a components folder the user names when starting Folio, `folio FOLDER --components PATH`. The script gets the rows the fence names and redraws them each time the data changes. Write one where a document should show its data in a way no table, value or Vega-Lite chart can - a calendar, a timeline, a form - and keep the data in the folder's files, where every other embed reads it too.
+A component draws a ` ```component <name> ` fence with a script of the folder's own: `<name>.js` at the top of a components folder the user names when starting Folio, `folio FOLDER --components PATH`. The script gets the rows the fence names and redraws them each time the data changes. Write one where a document should show its data in a way no table, value or Vega-Lite chart can — a calendar, a timeline, a form — and keep the data in the folder's files, where every other embed reads it too.
 
 ````markdown
 ```component levels
@@ -10,21 +10,36 @@ title: Rain by station
 ```
 ````
 
-`data` maps each entry to a reference, written as `{table: ...}` writes one; every other key is an option handed to the script as written.
+`data` maps each entry to a reference, written as `{table: ...}` writes one, or `components:<path>` for a `.sql` file inside the components folder, which a build ships beside the scripts; every other key is an option handed to the script as written, and read by the entries' queries.
+
+A query an entry reads sees the fence's options through `{name}` in a quoted table name written like a path, so one shipped query serves every fence: for the fence below, the query after it, shipped as `queries/readings.sql`, reads `/north/readings.csv`. A list option reads each item's file, stacked by column name with each row's file in `filename`; an option the fence leaves out, null or an empty list reads as an empty table. A shipped query's own relative names lead outside the served folder and are refused, so it names the folder's files from the root with a leading `/`. Two fences giving one query different options are two entries, each with data of its own.
+
+````markdown
+```component levels
+data:
+  readings: components:queries/readings.sql
+station: north/
+title: Rain at the north station
+```
+````
+
+```sql
+select date, station, rain_mm from '/{station}readings.csv'
+```
 
 ## The contract
 
-The script is an ES module whose default export Folio calls with an element to draw into and a context, once the page holding the fence is shown. It may return `update`, called with the new context when a file an entry reads changes, and `destroy`, called before the drawing goes; either may be left out, and a component without `update` is drawn again from scratch. It may instead return a text of markdown, which Folio draws as the whole component - see *Markdown Folio draws*.
+The script is an ES module whose default export Folio calls with an element to draw into and a context, once the page holding the fence is shown. It may return `update`, called with the new context when a file an entry reads changes — for a query's entry, only when its rows or value change — and `destroy`, called before the drawing goes; either may be left out, and a component without `update` is drawn again from scratch. It may instead return a text of markdown, which Folio draws as the whole component — see *Markdown Folio draws*.
 
 | Context | Holds |
 |---|---|
 | `data` | Each entry by its name: a table's or a query's rows as records, a JSON or YAML file's or a part's value as written |
 | `options` | Every key of the fence but `data`, as YAML reads it |
 | `theme` | `light` or `dark` |
-| `act(action, details)` | Sends an action off the page and answers with a promise - see *Actions* |
-| `markdown(text)` | Draws markdown as the page draws it and answers with a promise of an element to place - see *Markdown Folio draws* |
+| `act(action, details)` | Sends an action off the page and answers with a promise — see *Actions* |
+| `markdown(text)` | Draws markdown as the page draws it and answers with a promise of an element to place — see *Markdown Folio draws* |
 
-A minimal component, in plain JavaScript, needing no build - `wettest.js` in the components folder:
+A minimal component, in plain JavaScript, needing no build — `wettest.js` in the components folder:
 
 ```js
 export default function wettest(element, { data, options }) {
@@ -55,11 +70,11 @@ export default function wettest(element, { data, options }) {
 
 ## Styling
 
-The element sits in a shadow root of the component's own. Folio's stylesheet does not reach it, so style every table, list and heading the component draws, with a `<style>` element of its own inside the element. Folio's colours reach it as CSS variables in either theme - `--bg`, `--fg`, `--muted`, `--faint`, `--border`, `--subtle`, `--hover` and `--accent` - with its faces `--sans` and `--mono` and the page's text font and colour; draw with them, and the component matches the page in both themes. A theme switch draws the component again.
+The element sits in a shadow root of the component's own. Folio's stylesheet does not reach it, so style every table, list and heading the component draws, with a `<style>` element of its own inside the element. Folio's colours reach it as CSS variables in either theme — `--bg`, `--fg`, `--muted`, `--faint`, `--border`, `--subtle`, `--hover` and `--accent` — with its faces `--sans` and `--mono` and the page's text font and colour; draw with them, and the component matches the page in both themes. A theme switch draws the component again.
 
 ## Live updates
 
-`update` gets the whole new context as soon as an embed beside the fence would redraw. A draw or `update` that returns a promise holds the next one until it settles, and that one gets the newest data; each call gets a copy of the data of its own, so sorting or changing it in place reaches no later call. Keep the component's own state - what is open, what is typed, where it scrolls - across it, and replace only what shows the data. Saving the script draws every component of its name on every open page again with the new code, `destroy` first; editing the fence draws it again too.
+`update` gets the whole new context as soon as an embed beside the fence would redraw. A draw or `update` that returns a promise holds the next one until it settles, and that one gets the newest data; each call gets a copy of the data of its own, so sorting or changing it in place reaches no later call. Keep the component's own state — what is open, what is typed, where it scrolls — across it, and replace only what shows the data. Saving the script draws every component of its name on every open page again with the new code, `destroy` first; editing the fence draws it again too.
 
 ## Actions
 
@@ -67,7 +82,7 @@ The page writes nothing, and neither does Folio: `act(action, details)` sends wh
 
 ## Markdown Folio draws
 
-Hand Folio markdown rather than bundling a renderer: Folio draws it exactly as the page draws the same markdown, in the page's styles and theme - a mermaid diagram, a table that sorts and filters, highlighted code, math, a Vega-Lite chart with its values inline, a map, a 3D model. A component whose whole drawing is markdown returns the text, and gets drawn again when its data changes:
+Hand Folio markdown rather than bundling a renderer: Folio draws it exactly as the page draws the same markdown, in the page's styles and theme — a mermaid diagram, a table that sorts and filters, highlighted code, math, a Vega-Lite chart with its values inline, a map, a 3D model. A component whose whole drawing is markdown returns the text, and gets drawn again when its data changes:
 
 ```js
 export default function readings(element, { data }) {
@@ -75,7 +90,7 @@ export default function readings(element, { data }) {
 }
 ```
 
-A component that draws markdown among its own elements calls `markdown(text)` and places the element it answers with. A click on the drawing reaches the component's own listeners with the element clicked - a diagram's box, by its id - since mermaid draws no links of its own on a Folio page:
+A component that draws markdown among its own elements calls `markdown(text)` and places the element it answers with. A click on the drawing reaches the component's own listeners with the element clicked — a diagram's box, by its id — since mermaid draws no links of its own on a Folio page:
 
 ```js
 export default async function network(element, { data, markdown }) {
@@ -104,9 +119,9 @@ export default async function network(element, { data, markdown }) {
 }
 ```
 
-- **New markdown** answers a new element; replace the old one with it. A drawing goes once its element, placed, leaves the component, so hide an element - `hidden` - to show it again later.
-- **Only what the page draws from a block's own text.** An include, a `{table: ...}` or `{value: ...}` reference, a figure, a query, a component fence and a chart reading a file read nothing: each shows *Markdown from a component takes no includes, data references or queries.* Put the data in the markdown itself - a chart's `values`, a table's rows - from the component's own entries.
-- A fence that does not draw - a diagram that does not parse - shows its source and reason as on a page, and Folio's drawing has no block ids.
+- **New markdown** answers a new element; replace the old one with it. A drawing goes once its element, placed, leaves the component, so hide an element — `hidden` — to show it again later.
+- **Only what the page draws from a block's own text.** An include, a `{table: ...}` or `{value: ...}` reference, a figure, a query, a component fence and a chart reading a file read nothing: each shows *Markdown from a component takes no includes, data references or queries.* Put the data in the markdown itself — a chart's `values`, a table's rows — from the component's own entries.
+- A fence that does not draw — a diagram that does not parse — shows its source and reason as on a page, and Folio's drawing has no block ids.
 
 ## TypeScript and React
 
@@ -120,7 +135,7 @@ components/
   src/levels.tsx
 ```
 
-`package.json` holds the build - `tsc` checks the types, and esbuild bundles React into the one file:
+`package.json` holds the build — `tsc` checks the types, and esbuild bundles React into the one file:
 
 ```json
 {
@@ -130,7 +145,7 @@ components/
     "build": "tsc && esbuild src/levels.tsx --bundle --format=esm --minify --outfile=levels.js"
   },
   "devDependencies": {
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
     "react": "19.3.1",
@@ -319,7 +334,7 @@ Run `npm run build` after every change to the source, and commit the built file 
 
 ## The page's limits
 
-- **One file.** A script importing anything - a package, another file of the folder - fails to load: every import is bundled into the one file.
+- **One file.** A script importing anything — a package, another file of the folder — fails to load: every import is bundled into the one file.
 - **No generated code.** The page's policy forbids `eval` and `new Function`; a library that compiles templates or expressions at run time needs a build that does not.
 - **Folio's origin only.** Scripts, stylesheets, fonts and requests from another origin are refused; images load from anywhere.
 - **Shown pages only.** A component draws once its page is shown, never for a page prepared while the pointer rests on a link to it.
@@ -329,6 +344,6 @@ Run `npm run build` after every change to the source, and commit the built file 
 ## Check a component
 
 - `curl -s 'http://localhost:8640/?components'` lists the components folders and each component by the script it draws from; a name missing there is a script Folio does not see.
-- `?api=health` on the document - `folio_health` given its path - lists a fence that cannot be read, a name no components folder holds and each `data` entry that reads nothing. Without a running Folio, `folio check ROOT --components PATH` checks the same.
-- `?api=embed&reference=<reference>` on the document, for the reference an entry names - `folio_embed` - shows what that entry hands the script.
-- A script's own errors - one that fails to load, has no default export or throws while it draws - show only on the page: the fence's YAML, marked red, with the reason below it. Open the page, or ask the user to, before calling the component done.
+- `?api=health` on the document — `folio_health` given its path — lists a fence that cannot be read, a name no components folder holds and each `data` entry that reads nothing. Without a running Folio, `folio check ROOT --components PATH` checks the same.
+- `?api=embed&reference=<reference>&block=<id>` on the document, for the reference an entry names and the fence's block id from `?api=document` — `folio_embed` with `block` — shows what that entry hands the script, read with the fence's options. Without the block, every option reads as missing, an empty table, and a query naming that table's columns fails.
+- A script's own errors — one that fails to load, has no default export or throws while it draws — show only on the page: the fence's YAML, marked red, with the reason below it. Open the page, or ask the user to, before calling the component done.

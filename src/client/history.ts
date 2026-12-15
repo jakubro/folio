@@ -4,6 +4,7 @@
  */
 
 import type { BlockVersion, Paired, ValueResult, Version } from '../server/history.ts'
+import { entryShown } from './component.ts'
 import { diffRuns } from './diff.ts'
 import { render, type Theme } from './render.ts'
 import { href } from './tree.ts'
@@ -177,7 +178,7 @@ function timelineOf(urlPath: string, { versions, values }: Timeline): HTMLElemen
         item.append(
           Object.assign(document.createElement('a'), {
             href: `${href(urlPath)}?history&embed=${encodeURIComponent(reference)}`,
-            textContent: reference,
+            textContent: entryShown(reference),
           }),
         )
         return item
@@ -228,10 +229,12 @@ async function comparison(urlPath: string, compare: string): Promise<HTMLElement
     json<{ pairs: Paired[] }>(urlPath, `compare=${encodeURIComponent(compare)}`),
     json<Timeline>(urlPath, 'versions'),
   ])
+
   const at = (id: string) => {
     const version = timeline?.versions.find(other => other.id === id)
     return version ? when(version.at) : 'an unknown version'
   }
+
   const element = page(`${name(urlPath)}: ${at(from)} against ${at(to)}`, urlPath)
   const table = document.createElement('table')
 
@@ -277,7 +280,7 @@ async function valuePast(urlPath: string, reference: string): Promise<HTMLElemen
     `value-history=${encodeURIComponent(reference)}`,
   )
   const results = [...(found?.results ?? [])].reverse()
-  const element = page(`${reference} in ${name(urlPath)}, as it was shown`, urlPath)
+  const element = page(`${entryShown(reference)} in ${name(urlPath)}, as it was shown`, urlPath)
   const list = document.createElement('ol')
 
   list.className = 'history-timeline'

@@ -197,6 +197,7 @@ test('an arrow key steps to another page only while nothing else owns it: a scro
     await page.waitForSelector('.digest-periods input[type=date]')
     const date = '.digest-periods input[type=date] >> nth=0'
     const written = await page.inputValue(date)
+
     const moved = async (keys: string[]) => {
       await page.$eval(
         date,
@@ -214,6 +215,7 @@ test('an arrow key steps to another page only while nothing else owns it: a scro
       const parts = (await page.inputValue(date)).split('-')
       return parts.findIndex((part, at) => part !== written.split('-')[at])
     }
+
     const first = await moved(['ArrowUp'])
     const second = await moved(['ArrowRight', 'ArrowUp'])
     seen.datePicker = first !== second && second >= 0

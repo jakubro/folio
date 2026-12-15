@@ -4,13 +4,15 @@
  */
 
 import path from 'node:path'
+import { messageOf } from '../checks.ts'
 import { singleValue, verdict } from '../client/claims.ts'
+import { entryOf, entryShown } from '../client/component.ts'
 import { MARKED, unmarked } from '../client/unresolved.ts'
 import { conventionsOf, type Described } from './conventions.ts'
 import type { Data, Embedded } from './data.ts'
+import { entriesOf } from './embeds.ts'
 import { readRegularText, statOf } from './files.ts'
 import type { Model } from './model.ts'
-import { resolve } from './queries.ts'
 import type { PageState } from './versions.ts'
 
 const INCLUDE = /\{include:/
@@ -65,10 +67,14 @@ export async function provenance(
 
   const file = path.join(root, source)
   // A tied figure's reference is listed with its figure; the same reference read by an embed stays.
-  const references = [...(block.references ?? [])]
+  const references = entriesOf(block)
 
   for (const { reference } of block.claims ?? []) {
-    references.splice(references.indexOf(reference), 1)
+    const tied = references.indexOf(reference)
+
+    if (tied >= 0) {
+      references.splice(tied, 1)
+    }
   }
 
   const computed = [
@@ -126,7 +132,7 @@ export async function claimStates(
       try {
         embedded = await data.embedReference(file, reference)
       } catch (error) {
-        return unchecked((error as Error).message, false)
+        return unchecked(messageOf(error), false)
       }
 
       if (embedded.error) {
@@ -138,36 +144,32 @@ export async function claimStates(
       try {
         value = singleValue(embedded)
       } catch (error) {
-        return unchecked((error as Error).message, false)
+        return unchecked(messageOf(error), false)
       }
 
       try {
         return { figure, reference, ...verdict(figure, value) }
       } catch (error) {
-        return unchecked((error as Error).message, true)
+        return unchecked(messageOf(error), true)
       }
     }),
   )
 }
 
-async function computedOf(
-  root: string,
-  data: Data,
-  file: string,
-  reference: string,
-): Promise<Computed> {
-  const { files, missing } = await data.reads(file, reference)
-  const query = queryOf(root, data, file, reference)
+async function computedOf(root: string, data: Data, file: string, key: string): Promise<Computed> {
+  const { files, missing } = await data.reads(file, key)
+  const { reference } = entryOf(key)
+  const query = queryOf(data, file, reference)
 
   return {
-    reference,
+    reference: entryShown(key),
     files: dated(root, files, false),
     ...(query && { query }),
     ...(missing && { error: `No data file at ${reference}.` }),
   }
 }
 
-function queryOf(root: string, data: Data, file: string, reference: string): string | undefined {
+function queryOf(data: Data, file: string, reference: string): string | undefined {
   try {
     if (reference.startsWith('#')) {
       const key = reference.slice(1).split('#')[0]
@@ -176,7 +178,7 @@ function queryOf(root: string, data: Data, file: string, reference: string): str
         .find(query => (key.startsWith('@') ? `@${query.line}` === key : query.name === key))?.sql
     }
 
-    const found = resolve(reference, root, path.dirname(file))
+    const found = data.resolve(reference, path.dirname(file))
     return found.format === 'sql' ? readRegularText(found.file) : undefined
   } catch {
     return undefined

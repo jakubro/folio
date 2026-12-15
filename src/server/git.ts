@@ -7,6 +7,7 @@ import { isInside, lstatOf, readRegularText, statOf } from './files.ts'
 
 const TIMEOUT_MS = 10_000
 const MAX_BUFFER = 256 * 1024 * 1024
+
 /**
  * No command Folio runs may write to a repository: optional locks off, no prompts, no pager; every
  * path is literal, so no name Folio passes is read as a pattern or a magic pathspec.
@@ -19,6 +20,7 @@ const ENV = {
   GIT_LITERAL_PATHSPECS: '1',
   LC_ALL: 'C',
 }
+
 /**
  * A repository's own config may name programs to run; each key that can is overridden, as a
  * command-line setting outranks every config file.

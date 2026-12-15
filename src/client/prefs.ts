@@ -93,9 +93,8 @@ export function applyPrefs(): void {
 export function handOffOnLinks(): void {
   for (const type of ['click', 'auxclick', 'contextmenu']) {
     document.addEventListener(type, event => {
-      const link = (event.target as Element | null)?.closest?.(
-        'a[href]',
-      ) as HTMLAnchorElement | null
+      const closest = event.target instanceof Element ? event.target.closest('a[href]') : null
+      const link = closest instanceof HTMLAnchorElement ? closest : null
       const url =
         link && URL.canParse(link.href, location.href) && new URL(link.href, location.href)
       const sameTab =

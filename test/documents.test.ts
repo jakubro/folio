@@ -158,6 +158,7 @@ test('a query over documents is versioned by them, so it reads again when one ch
     assert.deepEqual(before.tables, ['folio.tasks'])
 
     fs.writeFileSync(path.join(root, 'notes/plain.md'), '# Plain\n\n- [x] follow up\n')
+
     for (let tries = 0; (await data.reads(report, '#open')).version === before.version; tries++) {
       assert.ok(tries < 200, 'the version never moved')
       await new Promise(resolve => setTimeout(resolve, 25))
@@ -184,11 +185,180 @@ test("a kind's copy stays while another kind whose name it begins is read", asyn
 
   try {
     await data.query('select * from kind."a-b"', root)
+
     for (const name of fs.readdirSync(store, { recursive: true }).map(String)) {
       fs.utimesSync(path.join(store, name), 0, 0)
     }
+
     await data.query('select * from kind.a', root)
     assert.equal(copies().length, 1)
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
+test('a kind read after documents moved holds what a fresh read of the folder holds, built whole only when it must', async () => {
+  const files: Record<string, string> = {
+    'FOLIO.md': `# K\n\n${fence(
+      [
+        'kinds:',
+        '  note:',
+        '    where: notes/*.md',
+        '    fields:',
+        '      heading: {from: title}',
+        '      n: {from: label, type: number}',
+        '      when: {from: label, type: date}',
+        '      tags: {from: label, type: list}',
+        '  memo:',
+        '    where: memos/*.md',
+        '    fields:',
+        "      id: {from: name, pattern: '^([a-z]+-\\d+)'}",
+        '      after: {from: label, type: list, of: link, to: memo}',
+      ].join('\n'),
+    )}\n`,
+    'notes/a.md': '# A\n\n**N:** 1\n\n**When:** 2026-10-16\n\n**Tags:** x, y\n',
+    'notes/b.md': '# B\n\n**N:** 2\n',
+    'memos/m-1.md': '# m-1\n',
+  }
+  const { root, store, model, data } = await served(files)
+  const documents = documentsOf(model)
+  const table = documents.table.bind(documents)
+  let built = 0
+
+  documents.table = (schema, name) => {
+    built++
+    return table(schema, name)
+  }
+
+  const write = async (name: string, text: string | undefined) => {
+    const file = path.join(root, name)
+
+    if (text === undefined) {
+      fs.rmSync(file)
+    } else {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, text)
+    }
+
+    await model.settled()
+  }
+
+  const read = async (from: typeof data, kind: string) => {
+    const { grid } = await from.query(`select * from kind.${kind}`, root)
+    return { columns: grid.columns.map(({ name, type }) => `${name} ${type}`), rows: grid.rows }
+  }
+
+  const same = async (kind: string) => {
+    const now = Object.fromEntries(
+      fs
+        .readdirSync(root, { recursive: true, withFileTypes: true })
+        .filter(entry => entry.isFile())
+        .map(entry => {
+          const file = path.join(entry.parentPath, entry.name)
+          return [path.relative(root, file), fs.readFileSync(file, 'utf8')]
+        }),
+    )
+    const fresh = await served(now)
+
+    try {
+      assert.deepEqual(await read(data, kind), await read(fresh.data, kind))
+    } finally {
+      fresh.model.close()
+      await fresh.data.close()
+    }
+  }
+
+  const wholeBuilds = async (kind: string, change: () => Promise<void>) => {
+    await read(data, kind)
+    const before = built
+    await change()
+    await same(kind)
+    return built - before
+  }
+
+  try {
+    await same('note')
+    await same('memo')
+
+    assert.equal(
+      await wholeBuilds('note', () => write('notes/a.md', '# A\n\n**N:** 9\n\n**Tags:** z\n')),
+      0,
+    )
+    assert.equal(await wholeBuilds('note', () => write('notes/c.md', '# C\n\n**N:** 3\n')), 0)
+    assert.equal(await wholeBuilds('note', () => write('notes/b.md', undefined)), 0)
+    assert.equal(
+      await wholeBuilds('note', async () => {
+        await write('notes/\u{1F600}.md', '# Smile\n\n**N:** 4\n')
+        await write('notes/\uFF21.md', '# Wide\n\n**N:** 5\n')
+      }),
+      0,
+    )
+
+    const racing = await Promise.all([read(data, 'note'), read(data, 'note')])
+    assert.deepEqual(racing[0], racing[1])
+
+    await write('notes/c.md', '# C\n\n**N:** 30\n')
+    const both = await Promise.all([read(data, 'note'), read(data, 'note')])
+    assert.deepEqual(both[0], both[1])
+    await same('note')
+
+    assert.equal(
+      await wholeBuilds('note', () => write('notes/c.md', '# C\n\n**When:** 2026-10-16T10:30Z\n')),
+      1,
+    )
+    assert.equal(await wholeBuilds('note', () => write('notes/c.md', '# C\n')), 1)
+    assert.equal(await wholeBuilds('note', () => write('notes/c.md', '# C\n\n**N:** 31\n')), 0)
+    assert.equal(
+      await wholeBuilds('note', () => write('notes/c.md', '# C\n\n**When:** 2026-10-16T10:30Z\n')),
+      1,
+    )
+    assert.equal(
+      fs
+        .readdirSync(store, { recursive: true })
+        .filter(name => path.basename(String(name)).startsWith('kind.note@')).length,
+      1,
+    )
+    assert.equal(
+      await wholeBuilds('memo', () => write('memos/m-2.md', '# m-2\n\n**After:** m-1\n')),
+      1,
+    )
+    assert.equal(
+      await wholeBuilds('note', () =>
+        write('FOLIO.md', files['FOLIO.md'].replace('      n: {from: label, type: number}\n', '')),
+      ),
+      1,
+    )
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
+test('a kind whose next version fails to build is built whole by the next query', async () => {
+  const { root, model, data } = await served({
+    'FOLIO.md': `# K\n\n${fence('kinds:\n  note:\n    where: notes/*.md\n    fields:\n      n: {from: label, type: number}')}\n`,
+    'notes/a.md': '# A\n\n**N:** 1\n',
+  })
+  const documents = documentsOf(model)
+  const changes = documents.changes.bind(documents)
+  const read = async () => (await data.query('select n.n from kind.note n', root)).grid.rows
+
+  try {
+    assert.deepEqual(await read(), [[1]])
+
+    documents.changes = (key, since) => {
+      const found = changes(key, since)
+      return found && { ...found, rows: found.rows.map(row => ({ ...row, n: 'two' })) }
+    }
+
+    fs.writeFileSync(path.join(root, 'notes/a.md'), '# A\n\n**N:** 2\n')
+    await model.settled()
+    await assert.rejects(read())
+    documents.changes = changes
+
+    assert.deepEqual(await read(), [[2]])
+    assert.deepEqual(await read(), [[2]])
   } finally {
     model.close()
     await data.close()
@@ -297,6 +467,7 @@ test('a document table read again at the same version is not built again', async
   const documents = documentsOf(model)
   const table = documents.table.bind(documents)
   let built = 0
+
   documents.table = (schema, name) => {
     built++
     return table(schema, name)

@@ -66,6 +66,7 @@ export class Embedder {
     const ready = new Promise<void>((resolve, reject) => {
       prepared = { resolve, reject }
     })
+
     const died = (message: string) => {
       if (this.#worker?.thread !== thread) {
         return

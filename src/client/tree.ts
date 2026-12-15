@@ -249,7 +249,8 @@ export class Tree {
   }
 
   #showProblems(item: HTMLLIElement, at: string, inside: boolean): void {
-    const row = item.firstElementChild as HTMLElement | null
+    const first = item.firstElementChild
+    const row = first instanceof HTMLElement ? first : null
     const count = inside
       ? [...this.#problems.keys()].some(path => path.startsWith(`${at}/`))
         ? 1

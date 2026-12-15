@@ -184,6 +184,7 @@ function include(
   }
 
   const holder = chain[chain.length - 1]
+
   const problem = (why: IncludeProblem['why']) => {
     const { line, column } = holder
     out.problems.push({ file: holder.file, line, column, target, why })
@@ -377,6 +378,7 @@ export function includedIn(text: string): string[] {
     }
 
     let lead = brace + 9
+
     while (lead < solidEnd && /\s/.test(text[lead])) {
       lead++
     }

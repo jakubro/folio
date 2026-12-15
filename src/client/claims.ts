@@ -1,5 +1,6 @@
 /** Figures typed into prose and tied to data: a typed figure matches its data at the precision typed. */
 
+import { must } from '../checks.ts'
 import type { Embedded } from '../server/data.ts'
 
 export interface Verdict {
@@ -267,7 +268,7 @@ function dateOf(text: string): Day | undefined {
       ? 'month-day'
       : 'month-year'
   return {
-    year: numbers.at(-1) as number,
+    year: must(numbers.at(-1), 'the year'),
     month: month + 1,
     ...(numbers.length > 1 && { day: numbers[0] }),
     style,

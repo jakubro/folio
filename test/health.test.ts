@@ -310,6 +310,7 @@ test("the exact answer holds a change a path's check took, under way or after a 
     const held = new Map<string, Promise<void>>()
     const hold = (name: string) =>
       held.set(name, new Promise(resolve => holds.set(name, () => resolve(undefined))))
+
     const letGo = (name: string) => {
       holds.get(name)?.()
       held.delete(name)
@@ -384,6 +385,7 @@ test('a check under way counts the documents it works through, and keeps its cou
   const { model, data, health } = await served(notes)
   const seen: { checked: number; of: number }[] = []
   let done = false
+
   const watch = () => {
     if (health.progress) {
       seen.push({ ...health.progress })
@@ -488,6 +490,7 @@ test('a restart reuses the last results of documents unchanged since, and checks
     await model.start()
     return { model, data, health: healthOf(model, data) }
   }
+
   const first = await start()
 
   try {
@@ -520,12 +523,14 @@ test('a document removed while Folio was stopped breaks the links to it on the n
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-health-store-'))
   fs.writeFileSync(path.join(root, 'linker.md'), '# Linker\n\nSee [target](target.md).\n')
   fs.writeFileSync(path.join(root, 'target.md'), '# Target\n')
+
   const start = async () => {
     const model = new Model(root, store, indexer, () => {})
     const data = new Data(root, store)
     await model.start()
     return { model, data, health: healthOf(model, data) }
   }
+
   const first = await start()
 
   try {
@@ -816,11 +821,13 @@ test('a check that only ran out of time is checked again on the next check, afte
     const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-health-store-'))
     fs.writeFileSync(path.join(root, 'n.csv'), 'n\n1\n')
     fs.writeFileSync(path.join(root, 'slow.md'), '# Slow\n\nIt has {value: n.csv#0.n}.\n')
+
     const start = async (data: Data) => {
       const model = new Model(root, store, indexer, () => {})
       await model.start()
       return { model, data, health: healthOf(model, data) }
     }
+
     const first = await start(new SlowOnceData(root, store))
 
     try {
@@ -881,6 +888,7 @@ test('a change runs again only the rules and queries reading the tables it moved
     QueryCountingData,
   )
   data.useDocuments(documentsOf(model))
+
   const settled = async (file: string, text: string, marker: string) => {
     fs.writeFileSync(path.join(root, file), text)
     await until(async () => model.held(file)?.some(block => block.text.includes(marker)) ?? false)
@@ -889,9 +897,11 @@ test('a change runs again only the rules and queries reading the tables it moved
     await health.state()
     return [...new Set(data.queries)].sort()
   }
+
   // A check after a save never walks every document in the folder.
   let visited = 0
   const every = model.paths.bind(model)
+
   model.paths = () => {
     visited++
     return every()
@@ -1137,6 +1147,29 @@ test('a component fence unread, drawn by no script or by two, or reading missing
   }
 })
 
+test("a component fence's query is read with its own options, so only the fence naming a missing file is listed", async () => {
+  const { root, model, data, health } = await served({
+    'ones/rows.csv': 'n\n1\n',
+    'rows.sql': "select * from '/{board}rows.csv'",
+    'lib/list.js': 'export default () => {}\n',
+    'page.md':
+      '# Page\n\n```component list\nboard: ones/\ndata:\n  rows: rows.sql\n```\n\n```component list\nboard: nope/\ndata:\n  rows: rows.sql\n```\n\n> ```component list\n> board: gone/\n> data:\n>   rows: rows.sql\n> ```\n\n- ```component list\n  board: lost/\n  data:\n    rows: rows.sql\n  ```\n',
+  })
+  componentsOf(model).use([path.join(root, 'lib')])
+
+  try {
+    const problems = (await health.state()).problems.map(({ kind, line }) => [kind, line])
+    assert.deepEqual(problems, [
+      ['query', 9],
+      ['query', 15],
+      ['query', 21],
+    ])
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
 test('a component is missing while no components folder is named, and a kept result follows the folders', async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-health-')))
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-health-store-'))
@@ -1216,13 +1249,14 @@ test('a store Folio cannot write is logged once a part and never stops it; its w
     )
 
     // Removing a document writes nothing a full store refuses, so it says nothing of the store recovering.
+    const removing = logged.length
     fs.writeFileSync(path.join(root, 'c.md'), '# c.md\n')
     await until(async () => model.held('c.md') !== undefined)
     fs.rmSync(path.join(root, 'c.md'))
     await until(async () => model.held('c.md') === undefined)
     await model.flush()
     assert.deepEqual(
-      logged.filter(line => line.endsWith("writing Folio's store again")),
+      logged.slice(removing).filter(line => line.endsWith("writing Folio's store again")),
       [],
     )
 

@@ -412,6 +412,7 @@ function setup() {
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-history-'))
   const history = new History(root, store, () => {}, split)
   fs.mkdirSync(path.join(root, 'notes'))
+
   const commit = (date: string, cwd = root) => {
     const env = {
       ...process.env,
@@ -628,6 +629,7 @@ test('a .git file pointing at a repository outside the folder lends it no histor
     GIT_COMMITTER_EMAIL: 'a@a',
   }
   fs.writeFileSync(path.join(outside, 'page.md'), '# Secret elsewhere\n')
+
   for (const args of [
     ['init', '-q'],
     ['add', '.'],
@@ -635,6 +637,7 @@ test('a .git file pointing at a repository outside the folder lends it no histor
   ]) {
     execFileSync('git', args, { cwd: outside, env })
   }
+
   const { root, history } = setup()
   fs.mkdirSync(path.join(root, 'borrowed'))
   fs.writeFileSync(path.join(root, 'borrowed/.git'), `gitdir: ${path.join(outside, '.git')}\n`)
@@ -705,7 +708,7 @@ test('a git directory inside the folder pointing its common directory or objects
   fs.writeFileSync(path.join(outside, 'secret.md'), '# Private\n\nCANARY_PRIVATE\n')
 
   for (const args of [
-    ['init', '-q'],
+    ['init', '-q', '-b', 'main'],
     ['add', '.'],
     ['commit', '-q', '-m', 's'],
   ]) {

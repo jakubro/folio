@@ -87,6 +87,7 @@ test("mcp takes the Folio to read as its address on this machine or a socket's p
       written,
     )
   }
+
   assert.deepEqual(parseOptions(['mcp', 'http://localhost/']), {
     command: 'mcp',
     port: 80,
@@ -112,6 +113,7 @@ test("mcp takes the Folio to read as its address on this machine or a socket's p
   for (const written of ['https://localhost:9001/', 'example.com:8640', 'http://10.0.0.2:8640/']) {
     refuses(['mcp', written], [written, 'localhost'], 'folio mcp')
   }
+
   refuses(['mcp', 'localhost:0'], ['port: 0'], 'folio mcp')
 
   for (const twice of [
@@ -120,6 +122,7 @@ test("mcp takes the Folio to read as its address on this machine or a socket's p
   ]) {
     refuses(['mcp', ...twice], ['one Folio'], 'folio mcp')
   }
+
   refuses(['mcp', 'a.sock', 'b.sock'], ['one Folio', '2'], 'folio mcp')
 })
 

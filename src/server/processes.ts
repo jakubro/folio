@@ -1,6 +1,7 @@
 /** Whether a process that left something behind is still running, told apart from a later one given its id. */
 
 import fs from 'node:fs'
+import { codeOf } from '../checks.ts'
 
 /** A container may mount the /proc of an outer pid namespace, where /proc/<pid> is another process. */
 const OWN_PROC = Number.parseInt(stat('self') ?? '', 10) === process.pid
@@ -11,9 +12,9 @@ export function startOf(pid: number | 'self'): string {
   return line?.slice(line.lastIndexOf(')') + 2).split(' ')[19] ?? '0'
 }
 
-/** Whether the process `pid` that started at `start` still runs; with no start known, any process of that id. */
-export function alive(pid: number, start?: string): boolean {
-  return running(pid) && (start === undefined || start === '0' || startOf(pid) === start)
+/** Whether the process `pid` that started at `start` still runs; a start of "0" matches any process of that id. */
+export function alive(pid: number, start: string): boolean {
+  return running(pid) && (start === '0' || startOf(pid) === start)
 }
 
 function running(pid: number): boolean {
@@ -21,7 +22,7 @@ function running(pid: number): boolean {
     process.kill(pid, 0)
     return true
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
+    return codeOf(error) === 'EPERM'
   }
 }
 

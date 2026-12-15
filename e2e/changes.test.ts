@@ -26,6 +26,7 @@ test('Never read, Open a changed page, Previous version, Clears by reading, Remo
     page.$$eval('.read-mark:not([hidden]):not(.clearing)', found =>
       found.map(mark => mark.className.replace('read-mark ', '')).sort(),
     )
+
   const openPlan = async () => {
     const page = await context.newPage()
     await page.goto(`${served.base}/duty.md`)
@@ -238,6 +239,7 @@ test('Tree marks, Catch-up view, Open from it, Empties by reading, Unread docume
     'unread.md': text('delta'),
   })
   const served = await serveFolder(folder)
+
   const listed = async () => {
     const response = await fetch(`${served.base}/?changed`)
     const { documents } = (await response.json()) as {
@@ -434,6 +436,7 @@ test('Groups, One group each, Order, Empty, Catch up, Other sections: changes si
 
 test("Timeline, Past version, Compare, A block's past, Nested repositories, No history, Value history, Folder untouched: history of a document and of a value", async () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-e2e-history-')))
+
   const commit = (date: string, cwd = folder, name = 'Ada Pump') => {
     const env = {
       ...process.env,
@@ -452,6 +455,7 @@ test("Timeline, Past version, Compare, A block's past, Nested repositories, No h
     spawnSync('git', ['add', '.'], { cwd, env })
     spawnSync('git', ['commit', '-q', '-m', 'snapshot'], { cwd, env })
   }
+
   const log = (night: string) =>
     `# Log\n\nThe north pump runs at ${night}.\n\nValves close when full.\n`
   writeIn(folder, {
@@ -587,6 +591,7 @@ test('Old file time, Included file, Unchanged content, Ordinary save: the upstre
         upstream: { path: string; how: string; at: string }[]
       }
     ).upstream
+
   const read = async (shown: string) => {
     const page = await context.newPage()
     await page.goto(`${served.base}/report.md`)
@@ -596,6 +601,7 @@ test('Old file time, Included file, Unchanged content, Ordinary save: the upstre
     await waitFor(async () => (await upstream()).length === 0)
     await new Promise(resolve => setTimeout(resolve, 500))
   }
+
   const long = new Date('2020-01-01T00:00:00Z')
   const settle = () => new Promise(resolve => setTimeout(resolve, 1500))
   const named = async () => (await upstream()).map(({ path: p, how }) => `${p} ${how}`)
@@ -760,6 +766,7 @@ test('What it affects, What changed upstream, Counts as new, Broken link, Unaffe
 
 test('Pick a period, Contents, Busy periods, Open from it, Freeze, Folder untouched: digests of a period', async () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-e2e-digest-')))
+
   const commit = (date: string) => {
     const env = {
       ...process.env,
@@ -778,6 +785,7 @@ test('Pick a period, Contents, Busy periods, Open from it, Freeze, Folder untouc
     spawnSync('git', ['add', '-A', '.'], { cwd: folder, env })
     spawnSync('git', ['commit', '-q', '-m', 'snapshot'], { cwd: folder, env })
   }
+
   writeIn(folder, {
     'pumps/old.md': '# Old\n\nThe pump runs at night.\n\nValves close.\n',
     'pumps/gone.md': '# Gone\n\nSoon removed.\n',
@@ -951,6 +959,7 @@ async function readAll(base: string, urlPath: string): Promise<void> {
   const drawn = await page.$$eval('.markdown-body > [data-folio-id]', blocks =>
     blocks.map(block => (block as HTMLElement).dataset.folioId),
   )
+
   // A block an include stands in for is listed but never drawn, so never read.
   const unread = async () => {
     const { blocks } = await (await fetch(`${base}/${urlPath}?read`)).json()
@@ -1129,10 +1138,12 @@ test("each block is marked by its parts or whole - a list item, code lines, a fi
         .join('\n')}\n\nAfter the table.\n`
     writeIn(folder, { 'runs.md': runs([]) })
     const served = await serveFolder(folder)
+
     const marked = async () => {
       const { marks } = await (await fetch(`${served.base}/runs.md?read`)).json()
       return ((marks[0]?.parts?.marked ?? []) as { at: number }[]).map(({ at }) => at)
     }
+
     const aligned = (page: Page) =>
       page.evaluate(() =>
         [
@@ -1249,12 +1260,14 @@ test('Fold, Unfold, A closed details, Not read while folded: a folded section ke
     ].join('\n\n')
   writeIn(folder, { 'pumps.md': pumps('runs at night', 'sits in the shed') })
   const served = await serveFolder(folder)
+
   const open = async () => {
     const page = await context.newPage()
     await page.goto(`${served.base}/pumps.md`)
     await page.waitForSelector('.markdown-body > [data-folio-version]')
     return page
   }
+
   const shown = (page: Page) =>
     page.evaluate(() => {
       const top = (element: Element | null | undefined) =>

@@ -480,6 +480,7 @@ export class Reads {
 
   #shownVia(page: string): Map<string, Set<string>> {
     const shown = new Map<string, Set<string>>()
+
     const walk = (from: string, blocks: Block[], depth: number) => {
       for (const block of depth < INCLUDES_DEEP ? blocks : []) {
         for (const written of includedIn(block.text)) {

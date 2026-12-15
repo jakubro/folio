@@ -11,19 +11,19 @@ Every file's address is its path in the folder, so links between files work as t
 | `/?files` | The served folder's own listing |
 | `/favicon.ico` | Folio's icon, a navy F on a light blue square, unless the folder holds a `favicon.ico` of its own |
 | `/<folder>/` | The folder's listing; the address without its closing slash redirects to it |
-| Any other address | Folio's not-found page, with a 404: the address, a link to the history of a document that lived there - wherever it moved since - and the documents of the folder with the same file name. Saving a document at the address turns the page into it. A tab open on a document that is moved or renamed while Folio runs goes to its new place instead. An address with a query that names nothing answers a plain-text 404 |
+| Any other address | Folio's not-found page, with a 404: the address, a link to the history of a document that lived there — wherever it moved since — and the documents of the folder with the same file name. Saving a document at the address turns the page into it. A tab open on a document that is moved or renamed while Folio runs goes to its new place instead. An address with a query that names nothing answers a plain-text 404 |
 | `/<path>?raw` | The file's text with its includes expanded |
 | `/?component=<name>` | The script a component of that name draws with, from the first components folder holding it |
 | `/?components` | The components folders, as JSON, and each component by its name: the script it is drawn from, its version, and any script of the same name a later folder holds |
 | `/<path>?table=<name>` to a database | One table of the database, 200 rows at a time |
 | `/<path>?filter=<filter>` to a data file | Its page showing only the records a field's value or range keeps, as picked in its statistics |
-| `/<path>?view=<views>` | The page with its tables' views - sort, filters, hidden columns, rows shown - as they were when the address was copied |
+| `/<path>?view=<views>` | The page with its tables' views — sort, filters, hidden columns, rows shown — as they were when the address was copied |
 | `/<path>?conventions` | What the folder declares of the document, as JSON: the declarations applying to it, in the order they layer, and its kind and fields |
 | `/<path>?model` | The file's blocks in Folio's model of the folder, as JSON: each block's id, kind, lines and the start of its text |
 | `/<folder>/?model` | Whether the model is complete, and how many documents it holds under the folder |
 | `/?stale` | Documents that have probably outlived their use, oldest change first, each with why, following every change live; Folio only lists them |
 | `/?stale-data` | The same as JSON |
-| `/?needs-data` | What needs you as JSON: each item's source - `error`, `problem`, `attention` or `changed` - document, line and what is wrong, and whether every part is known; before Folio has read the folder, each part answers as it was last shown |
+| `/?needs-data` | What needs you as JSON: each item's source — `error`, `problem`, `attention` or `changed` — document, line and what is wrong, and whether every part is known; before Folio has read the folder, each part answers as it was last shown |
 | `/?catch-up` | The catch-up list: every document read before whose blocks changed since, newest change first |
 | `/?changed` | The catch-up list as JSON |
 | `/?health` | Everything wrong in the folder, grouped by kind and by folder |

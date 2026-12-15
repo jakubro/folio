@@ -5,6 +5,7 @@
 
 import { parentPort } from 'node:worker_threads'
 import { parseAllDocuments } from 'yaml'
+import { messageOf } from '../checks.ts'
 import { cycleIn } from '../client/cycles.ts'
 
 parentPort?.on(
@@ -28,7 +29,7 @@ function parsed(text: string, aliases: number, bytes: number): { json?: string; 
         ? { error: `The file expands to more than ${bytes / 1024 / 1024} MB.` }
         : { json: JSON.stringify(value, plain), ...(errors.length > 0 && { error: errors[0] }) }
   } catch (error) {
-    return { error: (error as Error).message.split('\n')[0] }
+    return { error: messageOf(error).split('\n')[0] }
   }
 }
 
@@ -55,6 +56,7 @@ function plain(this: Record<string, unknown>, key: string, value: unknown): unkn
  */
 function expanded(value: unknown, limit: number): number {
   const sizes = new Map<object, number>()
+
   const size = (node: unknown): number => {
     if (node === null || typeof node !== 'object') {
       return typeof node === 'bigint'

@@ -4,7 +4,7 @@ import type { Code, Nodes, Root } from 'mdast'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
 import { parse as parseYaml } from 'yaml'
-import { readComponent } from '../client/component.ts'
+import { entryKey, readComponent } from '../client/component.ts'
 import { cycleIn } from '../client/cycles.ts'
 import { MARKED, unmarked } from '../client/unresolved.ts'
 import { gfm } from './gfm.ts'
@@ -25,6 +25,7 @@ export interface QueryFence {
 const MARKDOWN = unified().use(remarkParse).use(gfm)
 const WHITE = /\s/
 const QUERY = /^query(?:\s+(\S+))?\s*$/
+const COMPONENT = /(?:`{3,}|~{3,})[ \t]*component\b/
 const CLAIM_CLOSE = /^<\/data\s*>$/i
 const CODES = new Map<string, Code[]>()
 const CODES_KEPT = 32
@@ -116,9 +117,10 @@ export function claimsIn(text: string): Claim[] {
   return claimsOf(MARKDOWN.parse(text))
 }
 
-export function referencesIn(text: string): string[] {
+export function referencesIn(text: string, keyed = false): string[] {
   const tree = MARKDOWN.parse(text)
   const found: string[] = claimsOf(tree).map(({ reference }) => reference)
+
   const visit = (node: Nodes) => {
     if (
       node.type === 'paragraph' &&
@@ -152,7 +154,7 @@ export function referencesIn(text: string): string[] {
     }
 
     if (code.lang === 'component') {
-      found.push(...componentData(code.value))
+      found.push(...componentData(code.value, keyed))
     }
   }
 
@@ -162,6 +164,7 @@ export function referencesIn(text: string): string[] {
 /** The opening and closing tags of an inline element parse as separate HTML nodes around its text. */
 function claimsOf(tree: Root): Claim[] {
   const found: Claim[] = []
+
   const visit = (node: Nodes) => {
     if (!('children' in node)) {
       return
@@ -199,6 +202,7 @@ function plain(node: Nodes): string {
 
 function codeIn(tree: Root): Code[] {
   const found: Code[] = []
+
   const visit = (node: Nodes) => {
     if (node.type === 'code') {
       found.push(node)
@@ -211,12 +215,18 @@ function codeIn(tree: Root): Code[] {
   return found
 }
 
-export function componentData(source: string): string[] {
+export function componentData(source: string, keyed = false): string[] {
   try {
-    return Object.values(readComponent(source).data)
+    const { data, options } = readComponent(source)
+    return Object.values(data).map(reference => (keyed ? entryKey(reference, options) : reference))
   } catch {
     return []
   }
+}
+
+/** A block's references with component entries keyed by their fence's options, which stored references omit. */
+export function entriesOf({ text, references }: { text: string; references?: string[] }): string[] {
+  return references && COMPONENT.test(text) ? referencesIn(text, true) : (references ?? [])
 }
 
 function chartUrls(source: string): string[] {
@@ -237,6 +247,7 @@ function chartUrls(source: string): string[] {
   }
 
   const found: string[] = []
+
   const visit = (node: unknown) => {
     if (node === null || typeof node !== 'object') {
       return
@@ -411,6 +422,7 @@ function claimOpening(text: string): string | undefined {
 
     return found
   }
+
   const [closes, doubles, singles, bare] = [next(/>/), next(/"/), next(/'/), next(/[\s"'=<>`]/)]
   const tag = closes[5]
 

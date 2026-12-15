@@ -73,6 +73,7 @@ test('Many flagged blocks: a long page with hundreds of failing embeds settles i
     'many.md': parts(n => `{value: none-${n}.csv#0.x}`),
   })
   const served = await serveFolder(folder)
+
   const timed = async (urlPath: string, done: () => boolean) => {
     const page = await context.newPage()
     const started = Date.now()
@@ -557,16 +558,19 @@ test("Read context, Looking at, Pause, Resume: agents share the reader's context
       .getAttribute('data-folio-id')
 
     let looking: { page: string; block?: { id: string; text: string } }[] = []
+
     for (let tries = 0; looking[0]?.block?.id !== pump; tries++) {
       assert.ok(tries < 100, 'presence never arrived')
       await new Promise(resolve => setTimeout(resolve, 50))
       looking = (await api('presence')).looking as typeof looking
     }
+
     assert.equal(looking[0].page, 'notes.md')
     assert.match(looking[0].block?.text ?? '', /pump runs at night/)
     assert.equal((await api('reads')).paused, undefined)
 
     await page.mouse.move(0, 400)
+
     for (let tries = 0; looking[0]?.block !== undefined; tries++) {
       assert.ok(tries < 100, 'the block stayed under the pointer after it left')
       await new Promise(resolve => setTimeout(resolve, 50))
@@ -577,9 +581,11 @@ test("Read context, Looking at, Pause, Resume: agents share the reader's context
     await landing.goto(`${served.base}/`)
     await landing.click('.sharing-toggle')
     await landing.waitForSelector('.sharing-toggle[aria-pressed="true"]')
+
     for (const resource of ['presence', 'reads', 'changes', 'needs', 'stale']) {
       assert.equal((await api(resource)).paused, true, resource)
     }
+
     assert.equal((await api('health')).ready, true, "what is not the reader's is still shared")
 
     await landing.click('.sharing-toggle')

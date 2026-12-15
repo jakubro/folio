@@ -5,6 +5,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { must } from '../checks.ts'
 import {
   belowRoot,
   confine,
@@ -24,6 +25,8 @@ export interface Reference {
   format: Format
   part: string
 }
+
+export type Shipped = (name: string) => Reference
 
 /** Binds a file, or every file a pattern matched, to a view; matches carry a `filename` column. */
 export type Source = (
@@ -47,7 +50,24 @@ export const BATCH = 100
 const JSON_FILES = 16
 
 /** A path a query or reference names that Folio will not read; its text names the path as written. */
-export class Unreadable extends Error {}
+export class Unreadable extends Error {
+  missing?: string
+  unresolved?: string[]
+  files?: string[]
+  dirs?: string[]
+
+  constructor(
+    message: string,
+    found: { missing?: string; unresolved?: string[]; files?: string[]; dirs?: string[] } = {},
+  ) {
+    super(message)
+    Object.assign(this, found)
+  }
+}
+
+export function noShipped(name: string): Unreadable {
+  return new Unreadable(`${name} names a file of a components folder, and Folio started with none.`)
+}
 
 /** A file a pattern matched, with its path in the served folder. */
 export interface Matched extends Reference {
@@ -67,12 +87,19 @@ export interface Runner {
 }
 
 interface Planning {
+  shipped?: Shipped
   documents?: Documents
   reserve?: (readers: number) => void
   absolute?: boolean
   walks?: Walks
   /** Only what the query reads: nothing is bound and no SQL rebuilt, so only parsing needs the engine. */
   filesOnly?: boolean
+  values?: Record<string, unknown>
+}
+
+interface Expanded {
+  names: string[]
+  stacked: boolean
 }
 
 interface Walked {
@@ -103,6 +130,7 @@ const READERS = new Set([
   'parquet_scan',
 ])
 const GENERATORS = new Set(['range', 'generate_series', 'unnest'])
+export const SHIPPED = 'components:'
 const SCHEME = /^[a-z][a-z\d+.-]*:/i
 const PATTERN = /[*?]/
 const PARSED = new Map<string, string>()
@@ -121,7 +149,15 @@ export async function plan(
   root: string,
   folder: string,
   source: Source,
-  { documents, reserve, absolute = false, walks, filesOnly = false }: Planning = {},
+  {
+    documents,
+    reserve,
+    absolute = false,
+    walks,
+    filesOnly = false,
+    shipped,
+    values,
+  }: Planning = {},
 ): Promise<{
   sql: string
   files: string[]
@@ -129,6 +165,7 @@ export async function plan(
   dirs: string[]
   linked: boolean
   written: string[]
+  used: Record<string, unknown>
 }> {
   const tree = treeOf(await parsed(runner, sql))
 
@@ -146,11 +183,14 @@ export async function plan(
   const tables = new Set<string>()
   const dirs = new Set<string>()
   const written = new Set<string>()
+  const used: Record<string, unknown> = {}
+  const expanded = new Map<Record<string, unknown>, Expanded>()
   let linked = false
+  placeholdersIn(tree.statements, values, used, expanded)
   // The visit below is synchronous, and a walk of a large folder must not hold up the server.
   const walked = new Map(
     await Promise.all(
-      patternsIn(tree.statements).map(
+      patternsIn(tree.statements, expanded).map(
         async name =>
           [
             name,
@@ -161,8 +201,9 @@ export async function plan(
       ),
     ),
   )
+
   const matched = (name: string) => {
-    const found = walked.get(name) as Awaited<ReturnType<typeof matches>> | { error: unknown }
+    const found = must(walked.get(name), `the walk of ${name}`)
 
     if ('error' in found) {
       throw found.error
@@ -180,13 +221,15 @@ export async function plan(
 
     return found.files
   }
+
   // Only the files are asked for: every file named is gathered, a missing one with the rest.
   const unresolved: string[] = []
+
   const located = (name: string) => {
     try {
-      return resolve(name, root, folder, absolute)
+      return resolve(name, root, folder, absolute, shipped)
     } catch (error) {
-      const missing = (error as { missing?: string }).missing
+      const missing = error instanceof Unreadable ? error.missing : undefined
 
       if (!filesOnly || missing === undefined) {
         throw error
@@ -196,14 +239,17 @@ export async function plan(
       return undefined
     }
   }
+
   // A pattern as written, so a link on the way to the folders it walks is heard where it lives.
   const asWritten = (pattern: string) => {
     const asked = absolute ? fromRoot(root, pattern) : pattern
     return asked.startsWith('/') ? path.join(root, asked) : path.resolve(folder, asked)
   }
+
   // Bound once the whole tree is checked, so a refusal never leaves a source half-made and unawaited.
   const bindings: (() => Promise<void>)[] = []
   let inline = 0
+
   const readPattern = (
     record: Record<string, unknown>,
     call: { function_name?: string; arguments?: Argument[] },
@@ -213,9 +259,7 @@ export async function plan(
     literal: { kind: string; text: string },
   ) => {
     if (found.length === 0) {
-      throw Object.assign(new Unreadable(`No data file matches ${literal.text}.`), {
-        dirs: [...dirs],
-      })
+      throw new Unreadable(`No data file matches ${literal.text}.`, { dirs: [...dirs] })
     }
 
     const args = call.arguments as Argument[]
@@ -274,6 +318,7 @@ export async function plan(
       })
     }
   }
+
   const bindDocuments = (record: Record<string, unknown>) => {
     const schema = record.schema_name
 
@@ -292,6 +337,40 @@ export async function plan(
       })
     }
   }
+
+  const stacking = (record: Record<string, unknown>, held: Expanded) => {
+    const found: Matched[] = []
+
+    for (const name of held.names) {
+      if (isPattern(name)) {
+        written.add(asWritten(name))
+        found.push(...matched(name))
+        continue
+      }
+
+      const reference = located(name)
+
+      if (!reference) {
+        continue
+      }
+
+      if (viaLink(name, reference, root, folder, absolute)) {
+        linked = true
+        written.add(reference.written)
+      }
+
+      files.add(relative(root, reference.file))
+      found.push({ ...reference, path: relative(root, reference.file) })
+    }
+
+    const table = String(record.alias)
+    const once = [...new Map(found.map(match => [match.file, match])).values()]
+    bindings.push(async () => {
+      const bound = await source(once, table)
+      rename(record, bound)
+    })
+  }
+
   const visit = (node: unknown) => {
     if (Array.isArray(node)) {
       node.forEach(visit)
@@ -303,8 +382,15 @@ export async function plan(
     }
 
     const record = node as Record<string, unknown>
+    const placed = expanded.get(record)
 
-    if (record.type === 'BASE_TABLE' && fileLike(record) && isPattern(String(record.table_name))) {
+    if (placed) {
+      stacking(record, placed)
+    } else if (
+      record.type === 'BASE_TABLE' &&
+      fileLike(record) &&
+      isPattern(String(record.table_name))
+    ) {
       const found = matched(String(record.table_name))
       written.add(asWritten(String(record.table_name)))
       bindings.push(async () => {
@@ -395,7 +481,7 @@ export async function plan(
   }
 
   if (unresolved.length > 0) {
-    throw Object.assign(new Unreadable(`No data file at ${unresolved[0]}.`), {
+    throw new Unreadable(`No data file at ${unresolved[0]}.`, {
       missing: unresolved[0],
       unresolved,
       files: [...files],
@@ -424,6 +510,7 @@ export async function plan(
     dirs: [...dirs],
     linked,
     written: [...written],
+    used,
   }
 }
 
@@ -598,7 +685,21 @@ export class Walks {
  * Resolve a reference against a folder, or the root after a slash; a whole name beats a split at its last `#`.
  * `absolute` also reads a name starting with root's own path as one below root.
  */
-export function resolve(name: string, root: string, folder: string, absolute = false): Reference {
+export function resolve(
+  name: string,
+  root: string,
+  folder: string,
+  absolute = false,
+  shipped?: Shipped,
+): Reference {
+  if (name.startsWith(SHIPPED)) {
+    if (!shipped) {
+      throw noShipped(name)
+    }
+
+    return shipped(name)
+  }
+
   if (SCHEME.test(name)) {
     throw new Unreadable(`Only the served folder's files can be read, not ${name}.`)
   }
@@ -618,7 +719,7 @@ export function resolve(name: string, root: string, folder: string, absolute = f
     const missing = address.startsWith('/')
       ? path.join(root, address)
       : path.resolve(folder, address)
-    throw Object.assign(new Unreadable(`No data file at ${name}.`), { missing })
+    throw new Unreadable(`No data file at ${name}.`, { missing })
   }
 
   return { ...found, part: asked.slice(hash + 1) }
@@ -655,6 +756,7 @@ async function matches(
   const regex = globOf(pattern)
   const files: Matched[] = []
   const dirs: string[] = []
+
   const walk = async (dir: string, at: string, left: number): Promise<void> => {
     const subdirs: string[] = []
     dirs.push(dir)
@@ -679,6 +781,7 @@ async function matches(
     }
 
     await walk(start, at, depth)
+
     for (const found of files) {
       found.part = part
     }
@@ -780,9 +883,9 @@ async function parsed(runner: Runner, sql: string): Promise<string> {
 }
 
 /** Exactly the names the visit in `plan` reads through a pattern, each of which it looks up walked. */
-function patternsIn(node: unknown): string[] {
+function patternsIn(node: unknown, expanded: Map<Record<string, unknown>, Expanded>): string[] {
   if (Array.isArray(node)) {
-    return node.flatMap(patternsIn)
+    return node.flatMap(held => patternsIn(held, expanded))
   }
 
   if (node === null || typeof node !== 'object') {
@@ -794,8 +897,10 @@ function patternsIn(node: unknown): string[] {
   const { literal } = (call?.arguments?.[0]?.expression ?? {}) as {
     literal?: { kind: string; text: string }
   }
-  const own =
-    record.type === 'BASE_TABLE' && fileLike(record) && isPattern(String(record.table_name))
+  const placed = expanded.get(record)
+  const own = placed
+    ? placed.names.filter(isPattern)
+    : record.type === 'BASE_TABLE' && fileLike(record) && isPattern(String(record.table_name))
       ? [String(record.table_name)]
       : record.type === 'TABLE_FUNCTION' &&
           READERS.has(call?.function_name ?? '') &&
@@ -804,7 +909,87 @@ function patternsIn(node: unknown): string[] {
         ? [literal.text]
         : []
 
-  return [...own, ...Object.values(record).flatMap(patternsIn)]
+  return [...own, ...Object.values(record).flatMap(held => patternsIn(held, expanded))]
+}
+
+const PLACEHOLDER = /\{([A-Za-z_][\w-]*)\}/g
+
+function placeholdersIn(
+  node: unknown,
+  values: Record<string, unknown> | undefined,
+  used: Record<string, unknown>,
+  expanded: Map<Record<string, unknown>, Expanded>,
+): void {
+  if (Array.isArray(node)) {
+    for (const held of node) {
+      placeholdersIn(held, values, used, expanded)
+    }
+
+    return
+  }
+
+  if (node === null || typeof node !== 'object') {
+    return
+  }
+
+  const record = node as Record<string, unknown>
+  const written = String(record.table_name)
+
+  if (record.type === 'BASE_TABLE' && fileLike(record) && new RegExp(PLACEHOLDER).test(written)) {
+    const read = namesOf(written, values, used)
+
+    record.alias ||= written
+
+    if (read.stacked || read.names.length !== 1) {
+      expanded.set(record, read)
+    } else {
+      rename(record, read.names[0])
+    }
+  }
+
+  for (const held of Object.values(record)) {
+    placeholdersIn(held, values, used, expanded)
+  }
+}
+
+function namesOf(
+  written: string,
+  values: Record<string, unknown> | undefined,
+  used: Record<string, unknown>,
+): Expanded {
+  let combinations: Record<string, string>[] = [{}]
+  let stacked = false
+
+  for (const name of new Set([...written.matchAll(PLACEHOLDER)].map(([, held]) => held))) {
+    const held = values?.[name]
+    used[name] = held ?? null
+    // A list stacks with a filename column even when it holds one item, so columns do not change with its length.
+    stacked ||= Array.isArray(held)
+    const items = (Array.isArray(held) ? held : [held]).filter(item => item != null)
+
+    for (const item of items) {
+      if (typeof item === 'object') {
+        throw new Error(
+          `The option ${name} holds ${Array.isArray(item) ? 'a list in a list' : 'a map'}: a table name reads a text, a number or a list of them.`,
+        )
+      }
+    }
+
+    combinations = combinations.flatMap(combination =>
+      items.map(item => ({ ...combination, [name]: String(item) })),
+    )
+  }
+
+  return {
+    names: [
+      ...new Set(
+        combinations.map(combination =>
+          written.replace(PLACEHOLDER, (_, name: string) => combination[name]),
+        ),
+      ),
+    ],
+    stacked,
+  }
 }
 
 /** A CTE or a view is named plainly; a dot, a slash or a `#` marks a file. */

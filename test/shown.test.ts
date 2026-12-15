@@ -120,7 +120,7 @@ test('on a first start nothing is kept: the parts not known yet leave what needs
 })
 
 async function readWithEmbeds(model: Model, data: Data, page: string, reference: string) {
-  const { version } = await data.reads(path.join(model.root, page), reference)
+  const { version } = await data.embedReference(path.join(model.root, page), reference)
   await model.reads.read(
     page,
     (model.held(page) ?? []).map(block => ({
@@ -131,7 +131,7 @@ async function readWithEmbeds(model: Model, data: Data, page: string, reference:
   )
 }
 
-async function counted(files: Record<string, string>) {
+async function counted(files: Record<string, string>, prepare: (root: string) => void = () => {}) {
   const asked = {
     reads: 0,
     read: (_reference: string) => {},
@@ -170,6 +170,7 @@ async function counted(files: Record<string, string>) {
     fs.writeFileSync(path.join(root, name), text)
   }
 
+  prepare(root)
   const model = new Model(root, store, indexer, () => {})
   const data = new Probed(root, store)
   data.useBlocks((file, text) => model.blocksReady(file, text))
@@ -238,6 +239,29 @@ test('a data file in a folder the model does not watch moves the list at the nex
   }
 })
 
+test('a block showing a query is changed since read when its rows differ, not when a file it reads is saved alike', async () => {
+  const { root, model, data } = await counted({
+    'page.md': '# Page\n\n{table: rows.sql}\n',
+    'rows.sql': "select n from 'rows.csv'",
+    'rows.csv': 'n\n1\n',
+  })
+
+  try {
+    await readWithEmbeds(model, data, 'page.md', 'rows.sql')
+    assert.deepEqual((await shownChanges(model, data)).documents, [])
+
+    fs.writeFileSync(path.join(root, 'rows.csv'), 'n\n1\n')
+    await model.settled()
+    assert.deepEqual((await shownChanges(model, data)).documents, [])
+
+    fs.writeFileSync(path.join(root, 'rows.csv'), 'n\n1\n2\n')
+    await until(async () => (await shownChanges(model, data)).documents.length === 1)
+  } finally {
+    model.close()
+    await data.close()
+  }
+})
+
 test('a file written a moment ago moves the catch-up list, what needs you and the outlived list before the model has heard it', async () => {
   const due = "select path from 'due.csv'"
   const later = Date.now() + 2 * 365 * 86_400_000
@@ -260,6 +284,7 @@ test('a file written a moment ago moves the catch-up list, what needs you and th
     'old.csv': 'path\npage.md\n',
   })
   const paths = (found?: { path: string }[]) => (found ?? []).map(({ path: at }) => at)
+
   // Asked together: awaited in turn, the problems' wait for the model would rerun the later lists.
   const lists = async () => {
     const [changed, problems, attention, outlived] = await Promise.all([
@@ -319,6 +344,7 @@ test('a file written a moment ago moves the catch-up list, what needs you and th
 
     await readWithEmbeds(model, data, 'page.md', 'rows.csv')
     let during: ReturnType<typeof changesState> | undefined
+
     asked.read = reference => {
       if (reference === 'rows.csv') {
         asked.read = () => {}
@@ -326,6 +352,7 @@ test('a file written a moment ago moves the catch-up list, what needs you and th
         during = changesState(root, model, data)
       }
     }
+
     await changesState(root, model, data)
     assert.deepEqual(paths((await during)?.documents), ['page.md'])
   } finally {
@@ -337,12 +364,13 @@ test('a file written a moment ago moves the catch-up list, what needs you and th
 test('the outlived list follows the clock: a document passing its year later in the day joins it', async () => {
   const day = 86_400_000
   const hour = 3_600_000
-  const { root, model, data } = await counted({ 'old.md': '# Old\n' })
   const at = Date.now()
   const changed = (at - 365 * day + 3 * hour) / 1000
+  const { model, data } = await counted({ 'old.md': '# Old\n' }, root =>
+    fs.utimesSync(path.join(root, 'old.md'), changed, changed),
+  )
 
   try {
-    fs.utimesSync(path.join(root, 'old.md'), changed, changed)
     await until(async () => (await staleOf(model, data, at + 4 * hour)).documents.length === 1)
     const listed = async (now: number) =>
       (await staleOf(model, data, now)).documents.map(({ path: found }) => found)

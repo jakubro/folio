@@ -157,15 +157,16 @@ test('Table changed in the view: a copy holds the table as the view shows it, fo
 
   const views = {
     [`copies/report.md#^${scores}`]: {
-      filter: 'a',
-      columns: {},
+      sort: [],
+      filters: [{ text: 'a' }],
+      joins: [],
       hidden: ['Score'],
       expanded: false,
     },
     [`copies/report.md#^${runs}/0`]: {
-      sort: { column: 'n', descending: true },
-      filter: '',
-      columns: {},
+      sort: [{ column: 'n', descending: true }],
+      filters: [],
+      joins: [],
       hidden: [],
       expanded: false,
     },
@@ -327,10 +328,12 @@ test("Relative, Absolute, Tooltip, Folder, Data file, As written, Another page, 
   await report().then(page => page.close())
   write({ 'copies/notes é 2.md': '# Notes' })
   const page = await context.newPage()
+
   const copied = async (shift = false) => {
     await page.click('.copy-path', shift ? { modifiers: ['Shift'] } : {})
     return clipboard(page)
   }
+
   const both = async () => [await copied(), await copied(true)]
   const seen: Record<string, unknown> = {}
 

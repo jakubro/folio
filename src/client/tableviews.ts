@@ -322,8 +322,16 @@ export class TableViews {
     this.#list.addEventListener('pointerdown', event => event.preventDefault())
     this.#panel.addEventListener('scroll', () => this.#placeList())
     main.append(this.#control, this.#panel, this.#list, this.#cellFilter)
-    main.addEventListener('pointerover', event => this.#over(event.target as Element))
-    main.addEventListener('pointermove', event => this.#overCell(event.target as Element))
+    main.addEventListener('pointerover', event => {
+      if (event.target instanceof Element) {
+        this.#over(event.target)
+      }
+    })
+    main.addEventListener('pointermove', event => {
+      if (event.target instanceof Element) {
+        this.#overCell(event.target)
+      }
+    })
     main.addEventListener('pointerleave', () => {
       this.#hideControl()
       this.#overCell(main)
@@ -339,12 +347,14 @@ export class TableViews {
     main.addEventListener('click', event => this.#clicked(event))
     main.addEventListener('keydown', event => this.#keyed(event))
     main.addEventListener('focusin', event => {
-      if (!this.#panel.contains(event.target as Node)) {
-        this.#over(event.target as Element)
+      const { target } = event
+
+      if (target instanceof Element && !this.#panel.contains(target)) {
+        this.#over(target)
       }
     })
     main.addEventListener('focusout', event => {
-      const next = event.relatedTarget as Node | null
+      const next = event.relatedTarget instanceof Node ? event.relatedTarget : null
 
       if (!next || (next !== this.#control && !this.#target?.contains(next))) {
         this.#hideControl()
@@ -356,7 +366,7 @@ export class TableViews {
       }
     })
     document.addEventListener('pointerdown', event => {
-      const target = event.target as Node
+      const target = event.target instanceof Node ? event.target : null
 
       if (
         !(this.#panel.hidden || this.#panel.contains(target) || this.#list.contains(target)) &&
@@ -396,6 +406,7 @@ export class TableViews {
         this.#open = table
         this.#target = table
       }
+
       const view = [...held, ...keys].map(key => this.#views.get(key)).find(Boolean)
 
       this.#keys.set(table, keys)
@@ -480,8 +491,10 @@ export class TableViews {
 
     for (const [key, view] of Object.entries(views)) {
       if (view !== null && typeof view === 'object') {
-        this.#views.set(key, fit(view, undefined))
-        this.#unplaced.set(key, this.#views.get(key) as View)
+        const fitted = fit(view, undefined)
+
+        this.#views.set(key, fitted)
+        this.#unplaced.set(key, fitted)
       }
     }
 
@@ -604,14 +617,16 @@ export class TableViews {
         hidden: [...hidden].filter(column => column >= 0),
       })
     }
+
     const visible = new Set(shown)
     const body = table.tBodies[0]
 
     if (body && table.tBodies.length === 1) {
-      const order = [...ordered, ...written.filter(row => !matching.includes(row))].flatMap(row => [
-        row,
-        ...(followers.has(row) ? [followers.get(row) as HTMLTableRowElement] : []),
-      ])
+      const order = [...ordered, ...written.filter(row => !matching.includes(row))].flatMap(row => {
+        const follower = followers.get(row)
+
+        return follower ? [row, follower] : [row]
+      })
 
       for (const [index, row] of order.entries()) {
         if (body.rows[index] !== row) {
@@ -624,8 +639,10 @@ export class TableViews {
       row.hidden = !visible.has(row)
       row.classList.toggle('banded', false)
 
-      if (followers.has(row)) {
-        ;(followers.get(row) as HTMLTableRowElement).hidden = row.hidden
+      const follower = followers.get(row)
+
+      if (follower) {
+        follower.hidden = row.hidden
       }
     }
 
@@ -923,6 +940,7 @@ export class TableViews {
   /** A badge dragged along the line slides between the words, which stay where they are. */
   #draggable(table: HTMLTableElement, strip: HTMLElement): void {
     const badges = () => [...strip.querySelectorAll<HTMLElement>(':scope > .table-badge')]
+
     const target = (event: DragEvent) => {
       const at = badges().findIndex(badge => {
         const box = badge.getBoundingClientRect()
@@ -933,6 +951,7 @@ export class TableViews {
       })
       return at < 0 ? badges().length : at
     }
+
     const unmark = () => {
       for (const badge of badges()) {
         badge.classList.remove('table-drop')
@@ -942,7 +961,8 @@ export class TableViews {
     }
 
     strip.addEventListener('dragstart', event => {
-      const badge = (event.target as Element).closest<HTMLElement>('.table-badge')
+      const badge =
+        event.target instanceof Element ? event.target.closest<HTMLElement>('.table-badge') : null
 
       if (badge && event.dataTransfer) {
         this.#dragged = { table, at: Number(badge.dataset.at) }
@@ -962,7 +982,7 @@ export class TableViews {
       ;(badges()[at] ?? strip).classList.add(at < badges().length ? 'table-drop' : 'table-drop-end')
     })
     strip.addEventListener('dragleave', event => {
-      if (!strip.contains(event.relatedTarget as Node | null)) {
+      if (!(event.relatedTarget instanceof Node && strip.contains(event.relatedTarget))) {
         unmark()
       }
     })
@@ -1032,8 +1052,9 @@ export class TableViews {
     const written =
       this.#written.get(table) ??
       [...(table.tBodies[0]?.rows ?? [])].filter(row => !row.hasAttribute('data-follows'))
-    const placed =
-      layoutOf(written)[written.indexOf(cell.parentElement as HTMLTableRowElement)] ?? []
+    const parent = cell.parentElement
+    const line = parent instanceof HTMLTableRowElement ? written.indexOf(parent) : -1
+    const placed = layoutOf(written)[line] ?? []
     const column = placed.findIndex(
       (standing, at) => standing === cell && !view.hidden.includes(names[at]),
     )
@@ -1083,7 +1104,12 @@ export class TableViews {
   }
 
   #clicked(event: MouseEvent): void {
-    const target = event.target as Element
+    const { target } = event
+
+    if (!(target instanceof Element)) {
+      return
+    }
+
     const cell = target.closest('th')
     const table = cell?.closest<HTMLTableElement>(TABLES)
 
@@ -1103,7 +1129,11 @@ export class TableViews {
    * at the end of the page: Tab from it goes on from the last header, Shift+Tab goes back to it.
    */
   #keyed(event: KeyboardEvent): void {
-    const target = event.target as Element
+    const { target } = event
+
+    if (!(target instanceof Element)) {
+      return
+    }
 
     if (target === this.#control && event.key === 'Tab' && this.#target) {
       const last = lastHeader(this.#target)
@@ -1354,6 +1384,7 @@ export class TableViews {
           setFirst(view, name, written)
           this.#changed(table)
         }
+
         offers.set(`column:${name}`, this.#offering({ table, index, field, pick }))
       }
 
@@ -1561,21 +1592,17 @@ export class TableViews {
  * Whatever of a view still names a column of the table, or all of it without columns to check, and is
  * well formed; the rest is dropped quietly.
  */
-function fit(
-  view: Partial<Omit<View, 'sort'>> & { sort?: unknown; filter?: unknown; columns?: unknown },
-  names: string[] | undefined,
-): View {
+function fit(view: Partial<View>, names: string[] | undefined): View {
   const known = (name: unknown): name is string =>
     typeof name === 'string' && (names === undefined || names.includes(name))
-  // An address written before sorts had levels holds one sorted column.
-  const levels: unknown[] = Array.isArray(view.sort) ? view.sort : view.sort ? [view.sort] : []
+  const levels: unknown[] = Array.isArray(view.sort) ? view.sort : []
   const sort = levels.flatMap(level => {
     const { column, descending } = (level ?? {}) as Partial<Level>
     return known(column) ? [{ column, descending: descending === true }] : []
   })
   const line = Array.isArray(view.filters)
     ? lineFitted(view.filters, view.joins, known)
-    : earlier(view, known)
+    : { filters: [], joins: [] }
 
   return {
     sort: sort.filter(
@@ -1611,23 +1638,6 @@ function lineFitted(
   }
 
   return line
-}
-
-/** An address written before badges holds Filter rows' text and one filter per column, all applying. */
-function earlier(
-  view: { filter?: unknown; columns?: unknown },
-  known: (name: unknown) => name is string,
-): Pick<View, 'filters' | 'joins'> {
-  const columns =
-    view.columns !== null && typeof view.columns === 'object' ? Object.entries(view.columns) : []
-  const filters = [
-    ...(typeof view.filter === 'string' && view.filter ? [{ text: view.filter }] : []),
-    ...columns.flatMap(([column, text]) =>
-      known(column) && typeof text === 'string' && text ? [{ column, text }] : [],
-    ),
-  ]
-
-  return { filters, joins: filters.slice(1).map(() => 'and') }
 }
 
 function askingOf(
@@ -1964,7 +1974,8 @@ function headerRow(table: HTMLTableElement): HTMLTableCellElement[] {
 
 function columnOf(table: HTMLTableElement, cell: HTMLTableCellElement): number {
   const head = [...(table.tHead?.rows ?? [])]
-  const row = head.indexOf(cell.parentElement as HTMLTableRowElement)
+  const parent = cell.parentElement
+  const row = parent instanceof HTMLTableRowElement ? head.indexOf(parent) : -1
   return row < 0 ? cell.cellIndex : layoutOf(head)[row].indexOf(cell)
 }
 

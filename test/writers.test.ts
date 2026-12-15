@@ -85,6 +85,7 @@ test('an empty read cleared of writers is not taken for the empty file a later r
   const writers = new Writers(new URL(`data:text/javascript,${encodeURIComponent(GATED)}`))
   const settling = writers.settled(file)
   const touch = (name: string) => fs.writeFileSync(path.join(folder, name), '')
+
   const awaited = async (name: string) => {
     for (const until = Date.now() + 5000; !fs.existsSync(path.join(folder, name)); ) {
       assert.ok(Date.now() < until, `no check asked: ${name}`)

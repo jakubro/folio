@@ -5,7 +5,7 @@
     "build": "tsc && esbuild src/levels.tsx --bundle --format=esm --minify --banner:js='/** The ridge levels component, built from src/levels.tsx. */' --outfile=levels.js"
   },
   "devDependencies": {
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
     "react": "19.3.1",

@@ -8,6 +8,7 @@ export type Watch = (dir: string, onChange: (name?: string) => void) => { close(
 interface Held {
   count: number
   watcher?: { close(): void }
+  serial?: number
   /** The folder's device and inode when watched: a folder made again under the name needs a watch of its own. */
   identity?: string
 }
@@ -22,6 +23,8 @@ const watchFolder: Watch = (dir, onChange) => {
   return watcher
 }
 
+let opens = 0
+
 export class WatchRegistry {
   readonly #held = new Map<string, Held>()
   readonly #onChange: (dir: string, name?: string) => void
@@ -34,6 +37,10 @@ export class WatchRegistry {
 
   get folders(): string[] {
     return [...this.#held.keys()]
+  }
+
+  opened(dir: string): number | undefined {
+    return this.#held.get(dir)?.serial
   }
 
   acquire(dir: string): void {
@@ -62,6 +69,7 @@ export class WatchRegistry {
   #open(dir: string, held: Held): void {
     held.watcher?.close()
     held.watcher = undefined
+    held.serial = undefined
     held.identity = identityOf(dir)
 
     try {
@@ -72,6 +80,7 @@ export class WatchRegistry {
 
         this.#onChange(dir, name)
       })
+      held.serial = ++opens
     } catch {
       // A folder that does not exist yet has nothing to report; its count still balances release().
     }

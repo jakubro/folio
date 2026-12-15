@@ -1,6 +1,7 @@
 /** `folio check`: a folder's health printed, failing when a problem counts as an error. */
 
 import http from 'node:http'
+import { messageOf } from '../checks.ts'
 import type { Data } from './data.ts'
 import { healthOf, type Problem } from './health.ts'
 import type { Reach } from './mcp.ts'
@@ -33,7 +34,7 @@ export async function check(
       (await fromRunning(root, reach, progress)) ?? (await standalone(root, open, progress))
   } catch (error) {
     progress(undefined)
-    print(paint('red', `folio check: no health could be worked out: ${(error as Error).message}`))
+    print(paint('red', `folio check: no health could be worked out: ${messageOf(error)}`))
     return 2
   }
 
@@ -148,12 +149,14 @@ async function standalone(
     progress(() => reading(model))
     await model.start()
     const health = healthOf(model, data)
+
     const checking = () => {
       const counted = health.progress
       return counted
         ? `checking health: ${counted.checked} of ${counted.of} documents`
         : 'checking health'
     }
+
     progress(checking)
     const { problems } = await health.state()
     progress(checking)

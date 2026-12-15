@@ -77,6 +77,7 @@ test('only what a declaration places is related, short, lead-in and repeated blo
   const { related: first, embedded } = relating(model)
   const ids = (urlPath: string) => (model.held(urlPath) ?? []).map(({ id }) => id)
   const [, pump, lease, short, valve] = ids('kept/a.md')
+
   const near = (id: string) => {
     const answer = first.near('kept/a.md', [{ source: 'kept/a.md', id }])
     assert.ok(answer.asked)
@@ -123,6 +124,7 @@ test("a block relates only within its own declaration's documents, a word-for-wo
   })
   const { related: first } = relating(model)
   const [, pump] = (model.held('east/a.md') ?? []).map(({ id }) => id)
+
   const listed = (one: Related) => {
     const answer = one.near('east/a.md', [{ source: 'east/a.md', id: pump }])
     assert.ok(answer.asked)
@@ -170,6 +172,7 @@ test("a text written again after another keeps its blocks' current ids in what i
   const { related: one } = relating(model)
   const paragraph = (urlPath: string) =>
     (model.held(urlPath) ?? []).find(({ kind }) => kind === 'paragraph')?.id as string
+
   const saved = async (text: string) => {
     const before = model.hashOf('a.md')
     fs.writeFileSync(path.join(model.root, 'a.md'), text)
@@ -213,6 +216,7 @@ test('a change related within a second of the last one told is still told once t
   })
   const { related: one } = relating(model)
   const told: string[] = []
+
   const saved = async (text: string) => {
     const before = model.hashOf('a.md')
     fs.writeFileSync(path.join(model.root, 'a.md'), text)

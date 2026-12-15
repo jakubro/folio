@@ -58,6 +58,7 @@ function runs(left: string[], right: string[]): Run[] {
   }
 
   const found: Run[] = []
+
   const push = (kind: Run['kind'], text: string) => {
     const last = found.at(-1)
 
@@ -67,6 +68,7 @@ function runs(left: string[], right: string[]): Run[] {
       found.push({ kind, text })
     }
   }
+
   let i = 0
   let j = 0
 

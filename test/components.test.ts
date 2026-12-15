@@ -12,6 +12,7 @@ import { referencesIn } from '../src/server/embeds.ts'
 import { createHandler, listen } from '../src/server/http.ts'
 import type { Indexer } from '../src/server/indexer.ts'
 import { Model } from '../src/server/model.ts'
+import { Unreadable } from '../src/server/queries.ts'
 
 const indexer = { split: async () => [], close: async () => {} } as unknown as Indexer
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-components-')))
@@ -40,12 +41,7 @@ for (const [name, content] of Object.entries({
 fs.writeFileSync(path.join(outside, 'leak.js'), "export default () => 'outside'\n")
 fs.symlinkSync(path.join(outside, 'leak.js'), path.join(root, 'second/leak.js'))
 fs.symlinkSync(outside, path.join(root, 'away'))
-componentsOf(model).use(
-  componentFolders(
-    root,
-    ['first', 'second'].map(at => path.join(root, at)),
-  ),
-)
+componentsOf(model).use(componentFolders(['first', 'second'].map(at => path.join(root, at))))
 
 beforeAll(async () => {
   base = `http://localhost:${await listen(server, 0)}`
@@ -57,19 +53,13 @@ afterAll(async () => {
   server.close()
 })
 
-test('a components folder is a folder inside the served one, its links followed', () => {
-  assert.throws(() => componentFolders(root, [outside]), {
-    message: `A components folder must lie inside the folder Folio serves: ${outside} is outside ${root}.`,
-  })
-  assert.throws(
-    () => componentFolders(root, [path.join(root, 'away')]),
-    ({ message }: Error) => message.includes(path.join(root, 'away')) && message.includes(root),
-  )
-  assert.throws(() => componentFolders(root, [path.join(root, 'first/levels.js')]), {
+test('a components folder is a folder, inside the served one or not, named as written', () => {
+  assert.deepEqual(componentFolders([path.join(root, 'away'), outside]), [path.join(root, 'away')])
+  assert.throws(() => componentFolders([path.join(root, 'first/levels.js')]), {
     message: `Not a folder: ${path.join(root, 'first/levels.js')}`,
   })
   assert.throws(
-    () => componentFolders(root, [path.join(root, 'absent')]),
+    () => componentFolders([path.join(root, 'absent')]),
     ({ message }: Error) => message.includes(path.join(root, 'absent')),
   )
 })
@@ -189,7 +179,7 @@ test('a components folder removed while Folio runs holds nothing, and the others
 test('a components folder named twice counts once, and one turned into a file holds nothing', () => {
   const first = path.join(root, 'first')
 
-  assert.deepEqual(componentFolders(root, [first, `${first}/`, path.join(root, 'second')]), [
+  assert.deepEqual(componentFolders([first, `${first}/`, path.join(root, 'second')]), [
     first,
     path.join(root, 'second'),
   ])
@@ -227,4 +217,146 @@ test('a script reached through a chain of links, or a linked folder, is watched 
   fs.writeFileSync(path.join(base, 'dist/levels.js'), 'export default () => {}\n')
   assert.equal(components.find('levels').drawn, path.join(base, 'dist/levels.js'))
   fs.rmSync(base, { recursive: true })
+})
+
+test('a components folder outside the served one follows the link naming it each time it is used', () => {
+  const base = fs.mkdtempSync(path.join(outside, 'pub-'))
+  const components = new Components(root)
+
+  for (const version of ['v1', 'v2']) {
+    fs.mkdirSync(path.join(base, version, 'dist'), { recursive: true })
+    fs.writeFileSync(
+      path.join(base, version, 'dist/levels.js'),
+      `export default () => '${version}'\n`,
+    )
+  }
+
+  fs.writeFileSync(path.join(base, 'elsewhere.js'), 'export default () => {}\n')
+  fs.symlinkSync('../../elsewhere.js', path.join(base, 'v1/dist/leak.js'))
+  fs.symlinkSync('v1', path.join(base, 'current'))
+
+  const folder = path.join(base, 'current/dist')
+  components.use(componentFolders([folder]))
+
+  assert.equal(components.find('levels').drawn, path.join(base, 'v1/dist/levels.js'))
+  assert.deepEqual(components.find('leak'), { holders: [] })
+  assert.deepEqual(components.list().folders, [folder])
+  assert.ok(components.hears(base), 'the folder holding the link is heard')
+  assert.ok(!components.hears(path.dirname(base)))
+
+  fs.rmSync(path.join(base, 'current'))
+  fs.symlinkSync('v2', path.join(base, 'current'))
+
+  assert.equal(components.find('levels').drawn, path.join(base, 'v2/dist/levels.js'))
+  assert.match(components.version('levels') ?? '', /^\/.*\/v2\/dist\/levels\.js:\S+$/)
+  fs.rmSync(base, { recursive: true })
+})
+
+const SHIPPED_QUERY = 'select 7 as n'
+
+test('a components: reference names a query file in the first components folder holding it, and nothing outside it', async () => {
+  const base = fs.mkdtempSync(path.join(outside, 'ship-'))
+  const secret = path.join(base, 'secret.sql')
+  const data = new Data(root, fs.mkdtempSync(path.join(os.tmpdir(), 'folio-ship-')))
+  const components = new Components(root)
+
+  for (const [name, content] of Object.entries({
+    'one/dist/queries/a.sql': SHIPPED_QUERY,
+    'one/dist/queries/only-one.sql': 'select 1 as n',
+    'two/dist/queries/a.sql': 'select 2 as n',
+    'two/dist/queries/only-two.sql': 'select 2 as n',
+    'one/dist/data.csv': 'n\n1\n',
+    'secret.sql': 'select 9 as n',
+  })) {
+    fs.mkdirSync(path.dirname(path.join(base, name)), { recursive: true })
+    fs.writeFileSync(path.join(base, name), content)
+  }
+
+  fs.symlinkSync(secret, path.join(base, 'one/dist/queries/link.sql'))
+  components.use(componentFolders([path.join(base, 'one/dist'), path.join(base, 'two/dist')]))
+  data.useComponents(components)
+  const resolved = (name: string) => data.resolve(name, root)
+
+  const refusal = (name: string) => {
+    try {
+      resolved(name)
+    } catch (error) {
+      assert.ok(error instanceof Unreadable, name)
+      assert.ok(error.message.includes(name), error.message)
+      return error
+    }
+
+    return assert.fail(`${name} resolved`)
+  }
+
+  try {
+    assert.equal(
+      resolved('components:queries/a.sql').file,
+      path.join(base, 'one/dist/queries/a.sql'),
+    )
+    assert.equal(
+      resolved('components:queries/only-two.sql').file,
+      path.join(base, 'two/dist/queries/only-two.sql'),
+    )
+    assert.equal(resolved('components:queries/a.sql#top').part, 'top')
+    assert.equal(resolved('components:queries/a.sql').format, 'sql')
+
+    assert.equal(refusal('components:../../secret.sql').missing, undefined)
+    assert.equal(refusal('components:queries/link.sql').missing, undefined)
+    assert.equal(refusal('components:/queries/a.sql').missing, undefined)
+    refusal('components:data.csv')
+    assert.equal(
+      refusal('components:queries/absent.sql').missing,
+      path.join(base, 'one/dist/queries/absent.sql'),
+    )
+    refusal('https://example.com/a.sql')
+
+    const embedded = await data.embedReference(
+      path.join(root, 'page.md'),
+      'components:queries/a.sql',
+    )
+    assert.deepEqual(embedded.grid?.rows, [[7]])
+    assert.deepEqual(
+      (await data.reads(path.join(root, 'page.md'), 'components:queries/a.sql')).dirs?.sort(),
+      components.places().sort(),
+    )
+
+    const none = new Data(root, fs.mkdtempSync(path.join(os.tmpdir(), 'folio-ship-none-')))
+    assert.throws(() => none.resolve('components:queries/a.sql', root), Unreadable)
+    await none.close()
+  } finally {
+    await data.close()
+    fs.rmSync(base, { recursive: true })
+  }
+})
+
+test('a shipped query reads served files by their paths from the served folder, and no other folder', async () => {
+  const base = fs.mkdtempSync(path.join(outside, 'inside-'))
+  const data = new Data(root, fs.mkdtempSync(path.join(os.tmpdir(), 'folio-ship-')))
+  const components = new Components(root)
+
+  fs.mkdirSync(path.join(root, 'rows'), { recursive: true })
+  fs.writeFileSync(path.join(root, 'rows/a.csv'), 'n\n5\n')
+  fs.mkdirSync(path.join(base, 'dist'))
+  fs.writeFileSync(path.join(base, 'dist/anchored.sql'), "select n from '/rows/a.csv'")
+  fs.writeFileSync(path.join(base, 'dist/relative.sql'), "select n from '../rows/a.csv'")
+  fs.writeFileSync(path.join(base, 'dist/beside.sql'), "select n from 'beside.csv'")
+  fs.writeFileSync(path.join(base, 'dist/beside.csv'), 'n\n3\n')
+  components.use(componentFolders([path.join(base, 'dist')]))
+  data.useComponents(components)
+
+  try {
+    const page = path.join(root, 'page.md')
+    assert.deepEqual((await data.embedReference(page, 'components:anchored.sql')).grid?.rows, [[5]])
+
+    for (const name of ['relative', 'beside']) {
+      const refused = await data.embedReference(page, `components:${name}.sql`)
+      assert.equal(refused.grid, undefined, name)
+      assert.ok(refused.error?.includes('outside the served folder'), name)
+    }
+  } finally {
+    await data.close()
+    fs.rmSync(base, { recursive: true })
+    fs.rmSync(path.join(root, 'rows'), { recursive: true })
+  }
 })

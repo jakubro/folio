@@ -1,7 +1,8 @@
 /** Components: a fence drawn by a script from a folder named when Folio started, kept current with its data. */
 
+import { messageOf } from '../checks.ts'
 import type { Embedded } from '../server/data.ts'
-import { componentName, missingComponent, readComponent } from './component.ts'
+import { componentName, entryKey, entryOf, missingComponent, readComponent } from './component.ts'
 import { revisionOf } from './live.ts'
 import { drawHanded, type Theme } from './render.ts'
 import { rowsOf } from './rows.ts'
@@ -176,12 +177,12 @@ document.addEventListener('folio:answer', event => {
 interface Held {
   draw: Draw
   version: string
-  entries: Map<string, { reference: string; value: unknown; partial: boolean }>
+  entries: Map<string, { key: string; value: unknown; partial: boolean }>
 }
 
 const HELD = new WeakMap<HTMLElement, Held>()
 
-/** Given the `changed` reference and a draw that ended well, only its entries are fetched. */
+/** Given the `changed` entry key and a draw that ended well, only its entries are fetched. */
 export async function drawComponent(
   element: HTMLElement,
   theme: Theme,
@@ -201,12 +202,15 @@ export async function drawComponent(
   const { data: entries, options } = readComponent(code?.textContent ?? '')
   const held = changed === undefined ? undefined : HELD.get(element)
   HELD.delete(element)
+  const keys = Object.fromEntries(
+    Object.entries(entries).map(([entry, reference]) => [entry, entryKey(reference, options)]),
+  )
   const reading = Promise.all(
-    Object.entries(entries).map(([entry, reference]) => {
+    Object.entries(keys).map(([entry, key]) => {
       const kept = held?.entries.get(entry)
-      return kept && kept.reference === reference && reference !== changed
+      return kept && kept.key === key && key !== changed
         ? Promise.resolve({ entry, ...kept })
-        : dataOf(entry, reference, fetchEmbed)
+        : dataOf(entry, key, fetchEmbed)
     }),
   )
   // A rejection landing while the listing is asked for is not left unhandled.
@@ -272,10 +276,7 @@ export async function drawComponent(
     draw: draw as Draw,
     version,
     entries: new Map(
-      read.map(({ entry, value, partial }) => [
-        entry,
-        { reference: entries[entry], value, partial },
-      ]),
+      read.map(({ entry, value, partial }) => [entry, { key: keys[entry], value, partial }]),
     ),
   })
 
@@ -310,19 +311,19 @@ function deferred(): {
 
 async function dataOf(
   entry: string,
-  reference: string,
+  key: string,
   fetchEmbed: (reference: string) => Promise<Embedded>,
 ): Promise<{ entry: string; value: unknown; partial: boolean }> {
   let embedded: Embedded
 
   try {
-    embedded = await fetchEmbed(reference)
+    embedded = await fetchEmbed(key)
   } catch (error) {
     if (error instanceof Waiting) {
       throw error
     }
 
-    throw new Error(`${reference}: ${(error as Error).message}`)
+    throw new Error(`${entryOf(key).reference}: ${messageOf(error)}`)
   }
 
   return {
@@ -349,9 +350,7 @@ function act(
   try {
     copied = structuredClone(details ?? null)
   } catch (error) {
-    return Promise.reject(
-      new Error(`An action's details are plain data: ${(error as Error).message}`),
-    )
+    return Promise.reject(new Error(`An action's details are plain data: ${messageOf(error)}`))
   }
 
   const id = crypto.randomUUID()

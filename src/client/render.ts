@@ -20,6 +20,7 @@ import remarkMath from 'remark-math'
 import remarkParse from 'remark-parse'
 import remarkRehype from 'remark-rehype'
 import { unified } from 'unified'
+import { messageOf, must } from '../checks.ts'
 import type { PageBlock } from '../server/model.ts'
 import type { PageLayout } from '../server/versions.ts'
 import { ALERTS, alerts } from './alerts.ts'
@@ -303,7 +304,6 @@ export function keyOf(node: Node): string | undefined {
   return KEYS.get(node)
 }
 
-/** Draw blocks made by markup: links out open a tab, headings get their mark, diagrams draw. */
 export async function drawBlocks(
   blocks: Node[],
   theme: Theme,
@@ -340,7 +340,7 @@ export async function drawBlocks(
   cornerImages(blocks)
 
   for (const code of within(blocks, 'pre > code')) {
-    const pre = code.parentElement as HTMLElement
+    const pre = must(code.parentElement, "the code's block")
 
     if (!(pre.closest('td, th') || pre.querySelector(':scope > .code-copy'))) {
       pre.append(
@@ -371,7 +371,7 @@ export async function drawBlocks(
   for (const fence of fences) {
     const figure = owner.createElement('div')
     const source = fence.textContent ?? ''
-    const pre = fence.parentElement as HTMLElement
+    const pre = must(fence.parentElement, "the fence's block")
     figure.className = 'mermaid'
 
     // A diagram missing an include is not what its author wrote, and drawn its marker would be lost.
@@ -414,12 +414,14 @@ export async function drawBlocks(
         [expandDrawing('diagram', () => figure.querySelector(':scope > svg'))],
       )
 
-      if (KEYS.has(pre)) {
-        KEYS.set(figure, KEYS.get(pre) as string)
+      const key = KEYS.get(pre)
+
+      if (key !== undefined) {
+        KEYS.set(figure, key)
       }
     } catch (error) {
       pre.classList.add('diagram-failed')
-      pre.setAttribute('title', (error as Error).message)
+      pre.setAttribute('title', messageOf(error))
     }
   }
 }
@@ -445,7 +447,7 @@ async function drawMaps(blocks: Node[], owner: Document): Promise<void> {
   const { mapOf } = await import('./maps.ts')
 
   for (const fence of fences) {
-    const pre = fence.parentElement as HTMLElement
+    const pre = must(fence.parentElement, "the fence's block")
     const written = (fence.textContent ?? '').replace(/\n$/, '')
 
     if (fence.querySelector('.include-missing')) {
@@ -468,7 +470,7 @@ async function drawMaps(blocks: Node[], owner: Document): Promise<void> {
         [expandLive('map', figure, live)],
       )
     } catch (error) {
-      failedIn(pre, `Map failed to draw - ${(error as Error).message}`, owner)
+      failedIn(pre, `Map failed to draw - ${messageOf(error)}`, owner)
     }
   }
 }
@@ -483,7 +485,7 @@ async function drawModels(blocks: Node[], owner: Document): Promise<void> {
   let models: typeof import('./models.ts') | undefined
 
   for (const fence of fences) {
-    const pre = fence.parentElement as HTMLElement
+    const pre = must(fence.parentElement, "the fence's block")
     const written = (fence.textContent ?? '').replace(/\n$/, '')
     const unfit = !SOLID.test(written)
       ? 'it is not an ASCII STL model'
@@ -514,7 +516,7 @@ async function drawModels(blocks: Node[], owner: Document): Promise<void> {
         [expandLive('model', figure, live)],
       )
     } catch (error) {
-      failedIn(pre, `Model failed to draw - ${(error as Error).message}`, owner)
+      failedIn(pre, `Model failed to draw - ${messageOf(error)}`, owner)
     }
   }
 }
@@ -536,9 +538,10 @@ function replaceFence(pre: HTMLElement, figure: HTMLElement): void {
   moveSource(pre, figure, false)
   pre.replaceWith(figure)
   figure.append(pre)
+  const key = KEYS.get(pre)
 
-  if (KEYS.has(pre)) {
-    KEYS.set(figure, KEYS.get(pre) as string)
+  if (key !== undefined) {
+    KEYS.set(figure, key)
   }
 }
 
@@ -757,6 +760,7 @@ function showIncludes(node: HastNodes): void {
 function listedNotes(tree: MdastRoot): Set<MdastNodes> {
   const first = new Map<string, MdastNodes>()
   const listed = new Set<MdastNodes>()
+
   const walk = (node: MdastNodes): void => {
     const note =
       node.type === 'footnoteReference' ? first.get(node.identifier.toUpperCase()) : undefined
@@ -903,6 +907,7 @@ function markIncludes(article: HTMLElement): void {
 
     return [nodes[low], offset - starts[low]]
   }
+
   const made: HTMLElement[] = []
 
   for (const found of markers(nodes.map(node => node.data).join('')).reverse()) {
@@ -1094,6 +1099,7 @@ function within<T extends Element = HTMLElement>(blocks: Node[], selector: strin
  */
 function namedFences(tree: MdastRoot): Fences {
   const found: Fences = new Map()
+
   const visit = (node: MdastNodes) => {
     const query =
       node.type === 'code' && node.lang === 'sql' && /^query(?:\s+(\S+))?\s*$/.exec(node.meta ?? '')
@@ -1164,7 +1170,7 @@ function inksOf(
     .filter(shape => !shape.closest('.label, defs, marker'))
     .map(shape => ({
       shape,
-      at: order.get(shape) as number,
+      at: must(order.get(shape), 'the shape in its drawing'),
       box: shape.getBoundingClientRect(),
       toShape: shape.getScreenCTM()?.inverse(),
       sketch: sketched(shape),
@@ -1176,7 +1182,7 @@ function inksOf(
   ].flatMap((label): [Element, Rgb, OwnBackgrounds][] => {
     const { x, y, width, height } = label.getBoundingClientRect()
     const [across, down] = [x + width / 2, y + height / 2]
-    const at = order.get(label) as number
+    const at = must(order.get(label), 'the label in its drawing')
     let ground = PAGES[theme]
     let top: string | undefined
 
@@ -1277,9 +1283,10 @@ function colouredByDocument(label: Element): boolean {
 
 /** Painted and read back: fillStyle keeps oklch(), lab() and color() as written, so only pixels give sRGB. */
 function colour(value: string): Rgba | undefined {
-  canvas ??= document
-    .createElement('canvas')
-    .getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D
+  canvas ??= must(
+    document.createElement('canvas').getContext('2d', { willReadFrequently: true }),
+    'a 2d canvas',
+  )
   // A value the canvas cannot read leaves its previous one, so it starts from one that shows nothing.
   canvas.fillStyle = 'transparent'
   canvas.fillStyle = value

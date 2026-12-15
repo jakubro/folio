@@ -59,6 +59,7 @@
 }
 
 :root.frozen {
+  --bar-height: 0px;
   --pin-gap: 0px;
 }
 

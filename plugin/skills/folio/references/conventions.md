@@ -1,6 +1,6 @@
 # Declaring a folder's conventions in FOLIO.md
 
-A file named `FOLIO.md`, in capitals, declares what a folder's documents are and the rules they keep. Folio reads it for its folder and everything below it, turns each kind of document into a table any query reads, and checks every rule as the folder changes. Declare a kind for every document shape that recurs - stations, visits, decisions, incidents, calibrations - and a rule for every promise those documents should keep.
+A file named `FOLIO.md`, in capitals, declares what a folder's documents are and the rules they keep. Folio reads it for its folder and everything below it, turns each kind of document into a table any query reads, and checks every rule as the folder changes. Declare a kind for every document shape that recurs — stations, visits, decisions, incidents, calibrations — and a rule for every promise those documents should keep.
 
 ## The file
 
@@ -36,9 +36,9 @@ rules:
 ```
 ````
 
-- **Layering** - a declaration applies to its folder and everything below it. A deeper `FOLIO.md` adds to those above: a kind or rule it names again replaces the one above for its own folder, and its health entries follow theirs.
-- **Paths** - every path a declaration names is relative to its own folder.
-- **Live** - an edit to a declaration applies at once.
+- **Layering** — a declaration applies to its folder and everything below it. A deeper `FOLIO.md` adds to those above: a kind or rule it names again replaces the one above for its own folder, and its health entries follow theirs.
+- **Paths** — every path a declaration names is relative to its own folder.
+- **Live** — an edit to a declaration applies at once.
 
 Each fence is a YAML map of these sections:
 
@@ -53,7 +53,7 @@ Each fence is a YAML map of these sections:
 | `related` | List of `where` | The documents whose blocks Folio relates by meaning |
 | `digests` | List of `path` and `period` | Digest documents Folio writes and keeps current |
 
-**YAML to quote** - a pattern starting with `*` (`'**'`, `'*.md'`), which YAML reads as an alias; a message starting with `{`, which YAML reads as a map; and anything holding ` #`, which starts a comment.
+**YAML to quote** — a pattern starting with `*` (`'**'`, `'*.md'`), which YAML reads as an alias; a message starting with `{`, which YAML reads as a map; and anything holding ` #`, which starts a comment.
 
 ## Kinds
 
@@ -77,9 +77,9 @@ kinds:
       crew: {from: label, type: list}
 ```
 
-- **Where** - a path pattern, or a list of them: `**` crosses folders, `*` and `?` stay in one, so `*.md` names only the declaring folder's own files. A bare folder name places nothing and is listed as a problem of the declaration; write `archive/**`.
-- **Precedence** - a document is of the first kind placing it, the nearest declaration's kinds first.
-- **No field named `path`** - every kind table already has its `path` column.
+- **Where** — a path pattern, or a list of them: `**` crosses folders, `*` and `?` stay in one, so `*.md` names only the declaring folder's own files. A bare folder name places nothing and is listed as a problem of the declaration; write `archive/**`.
+- **Precedence** — a document is of the first kind placing it, the nearest declaration's kinds first.
+- **No field named `path`** — every kind table already has its `path` column.
 
 | Field option | Values |
 |---|---|
@@ -92,11 +92,11 @@ kinds:
 | `empty` | A text, or a list of texts, written for no value, such as `None` |
 | `pattern` | For `from: name`: a regular expression whose first group is the value |
 
-- **label** - a line `**Label:** value`, `**Label**: value` or `Label: value` starting any line of a paragraph or a list item, matched ignoring case. Labels stack line under line in one paragraph.
-- **section** - the text under the heading named by `key`, matched ignoring case, up to the next heading of its level or above.
-- **frontmatter** - a key of the YAML frontmatter. **folder** - the name of the folder holding the document. **name** - the file's name without its extension. **title** - the text of the document's one h1 outside `<details>`, empty with none or several; read it here rather than joining `folio.documents`, so a query over the kind moves only when the kind's own documents do.
+- **label** — a line `**Label:** value`, `**Label**: value` or `Label: value` starting any line of a paragraph or a list item, matched ignoring case. Labels stack line under line in one paragraph.
+- **section** — the text under the heading named by `key`, matched ignoring case, up to the next heading of its level or above.
+- **frontmatter** — a key of the YAML frontmatter. **folder** — the name of the folder holding the document. **name** — the file's name without its extension. **title** — the text of the document's one h1 outside `<details>`, no value with no h1, an empty one or several; read it here rather than joining `folio.documents`, so a query over the kind moves only when the kind's own documents do.
 - **text** is the plain text a reader sees, without markup. **date** is an ISO date or time. A **list** is written as list items, or set apart by commas.
-- **link** with `to` - a markdown link to a document of that kind, or an id written anywhere in the line, so notes beside the links stay notes. A link to the web is taken as written.
+- **link** with `to` — a markdown link to a document of that kind, or an id written anywhere in the line, so notes beside the links stay notes. A link to the web is taken as written.
 - A value that does not fit its field, or a list item naming nothing, is listed in health under *Values that do not fit their field*, at its line.
 - A field is read from the document's own text: a label or section an include brings in belongs to the file holding it.
 
@@ -135,9 +135,9 @@ rules:
       where s.elevation <> v.elevation_m
 ```
 
-- **query** - runs from the declaration's folder and reads data files and the folder's documents as any query does. It returns a `path` column, and optionally `line` or `block` to land on; every row whose `path` lies below the declaration's folder is a violation.
-- **message** - `{column}` takes each row's value of that column; the rule's name by default.
-- **severity** - `error`, the default, or `warning`. Violations are listed in health under *Rule errors* or *Rule warnings*, and an error fails `folio check`.
+- **query** — runs from the declaration's folder and reads data files and the folder's documents as any query does. It returns a `path` column, and optionally `line` or `block` to land on; every row whose `path` lies below the declaration's folder is a violation.
+- **message** — `{column}` takes each row's value of that column; the rule's name by default.
+- **severity** — `error`, the default, or `warning`. Violations are listed in health under *Rule errors* or *Rule warnings*, and an error fails `folio check`.
 - A rule whose query fails, or returns no `path`, is listed at the rule's own line with its severity. Violations come and go with every change to what the rule reads.
 
 ## Health
@@ -150,9 +150,9 @@ health:
     skip: [link]
 ```
 
-- Each entry names `where` - path patterns - and `skip`, `error` or both: `all`, or kinds of check among `figure`, `link`, `include`, `loop`, `diagram`, `chart`, `component`, `query`, `data`, `declaration`, `frontmatter`, `field`, `rule` and `view`.
+- Each entry names `where` — path patterns — and `skip`, `error` or both: `all`, or kinds of check among `figure`, `link`, `include`, `loop`, `diagram`, `chart`, `component`, `query`, `data`, `declaration`, `frontmatter`, `field`, `rule` and `view`.
 - **skip** leaves those problems of the documents it places out of the health view; the documents are still served, indexed and queried. `skip: all` also keeps their attention rows, and the errors of attention queries declared among them, off Folio's front page.
-- **error** makes those problems errors, which fail `folio check`. With no such entry, only frontmatter that is not YAML and violations of rules whose severity is `error` fail it - declare the rest to make `folio check` a gate for every kind of breakage.
+- **error** makes those problems errors, which fail `folio check`. With no such entry, only frontmatter that is not YAML and violations of rules whose severity is `error` fail it — declare the rest to make `folio check` a gate for every kind of breakage.
 - Deeper declarations add entries for their own folders.
 
 ## Attention
@@ -204,8 +204,8 @@ digests:
     period: day
 ```
 
-- **path** - a markdown file relative to the declaration's folder, or to the served folder when it starts with `/`. `{day}` names the day, as `2026-10-15`, and `{week}` the ISO week, as `2026-W42`, so each period gets a document of its own and earlier ones stay as last written; a path naming neither is one document that moves on to each new period.
-- **period** - `day` or `week`, by the local calendar.
+- **path** — a markdown file relative to the declaration's folder, or to the served folder when it starts with `/`. `{day}` names the day, as `2026-10-15`, and `{week}` the ISO week, as `2026-W42`, so each period gets a document of its own and earlier ones stay as last written; a path naming neither is one document that moves on to each new period.
+- **period** — `day` or `week`, by the local calendar.
 - Folio creates the document with a title and a region marked `<!-- folio view: digest -->`, and keeps the region current: each document created, changed or removed in the period, grouped by folder and linked, and each embedded value that moved, as before -> after.
 - A path under a dot-folder or `node_modules`, or leading out of the served folder, is listed as a problem. With no `digests` entry, no digest is written.
 

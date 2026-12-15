@@ -81,6 +81,7 @@ function draw(
   const controls = new OrbitControls(camera, renderer.domElement)
   const styles = getComputedStyle(host)
   const render = () => renderer.render(scene, camera)
+
   const resize = () => {
     renderer.setSize(host.clientWidth, host.clientHeight)
     camera.aspect = host.clientWidth / host.clientHeight || 1

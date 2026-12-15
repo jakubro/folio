@@ -1,5 +1,6 @@
 /** Answers one SQLite request in a process of its own, which the server ends when the request runs too long. */
 
+import { messageOf } from '../checks.ts'
 import { exportSqlite, readSqlite, type SqliteRequest } from './data.ts'
 
 process.once('message', (request: SqliteRequest) => {
@@ -20,7 +21,7 @@ process.once('message', (request: SqliteRequest) => {
           : exportSqlite(request.file, request.table, request.target),
     }
   } catch (error) {
-    answer = { error: (error as Error).message.split('\n')[0] }
+    answer = { error: messageOf(error).split('\n')[0] }
   }
 
   process.send?.(answer, () => process.exit(0))

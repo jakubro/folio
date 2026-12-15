@@ -2,6 +2,7 @@
 
 import type { Digest, DigestDocument } from '../server/digest.ts'
 import type { Paired } from '../server/history.ts'
+import { entryShown } from './component.ts'
 import { diffRuns } from './diff.ts'
 import { href } from './tree.ts'
 
@@ -17,7 +18,8 @@ const STATUS = { created: 'created', changed: 'changed', removed: 'removed' }
 export async function digestPage(query: URLSearchParams): Promise<HTMLElement> {
   const now = Date.now()
   const period = periodOf(query, now)
-  const to = query.get('to') ? endOfDay(query.get('to') as string) : now
+  const until = query.get('to')
+  const to = until ? endOfDay(until) : now
   const address = period.since
     ? `/?digest-data&since-last&to=${to}`
     : `/?digest-data&from=${period.from}&to=${to}`
@@ -84,7 +86,7 @@ export async function digestPage(query: URLSearchParams): Promise<HTMLElement> {
         item.append(
           Object.assign(document.createElement('a'), {
             href: `${href(from)}?history&embed=${encodeURIComponent(reference)}`,
-            textContent: `${from}: ${reference}`,
+            textContent: `${from}: ${entryShown(reference)}`,
           }),
           ` ${before} -> ${after}`,
         )
@@ -113,6 +115,7 @@ function entry(found: DigestDocument, busy: boolean): { item: HTMLElement; shown
     textContent: found.path,
   })
   let loading: Promise<void> | undefined
+
   const load = () => {
     loading ??= blocksOf(found).then(rows => {
       item.append(...rows)

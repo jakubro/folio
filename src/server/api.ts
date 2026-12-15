@@ -3,9 +3,11 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { entryOf } from '../client/component.ts'
 import { conventionsOf } from './conventions.ts'
 import { type Data, Reading } from './data.ts'
 import { digest } from './digest.ts'
+import { entriesOf } from './embeds.ts'
 import { type Part, partOf, within } from './failures.ts'
 import { belowRoot, confine, isDocument, isPruned, renderable } from './files.ts'
 import { healthOf } from './health.ts'
@@ -218,18 +220,43 @@ export const RESOURCES: Record<
     },
   },
   embed: {
-    address: '/<path>?api=embed&reference=<reference>',
+    address: '/<path>?api=embed&reference=<reference>[&block=<id>[&source=<file>]]',
     answers:
-      "What a reference written in the document names - a file's rows, a value, a query's result",
+      "What a reference written in the document names - a file's rows, a value, a query's result; with a block, what that block's component fence shows for it, read with the fence's options",
     part: 'data engine',
-    read: async ({ root, data, urlPath, query }) => {
+    read: async ({ root, model, data, urlPath, query }) => {
       const reference = required(query, 'reference')
+      const id = query.get('block')
+      const source = query.get('source') ?? urlPath
+      const file = documentFile(root, source)
       const below = belowRoot(root, reference)
-      const { leftOut: _, ...embedded } = await data.embedReference(
-        documentFile(root, urlPath),
-        below === undefined ? reference : `/${below}`,
+      const written = below === undefined ? reference : `/${below}`
+
+      if (id === null) {
+        const { leftOut: _, ...embedded } = await data.embedReference(
+          documentFile(root, urlPath),
+          written,
+        )
+        return embedded
+      }
+
+      const block = (model.held(source) ?? model.apart(source)?.blocks)?.find(
+        found => found.id === id,
       )
 
+      if (!block) {
+        throw unread(model, source) ?? new Refusal(404, 'No such block on this page.')
+      }
+
+      const entry = entriesOf(block).find(found =>
+        [reference, written].includes(entryOf(found).reference),
+      )
+
+      if (entry === undefined) {
+        throw new Refusal(404, `That block does not name ${reference}.`)
+      }
+
+      const { leftOut: _, ...embedded } = await data.embedReference(file, entry)
       return embedded
     },
   },

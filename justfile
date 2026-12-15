@@ -19,7 +19,7 @@ site:
     npm ci 2>&1 | {{ WARNINGS }} | tee /tmp/{{ NAME }}--site.log
     npm run build 2>&1 | {{ WARNINGS }} | tee -a /tmp/{{ NAME }}--site.log
 
-# Serve the documentation site with live reload; HOST=0.0.0.0 to reach it from outside
+# Serve the documentation site with live reload; `just preview 0.0.0.0` to reach it from outside
 [working-directory('site')]
 preview HOST="127.0.0.1" PORT="4321":
     npm ci

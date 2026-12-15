@@ -7,13 +7,7 @@ import type { Theme } from './render.ts'
 import { href } from './tree.ts'
 
 export type ViewName =
-  | 'catch-up'
-  | 'history'
-  | 'digest'
-  | 'health'
-  | 'needs'
-  | 'stale'
-  | 'not-found'
+  'catch-up' | 'history' | 'digest' | 'health' | 'needs' | 'stale' | 'not-found'
 
 export interface Changes {
   documents: ChangedDocument[]
@@ -61,7 +55,7 @@ export function viewOf(search: string, pathname: string): ViewName | undefined {
 }
 
 export async function fetchChanges(): Promise<Changes | undefined> {
-  const response = await fetch('/?changed')
+  const response = await fetch('/?changed', { priority: 'low' })
   return response.ok ? response.json() : undefined
 }
 
@@ -96,7 +90,7 @@ export async function loadView(
   }
 
   if (name === 'stale') {
-    const response = await fetch('/?stale-data')
+    const response = await fetch('/?stale-data', { priority: 'low' })
     const state: StaleState | undefined = response.ok ? await response.json() : undefined
     return (
       state && {
@@ -108,7 +102,7 @@ export async function loadView(
   }
 
   if (name === 'needs') {
-    const response = await fetch('/?needs-data')
+    const response = await fetch('/?needs-data', { priority: 'low' })
     const state: NeedsState | undefined = response.ok ? await response.json() : undefined
     return (
       state && {

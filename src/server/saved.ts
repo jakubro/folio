@@ -6,6 +6,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { codeOf, messageOf } from '../checks.ts'
 import type { Block } from './blocks.ts'
 import { conventionsOf, DECLARATION, type Digest } from './conventions.ts'
 import type { Cell, Data, Embedded } from './data.ts'
@@ -86,8 +87,7 @@ const END = /^<!--\s*\/folio view\s*-->\s*$/
 const OPENS =
   /^ {0,3}(?:`{3,}|~{3,}|<(?:script|pre|style|textarea)(?:[\s>]|$)|<!--|<\?|<![A-Za-z]|<!\[CDATA\[)/i
 const MARK = '<!-- folio view:'
-/** Copies an earlier Folio left carry their document's name before the id, and are swept as well. */
-const TEMPORARY = /^\.(?:.+\.)?[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.folio$/
+const TEMPORARY = /^\.(?:old\.)?[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}\.folio$/
 const SETTLE_MS = 100
 /** Longer than the pauses of a program writing a file in pieces, so its write is never cut short. */
 const QUIET_MS = 1000
@@ -419,7 +419,8 @@ export class Saved {
           failed = there.isDirectory() ? 'EISDIR' : 'EEXIST'
         }
       } catch (error) {
-        const { code, message } = error as NodeJS.ErrnoException
+        const code = codeOf(error)
+        const message = messageOf(error)
         failed = code ?? message
       }
 
@@ -633,7 +634,8 @@ export class Saved {
       try {
         wrote = await this.#write(urlPath, text, next)
       } catch (error) {
-        const { code, message } = error as NodeJS.ErrnoException
+        const code = codeOf(error)
+        const message = messageOf(error)
         wrote = `The views cannot be written into this document: ${code ?? message}.`
       }
 
@@ -686,6 +688,7 @@ export class Saved {
   async #reach(file: string, regions: Region[]): Promise<Reach> {
     const root = this.#model.root
     const reach: Reach = { paths: [], walked: {}, included: [], tables: [] }
+
     const reached = (named: string) => {
       const real = leadsTo(root, named)
       reach.paths.push({
@@ -992,7 +995,7 @@ export class Saved {
       try {
         fs.linkSync(copy, file)
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        if (codeOf(error) !== 'EEXIST') {
           throw error
         }
       }
@@ -1048,7 +1051,8 @@ export class Saved {
         try {
           this.#putBack(aside, swap)
         } catch (error) {
-          const { code, message } = error as NodeJS.ErrnoException
+          const code = codeOf(error)
+          const message = messageOf(error)
           this.#model.log(`views: ${swap.target} cannot be put back as edited: ${code ?? message}.`)
         }
       }
@@ -1149,11 +1153,13 @@ function regionsOf(lines: string[], blocks: Block[]): { regions: Region[]; open:
 
 function rebuild({ lines, endings }: Lines, regions: Region[]): string {
   const out: string[] = []
+
   const write = (from: number, to: number) => {
     for (let at = from; at < to; at++) {
       out.push(lines[at], endings[at] ?? '')
     }
   }
+
   let from = 0
 
   for (const { start, end, next } of regions) {
@@ -1306,7 +1312,6 @@ async function durably(file: string, bytes: Buffer, flags = 'wx'): Promise<void>
   }
 }
 
-/** Over the bytes, so a hash kept from when a document was read as UTF-8 text still matches. */
 function hash(bytes: string): string {
   return createHash('sha1').update(Buffer.from(bytes, 'latin1')).digest('hex').slice(0, 16)
 }

@@ -134,13 +134,14 @@ export async function readState(
   own: string,
   page: PageBlock[],
   data?: Data,
+  heldOnly = false,
 ): Promise<ReadState> {
   await model.reads.load()
   const impact = data && impactOf(model, data)
   const keys = page.flatMap(({ source, id }) =>
     Object.keys(model.reads.get(source)?.blocks[id]?.embeds ?? {}),
   )
-  const embeds = impact ? await impact.embeds([...new Set(keys)]) : new Map()
+  const embeds = impact ? await impact.embeds([...new Set(keys)], heldOnly) : new Map()
   const found = model.reads.marks(page, own, embeds)
   const { removed, links } = found
   const marks = found.marks.map(mark => {

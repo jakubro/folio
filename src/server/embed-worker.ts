@@ -10,6 +10,7 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import { parentPort } from 'node:worker_threads'
+import { codeOf, messageOf } from '../checks.ts'
 
 interface Session {
   run(feeds: Record<string, unknown>): Promise<Record<string, { data: Float32Array }>>
@@ -85,7 +86,7 @@ async function answer(request: Request): Promise<void> {
     parentPort?.postMessage({
       type: 'failed',
       ...(request.type === 'embed' && { id: request.id }),
-      message: (error as Error).message,
+      message: messageOf(error),
     })
   }
 }
@@ -100,6 +101,7 @@ async function prepare(cache: string): Promise<NonNullable<typeof model>> {
   }
 
   await download(modelDir)
+
   // Before the session: on Linux a nice value is per thread, and the model's threads inherit this one's.
   try {
     os.setPriority(0, LOWEST)
@@ -159,12 +161,14 @@ async function download(dir: string): Promise<void> {
     await clearAbandoned(file)
     const response = await fetch(`https://huggingface.co/${REPOSITORY}/resolve/${REVISION}/${name}`)
 
-    if (!(response.ok && response.body)) {
+    const stream = response.body
+
+    if (!(response.ok && stream)) {
       throw new Error(`the model's ${name} could not be downloaded: ${response.status}`)
     }
 
     const hash = createHash('sha256')
-    const body = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream)
+    const body = Readable.fromWeb(stream as import('node:stream/web').ReadableStream)
 
     await fs.promises.mkdir(path.dirname(file), { recursive: true })
     body.on('data', (chunk: Buffer) => {
@@ -230,6 +234,6 @@ function running(pid: number): boolean {
     process.kill(pid, 0)
     return true
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
+    return codeOf(error) === 'EPERM'
   }
 }

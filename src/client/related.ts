@@ -27,7 +27,7 @@ export class Related {
     side.className = 'outline-related'
     side.hidden = true
     main.addEventListener('pointerover', event => {
-      this.#pointed = this.#blockAt(event.target as Node)
+      this.#pointed = this.#blockAt(event.target instanceof Node ? event.target : null)
       this.#soon()
     })
     main.addEventListener('pointerleave', () => {
@@ -104,7 +104,7 @@ export class Related {
     }
 
     this.#asked = query.toString()
-    const response = await fetch(`${href(urlPath)}?${query}`)
+    const response = await fetch(`${href(urlPath)}?${query}`, { priority: 'low' })
     const answer: RelatedAnswer | undefined = response.ok ? await response.json() : undefined
 
     if (this.#urlPath === urlPath && this.#asked === query.toString()) {

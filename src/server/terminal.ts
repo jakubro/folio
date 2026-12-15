@@ -26,12 +26,14 @@ export function terminal(stream: NodeJS.WriteStream, verbose: boolean): Terminal
   let frame = 0
   let turning: NodeJS.Timeout | undefined
   const paint = (format: Format, line: string) => styleText(format, line, { stream })
+
   const hide = () => {
     if (shown) {
       stream.write('\r\x1b[2K')
       shown = false
     }
   }
+
   const show = () => {
     if (text !== undefined) {
       const line = `${SPINNER[frame]} ${typeof text === 'function' ? text() : text}`
@@ -40,6 +42,7 @@ export function terminal(stream: NodeJS.WriteStream, verbose: boolean): Terminal
       shown = true
     }
   }
+
   const turn = () => {
     frame = (frame + 1) % SPINNER.length
     hide()

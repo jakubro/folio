@@ -540,6 +540,7 @@ test('a drawing switches to its source and back and copies it, its expand button
         highlighted: Boolean(element.querySelector(':scope > pre > code.hljs')?.checkVisibility()),
       }
     })
+
   const copied = async (drawing: typeof diagram) => {
     await drawing.locator('.source-copy').click()
     return page.evaluate(() => navigator.clipboard.readText())
@@ -686,6 +687,7 @@ test('every diagram label reads on what lies under it in either theme - on rows,
       canvas.width = 1
       canvas.height = 1
       const pen = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D
+
       const rgba = (colour: string) => {
         pen.clearRect(0, 0, 1, 1)
         pen.fillStyle = 'transparent'
@@ -694,6 +696,7 @@ test('every diagram label reads on what lies under it in either theme - on rows,
         const [red, green, blue, alpha] = pen.getImageData(0, 0, 1, 1).data
         return [red, green, blue, alpha / 255]
       }
+
       const shown = (element: Element) => {
         let opacity = 1
 
@@ -703,6 +706,7 @@ test('every diagram label reads on what lies under it in either theme - on rows,
 
         return opacity
       }
+
       const paint = (element: Element) => {
         const style = getComputedStyle(element)
 
@@ -717,6 +721,7 @@ test('every diagram label reads on what lies under it in either theme - on rows,
         const opacity = Number(filled[3] > 0 ? style.fillOpacity : style.strokeOpacity)
         return [red, green, blue, alpha * opacity * shown(element)]
       }
+
       const under = (label: Element) => {
         const box = label.getBoundingClientRect()
         const mixed = [0, 0, 0]
@@ -739,6 +744,7 @@ test('every diagram label reads on what lies under it in either theme - on rows,
 
         return mixed.map(part => part + left * 255)
       }
+
       const luminance = (colour: number[]) => {
         const [red, green, blue] = colour.slice(0, 3).map(part => {
           const share = part / 255
@@ -746,10 +752,12 @@ test('every diagram label reads on what lies under it in either theme - on rows,
         })
         return 0.2126 * red + 0.7152 * green + 0.0722 * blue
       }
+
       const contrast = (one: number[], other: number[]) => {
         const [lighter, darker] = [luminance(one), luminance(other)].sort((a, b) => b - a)
         return (lighter + 0.05) / (darker + 0.05)
       }
+
       const code = document.querySelector(`${within} .nodeLabel code`)
       const found = [
         ...document.querySelectorAll(
@@ -912,11 +920,13 @@ test('Backdrop, Empty space, Drag, X, Escape, Leaving: only the X, Escape and le
   })
   const page = await open('notes/parts/viewer-a.md')
   const shown = () => page.locator('.viewer.visible').count()
+
   const expand = async () => {
     await page.hover('.mermaid')
     await page.click('.mermaid .drawn-expand')
     await page.waitForSelector('.viewer.visible svg')
   }
+
   const hit = (x: number, y: number) =>
     page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.className, [x, y])
 
@@ -1006,6 +1016,7 @@ test('Screenshot, Small picture, SVG image, Written as HTML, Inside a link, Clos
         ? { buttons: [...toolbar.querySelectorAll('button')].map(control => control.title) }
         : null
     })
+
   const expand = async (alt: string) => {
     await image(alt).scrollIntoViewIfNeeded()
     await image(alt).hover()
@@ -1022,6 +1033,7 @@ test('Screenshot, Small picture, SVG image, Written as HTML, Inside a link, Clos
     })
     return found
   }
+
   const close = () => page.keyboard.press('Escape')
 
   await image('wide').click()
@@ -1129,12 +1141,14 @@ test('Text face, Code face, No merged operators, Offline, Diagram face: Folio dr
   await page.goto(`${base}/notes/guide.md`)
   await page.waitForSelector('.markdown-body > *')
   const cdp = await page.context().newCDPSession(page)
+
   const faces = async (selector: string) => {
     const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true })
     const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector })
     const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId })
     return fonts.map(font => font.familyName)
   }
+
   await cdp.send('DOM.enable')
   await cdp.send('CSS.enable')
 
@@ -1195,11 +1209,13 @@ test('Following, Your scroll, Reading on, An entry, Another page: the outline st
           current !== undefined && current.top >= box.top - 1 && current.bottom <= box.bottom + 1,
       }
     })
+
   const read = async (heading: string) => {
     await page.evaluate(id => document.getElementById(id)?.scrollIntoView(), heading)
     await page.waitForTimeout(300)
     return outline()
   }
+
   const yours = async () => {
     const box = await page.$eval('.outline', panel => {
       const { x, y, width, height } = panel.getBoundingClientRect()
@@ -1269,6 +1285,7 @@ test("Per-tab preferences: a tab keeps its own, a tab opened from a link takes i
         outline: !root.classList.contains('no-outline'),
       }
     })
+
   // Playwright can miss a popup's first navigation and then wait on it for good, so the page itself is asked.
   const opened = async (action: () => Promise<unknown>) => {
     const [page] = await Promise.all([context.waitForEvent('page'), action()])
@@ -1277,12 +1294,14 @@ test("Per-tab preferences: a tab keeps its own, a tab opened from a link takes i
     )
     return page
   }
+
   const typed = async (urlPath: string) => {
     const page = await context.newPage()
     await page.goto(`${base}/${urlPath}`)
     await page.waitForSelector('.markdown-body > *')
     return page
   }
+
   const X = { theme: 'dark', fullWidth: true, tree: true, outline: false }
   const Y = { theme: 'light', fullWidth: false, tree: false, outline: true }
 
@@ -1629,6 +1648,7 @@ function png(width: number, height: number): Buffer {
     framing.writeUInt32BE(zlib.crc32(body), 4)
     return Buffer.concat([framing.subarray(0, 4), body, framing.subarray(4)])
   }
+
   const header = Buffer.alloc(13)
   const row = Buffer.alloc(1 + width * 3, 0x80)
 
@@ -1689,6 +1709,7 @@ test('Hyphens and dashes, A word too wide, Every page, Copy and find: a line bre
       const found: { word: string; fits: boolean }[] = []
       const range = document.createRange()
       const dash = /[-\u2010-\u2015]/
+
       const fits = (whole: Element | null) => {
         let block = whole?.parentElement ?? null
 
@@ -1753,6 +1774,7 @@ test('Hyphens and dashes, A word too wide, Every page, Copy and find: a line bre
     page.evaluate(() => {
       const found: string[] = []
       const range = document.createRange()
+
       const top = (node: Node, at: number) => {
         range.setStart(node, at)
         range.setEnd(node, at + 1)

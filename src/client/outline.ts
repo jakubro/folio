@@ -32,6 +32,7 @@ export class Outline {
     window.addEventListener('scroll', () => this.#schedule(), { passive: true })
     window.addEventListener('resize', () => this.#schedule())
     new ResizeObserver(() => this.#schedule()).observe(document.body)
+
     const stay = () => {
       this.#following = false
     }
@@ -47,7 +48,10 @@ export class Outline {
       }
     })
     this.element.addEventListener('keydown', event => {
-      if (SCROLL_KEYS.has(event.key) && !(event.target as Element).closest('button')) {
+      if (
+        SCROLL_KEYS.has(event.key) &&
+        !(event.target instanceof Element && event.target.closest('button'))
+      ) {
         stay()
       }
     })
@@ -55,7 +59,7 @@ export class Outline {
       const plain =
         event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
 
-      if (plain && (event.target as Element).closest('a[href]')) {
+      if (plain && event.target instanceof Element && event.target.closest('a[href]')) {
         this.follow()
       }
     })

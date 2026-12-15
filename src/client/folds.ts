@@ -1,5 +1,6 @@
 /** Sections folded away under their headings, remembered per tab and page. */
 
+import { must } from '../checks.ts'
 import { button, ICONS } from './icons.ts'
 
 const FOLDED = 'folio.folded'
@@ -156,7 +157,10 @@ function unwrap(heading: HTMLElement): void {
 }
 
 function show(heading: HTMLElement, folded: boolean): void {
-  const control = heading.querySelector(':scope > .fold-toggle') as HTMLButtonElement
+  const control: HTMLButtonElement = must(
+    heading.querySelector(':scope > .fold-toggle'),
+    'the fold toggle of a heading',
+  )
   const label = folded ? 'Unfold section' : 'Fold section'
 
   document.dispatchEvent(new Event('folio:folds'))

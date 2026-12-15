@@ -46,12 +46,14 @@ test("Read over HTTP, Read over MCP, Read only: an agent reads the model through
     }
   })
   let next = 0
+
   const ask = async (method: string, params: object = {}) => {
     const id = ++next
     client.stdin?.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
     await until(() => replies.has(id))
     return replies.get(id) as { result?: Record<string, unknown>; error?: unknown }
   }
+
   const tool = async (name: string, args: object) => {
     const { result } = await ask('tools/call', { name, arguments: args })
     const { content, isError } = result as { content: { text: string }[]; isError?: boolean }
@@ -203,6 +205,7 @@ test('Second Folio with a port, Earlier Folio gone: a folder a running Folio ser
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-e2e-once-state-'))
   const env = { ...ENV, XDG_STATE_HOME: state }
   writeIn(folder, { 'notes/a.md': '# A\n' })
+
   const started = (args: string[]) => {
     const child = spawn(process.execPath, [CLI, folder, ...args], { env })
     let said = ''
@@ -215,6 +218,7 @@ test('Second Folio with a port, Earlier Folio gone: a folder a running Folio ser
     const exited = new Promise<number | null>(resolve => child.once('exit', resolve))
     return { child, said: () => said, exited }
   }
+
   const first = await freePort()
   const serving = started(['--port', String(first)])
 
@@ -249,6 +253,7 @@ test("Check, Folio moved; Agent's folder served; Folio restarted: without --port
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-e2e-found-state-'))
   const env = { ...ENV, XDG_STATE_HOME: state }
   const started: ChildProcess[] = []
+
   const serve = async () => {
     const port = await freePort()
     const child = spawn(process.execPath, [CLI, folder, '--port', String(port), '--verbose'], {
@@ -262,6 +267,7 @@ test("Check, Folio moved; Agent's folder served; Folio restarted: without --port
     await until(() => said.includes('documents in'))
     return { port, child, said: () => said }
   }
+
   writeIn(folder, { 'notes/a.md': '# A\n\nSee [gone](gone.md).\n' })
   const agent = spawn(process.execPath, [CLI, 'mcp'], { env, cwd: path.join(folder, 'notes') })
   const replies = new Map<number, { result: { content: { text: string }[] } }>()
@@ -281,6 +287,7 @@ test("Check, Folio moved; Agent's folder served; Folio restarted: without --port
     told += chunk
   })
   let next = 0
+
   const documents = async () => {
     const id = ++next
     agent.stdin?.write(
@@ -330,6 +337,7 @@ test('Folio at an address, Folio on a socket, Folio serving the open folder: sta
   const env = { ...ENV, XDG_STATE_HOME: state, CLAUDE_PLUGIN_ROOT: sockets }
   const started: ChildProcess[] = []
   const folders: string[] = []
+
   const serve = async (name: string, socket?: string) => {
     const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `folio-e2e-${name}-`)))
     folders.push(folder)
@@ -348,6 +356,7 @@ test('Folio at an address, Folio on a socket, Folio serving the open folder: sta
     await until(() => said.includes('documents in'))
     return { folder, port }
   }
+
   const documents = async (folio: string, cwd: string) => {
     const agent = spawn(process.execPath, [CLI, 'mcp', folio], { env, cwd })
     started.push(agent)
@@ -427,17 +436,21 @@ test('Diagnostics, Go to, References, Hover, Rename, lsp starting, Editor connec
       }
     }
   })
+
   const send = (message: object) => {
     const body = JSON.stringify({ jsonrpc: '2.0', ...message })
     server.stdin?.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`)
   }
+
   let next = 0
+
   const ask = async (method: string, params: object) => {
     const id = ++next
     send({ id, method, params })
     await until(() => replies.has(id))
     return replies.get(id)?.result as unknown
   }
+
   const uri = (name: string) => pathToFileURL(path.join(folder, name)).href
 
   try {

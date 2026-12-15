@@ -1,5 +1,6 @@
 /** A page frozen into one HTML file: its text, drawings, data and styles, with tables that still sort. */
 
+import { must } from '../checks.ts'
 import type { Theme } from './render.ts'
 import type { TableViews } from './tableviews.ts'
 
@@ -100,13 +101,15 @@ export async function freeze(
     held.replaceWith(shadow)
   }
 
+  const icon = must(document.querySelector('link[rel="icon"]'), 'the page icon link')
+
   const html = `<!doctype html>
 <html lang="en" data-theme="${theme}" class="frozen">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(name)}</title>
-${(document.querySelector('link[rel="icon"]') as HTMLLinkElement).outerHTML}
+${icon.outerHTML}
 <style>${offline(style)}</style>
 </head>
 <body>

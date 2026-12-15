@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import GithubSlugger from 'github-slugger'
+import { codeOf, messageOf } from '../checks.ts'
 import { type Block, titleOf, versionOf } from './blocks.ts'
 import { DECLARATION } from './conventions.ts'
 import { guarded } from './failures.ts'
@@ -236,7 +237,7 @@ export class Model {
         return
       }
 
-      this.log(`model: cannot index ${urlPath}: ${(error as Error).message}`)
+      this.log(`model: cannot index ${urlPath}: ${messageOf(error)}`)
       this.#keepApart(
         this.#dated({ path: urlPath, kind: target.kind, hash: version, blocks: [] }, previous),
       )
@@ -407,6 +408,7 @@ export class Model {
     for (let turn = 0; turn < 2; turn++) {
       await new Promise(resolve => setImmediate(resolve))
     }
+
     await (this.#timer ? this.#gathering : this.#work)
   }
 
@@ -586,8 +588,8 @@ export class Model {
       try {
         split = await this.#indexer.split(text, kind, known?.blocks)
       } catch (error) {
-        this.log(`model: cannot index ${urlPath}: ${(error as Error).message}`)
-        return this.#failedIndex(urlPath, kind, version, error as Error)
+        this.log(`model: cannot index ${urlPath}: ${messageOf(error)}`)
+        return this.#failedIndex(urlPath, kind, version, error)
       }
 
       this.#put(this.#dated({ path: urlPath, kind, hash: version, blocks: split }, known))
@@ -660,7 +662,7 @@ export class Model {
    * A text that failed stays failed until it changes; a downed worker may come back, so that file is
    * indexed again after a pause.
    */
-  #failedIndex(urlPath: string, kind: Document['kind'], version: string, error: Error): void {
+  #failedIndex(urlPath: string, kind: Document['kind'], version: string, error: unknown): void {
     if (!(error instanceof IndexerDown)) {
       this.#failed.set(urlPath, version)
       return
@@ -977,7 +979,7 @@ export class Model {
       this.#identities.set(dir, identityOf(dir))
       this.#watchesMoved++
     } catch (error) {
-      this.log(`model: cannot watch ${dir}: ${(error as NodeJS.ErrnoException).code}`, 'warning')
+      this.log(`model: cannot watch ${dir}: ${codeOf(error)}`, 'warning')
     }
   }
 
@@ -1023,22 +1025,23 @@ export class Model {
     const found = new Map<string, Document>()
     const held = await readJson<{ format: number; root: string }>(marker)
 
-    if (held?.root !== this.#root) {
+    const kept = held?.root === this.#root && held.format === FORMAT
+
+    if (!kept) {
       await fs.promises
         .rm(documents, { recursive: true, force: true })
         .catch(error => storeFailed(this.log, this.#store, 'model', error))
     }
 
-    // A store of an older format is parsed again, its blocks lending their ids to the new ones.
     for (const name of await fs.promises.readdir(documents).catch(() => [])) {
       const document = current(await readJson<Stored>(path.join(documents, name)))
 
       if (document) {
-        found.set(document.path, held?.format === FORMAT ? document : { ...document, hash: '' })
+        found.set(document.path, document)
       }
     }
 
-    if (held?.format !== FORMAT || held.root !== this.#root) {
+    if (!kept) {
       await fs.promises
         .mkdir(this.#store, { recursive: true })
         .then(() =>
@@ -1090,12 +1093,8 @@ export class Model {
   }
 }
 
-/**
- * A document another format stored, one an upgrade cut short left or an older Folio wrote since, lends its
- * ids but is parsed again.
- */
 function current(stored: Stored | undefined): Document | undefined {
-  return stored && (stored.format === FORMAT ? stored : { ...stored, hash: '' })
+  return stored?.format === FORMAT ? stored : undefined
 }
 
 function partOf(parts: Map<string, string>, fragment: string): string {

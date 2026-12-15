@@ -1,5 +1,6 @@
 /** Links to any block: a mark beside the block under the pointer, and landing where such a link points. */
 
+import { must } from '../checks.ts'
 import { copyButton } from './copy.ts'
 import { reveal } from './folds.ts'
 import { ICONS } from './icons.ts'
@@ -66,7 +67,7 @@ export class BlockLinks {
     main.addEventListener('pointerleave', () => this.#left())
     // A leave is lost when the element under the pointer is replaced while it is there.
     document.addEventListener('pointerover', event => {
-      if (!main.contains(event.target as Node)) {
+      if (!(event.target instanceof Node && main.contains(event.target))) {
         this.#left()
       }
     })
@@ -160,7 +161,7 @@ export class BlockLinks {
   }
 
   #show(block: HTMLElement): void {
-    const article = block.closest('.markdown-body') as Element
+    const article = must(block.closest('.markdown-body'), 'the page text around a block')
     const box = article.getBoundingClientRect()
     const placed = `${block.getBoundingClientRect().top + scrollY} ${box.left} ${box.right}`
     // A heading carries its own link mark, so only its provenance is offered here.

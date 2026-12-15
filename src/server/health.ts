@@ -8,8 +8,9 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import GithubSlugger from 'github-slugger'
+import { messageOf } from '../checks.ts'
 import { chartSpec } from '../client/charts.ts'
-import { componentName, missingComponent, readComponent } from '../client/component.ts'
+import { componentName, entryOf, missingComponent, readComponent } from '../client/component.ts'
 import { problemKey } from '../client/problems.ts'
 import { MARKED, unmarked } from '../client/unresolved.ts'
 import type { Block } from './blocks.ts'
@@ -23,7 +24,7 @@ import {
 } from './conventions.ts'
 import { type Data, type LeftOut, timedOut } from './data.ts'
 import { Drawing } from './drawing.ts'
-import { componentData, type Fence, fencesOf, queryFences } from './embeds.ts'
+import { componentData, entriesOf, type Fence, fencesOf, queryFences } from './embeds.ts'
 import { guarded } from './failures.ts'
 import { confine, isInside, linkTarget, unseenWhy } from './files.ts'
 import { type Expansion, expand } from './includes.ts'
@@ -198,6 +199,7 @@ class Health {
   readonly #linkedBy = new Map<string, Set<string>>()
   readonly #includedBy = new Map<string, Set<string>>()
   readonly #byDir = new Map<string, Set<string>>()
+  readonly #under = new Map<string, Set<string>>()
   readonly #found = new Map<string, Map<string, Problem>>()
   readonly #moved = new Set<string>()
   readonly #touched = new Set<string>()
@@ -377,17 +379,14 @@ class Health {
 
   /** Hear a folder in which a file changed: a new folder is heard as its parent, so held ones below count. */
   heard(dir: string): void {
-    const inside = `${dir}${path.sep}`
     let reached = false
 
-    for (const [held, readers] of this.#byDir) {
-      if (held === dir || held.startsWith(inside)) {
-        for (const urlPath of readers) {
-          this.#touched.add(urlPath)
-        }
-
-        reached = true
+    for (const held of this.#under.get(dir) ?? []) {
+      for (const urlPath of this.#byDir.get(held) ?? []) {
+        this.#touched.add(urlPath)
       }
+
+      reached = true
     }
 
     // A document being checked may have read what changed before the change, so it is checked again after.
@@ -405,6 +404,31 @@ class Health {
   get dirs(): string[] {
     this.#dirs ??= [...this.#byDir.keys()]
     return this.#dirs
+  }
+
+  #hold(dir: string): void {
+    for (let at = dir; ; at = path.dirname(at)) {
+      this.#under.set(at, (this.#under.get(at) ?? new Set()).add(dir))
+
+      if (path.dirname(at) === at) {
+        break
+      }
+    }
+  }
+
+  #unhold(dir: string): void {
+    for (let at = dir; ; at = path.dirname(at)) {
+      const below = this.#under.get(at)
+      below?.delete(dir)
+
+      if (below?.size === 0) {
+        this.#under.delete(at)
+      }
+
+      if (path.dirname(at) === at) {
+        break
+      }
+    }
   }
 
   #notify(): void {
@@ -613,7 +637,7 @@ class Health {
 
     if (started > (this.#landed.get(urlPath) ?? 0)) {
       this.#landed.set(urlPath, started)
-      this.#forget(urlPath)
+      this.#forget(urlPath, check?.dirs)
 
       if (check) {
         this.#remember(urlPath, check)
@@ -904,7 +928,7 @@ class Health {
     }
 
     for (const dir of [...check.dirs]) {
-      if (!isInside(this.#root, dir)) {
+      if (!this.#reachable(dir)) {
         check.dirs.delete(dir)
       }
     }
@@ -914,6 +938,10 @@ class Health {
     }
 
     return check
+  }
+
+  #reachable(dir: string): boolean {
+    return isInside(this.#root, dir) || componentsOf(this.#model).hears(dir)
   }
 
   #remember(urlPath: string, check: DocumentCheck): void {
@@ -942,6 +970,7 @@ class Health {
         readers.add(urlPath)
       } else {
         this.#byDir.set(dir, new Set([urlPath]))
+        this.#hold(dir)
         this.#dirs = undefined
       }
     }
@@ -964,7 +993,7 @@ class Health {
     }
   }
 
-  #forget(urlPath: string): void {
+  #forget(urlPath: string, kept: ReadonlySet<string> = new Set()): void {
     const held = this.#documents.get(urlPath)
 
     for (const target of held?.links ?? []) {
@@ -976,11 +1005,16 @@ class Health {
     }
 
     for (const dir of held?.dirs ?? []) {
+      if (kept.has(dir)) {
+        continue
+      }
+
       const readers = this.#byDir.get(dir)
       readers?.delete(urlPath)
 
       if (readers?.size === 0) {
         this.#byDir.delete(dir)
+        this.#unhold(dir)
         this.#dirs = undefined
       }
     }
@@ -1492,7 +1526,7 @@ class Health {
         name = componentName(fence.meta)
         readComponent(fence.text)
       } catch (error) {
-        found.push({ ...at, what: (error as Error).message })
+        found.push({ ...at, what: messageOf(error) })
         continue
       }
 
@@ -1506,7 +1540,7 @@ class Health {
       if (holders.length === 0) {
         found.push({ ...at, what: missingComponent(name, components.folders.length) })
       } else if (holders.length > 1) {
-        const [first, ...rest] = holders.map(folder => path.relative(this.#root, folder) || '.')
+        const [first, ...rest] = holders.map(folder => components.named(folder) || '.')
         found.push({
           ...at,
           what: `${name}.js is in ${[first, ...rest].join(' and ')}; pages draw the one in ${first}.`,
@@ -1529,7 +1563,7 @@ class Health {
     const readTables: TablesRead[] = []
 
     for (const block of blocks) {
-      for (const reference of block.references ?? []) {
+      for (const reference of entriesOf(block)) {
         const {
           files,
           version,
@@ -1613,7 +1647,7 @@ class Health {
     const checked = {
       key,
       problems,
-      dirs: [...dirs].filter(dir => isInside(this.#root, dir)),
+      dirs: [...dirs].filter(dir => this.#reachable(dir)),
       files: [...read],
       tables: readTables,
     }
@@ -1641,7 +1675,7 @@ class Health {
           found.push(...unread(embedded.leftOut))
 
           if (embedded.error) {
-            throw Object.assign(new Error(embedded.error), { reference })
+            throw new ReferenceFailed(embedded.error, reference)
           }
 
           return embedded
@@ -1652,14 +1686,15 @@ class Health {
           found.push({ kind: 'chart', ...at, what: `The chart cannot be drawn: ${error}` })
         }
       } catch (error) {
-        const { reference } = error as { reference?: string }
+        const reference = error instanceof ReferenceFailed ? error.reference : undefined
+
         found.push(
           reference
-            ? { kind: kindOf(reference), ...at, what: `${reference}: ${(error as Error).message}` }
+            ? { kind: kindOf(reference), ...at, what: `${reference}: ${messageOf(error)}` }
             : {
                 kind: 'chart',
                 ...at,
-                what: `The chart cannot be drawn: ${(error as Error).message}`,
+                what: `The chart cannot be drawn: ${messageOf(error)}`,
               },
         )
       }
@@ -1667,15 +1702,17 @@ class Health {
 
     // A chart's data is checked as it draws, above; a component sharing its block has its entries read here.
     const entries = chart
-      ? own.flatMap(fence => (fence.lang === 'component' ? componentData(fence.text) : []))
-      : (block.references ?? [])
+      ? own.flatMap(fence => (fence.lang === 'component' ? componentData(fence.text, true) : []))
+      : entriesOf(block)
 
-    for (const reference of new Set(entries)) {
+    for (const entry of new Set(entries)) {
+      const { reference } = entryOf(entry)
+
       if (tied.has(reference) && kindOf(reference) === 'data') {
         continue
       }
 
-      const embedded = await this.#data.embedReference(file, reference)
+      const embedded = await this.#data.embedReference(file, entry)
       found.push(...unread(embedded.leftOut))
 
       if (embedded.error && !tied.has(reference)) {
@@ -1759,5 +1796,14 @@ function unlisted(lists: Map<string, Set<string>>, key: string, urlPath: string)
 
   if (list?.size === 0) {
     lists.delete(key)
+  }
+}
+
+class ReferenceFailed extends Error {
+  reference: string
+
+  constructor(message: string, reference: string) {
+    super(message)
+    this.reference = reference
   }
 }

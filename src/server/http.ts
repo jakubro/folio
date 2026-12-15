@@ -3,13 +3,23 @@
 import fs from 'node:fs'
 import type http from 'node:http'
 import path from 'node:path'
+import { codeOf, messageOf } from '../checks.ts'
 import { unmarked } from '../client/unresolved.ts'
 import { api, PAUSED, Refusal } from './api.ts'
 import { titleOf } from './blocks.ts'
 import { ask } from './check.ts'
 import { componentsOf } from './components.ts'
 import { conventionsOf } from './conventions.ts'
-import { type Compared, type Data, type Filter, type Order, type Search, urgently } from './data.ts'
+import {
+  type Compared,
+  type Data,
+  type Embedded,
+  type Filter,
+  type Order,
+  type Search,
+  shown,
+  urgently,
+} from './data.ts'
 import { digest } from './digest.ts'
 import { failure, type Part, within } from './failures.ts'
 import { isDocument, isInside, isPruned, neighbours, renderable, statOf } from './files.ts'
@@ -41,6 +51,8 @@ const READER_VIEWS = ['read', 'changed', 'needs-data', 'stale-data', 'page']
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const LOOKUPS = /^\?(?:page|tree|data)(?:[&=]|$)/
 const FAILURES = new WeakMap<http.ServerResponse, string>()
+const BODIES = new WeakMap<Embedded, Serialized>()
+const RECORDED = new WeakMap<Embedded, Set<string>>()
 const IMAGE_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -243,12 +255,24 @@ export function createHandler(
     if (embed !== null) {
       return textual
         ? answer(response, 'data engine', () =>
-            urgently(() => data.embedReference(textual.file, embed)).then(
-              ({ leftOut: _, ...embedded }) => {
+            urgently(() => data.embedReference(textual.file, embed)).then(embedded => {
+              const recorded = RECORDED.get(embedded) ?? new Set<string>()
+              const place = `${urlPath}\n${embed}`
+
+              RECORDED.set(embedded, recorded)
+
+              if (!recorded.has(place)) {
+                recorded.add(place)
                 void model.history.value(urlPath, embed, embedded)
-                return embedded
-              },
-            ),
+              }
+
+              if (!BODIES.has(embedded)) {
+                const { leftOut: _, ...shown } = embedded
+                BODIES.set(embedded, new Serialized(JSON.stringify(shown)))
+              }
+
+              return BODIES.get(embedded)
+            }),
           )
         : notFound(response)
     }
@@ -413,7 +437,7 @@ export function createHandler(
       return textual
         ? answer(response, 'read record', () =>
             urgently(() =>
-              readState(model, urlPath, pageState(root, textual.file, model).blocks, data),
+              readState(model, urlPath, pageState(root, textual.file, model).blocks, data, true),
             ),
           )
         : notFound(response)
@@ -438,7 +462,7 @@ export function createHandler(
           }
         }
 
-        const read = await urgently(() => readState(model, urlPath, blocks, data))
+        const read = await urgently(() => readState(model, urlPath, blocks, data, true))
 
         return {
           text,
@@ -588,7 +612,7 @@ export function createHandler(
     }
 
     return answer(response, 'data engine', () =>
-      urgently(() =>
+      shown(() =>
         data.page(target.file, version, table, {
           order,
           filter,
@@ -604,7 +628,7 @@ export function createHandler(
     try {
       route(request, response)
     } catch (error) {
-      FAILURES.set(response, (error as Error).message)
+      FAILURES.set(response, messageOf(error))
 
       if (response.headersSent) {
         response.destroy()
@@ -638,7 +662,7 @@ export async function listenFree(server: http.Server, port: number, root: string
     try {
       return await listen(server, next)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') {
+      if (codeOf(error) !== 'EADDRINUSE') {
         throw error
       }
     }
@@ -733,8 +757,21 @@ function send(
   response.end(body)
 }
 
+class Serialized {
+  readonly text: string
+
+  constructor(text: string) {
+    this.text = text
+  }
+}
+
 function sendJson(response: http.ServerResponse, value: unknown): void {
-  send(response, 200, JSON.stringify(value), 'application/json')
+  send(
+    response,
+    200,
+    value instanceof Serialized ? value.text : JSON.stringify(value),
+    'application/json',
+  )
 }
 
 /** A refusal answers with its status and reason; any other failure is a 500, its reason logged. */

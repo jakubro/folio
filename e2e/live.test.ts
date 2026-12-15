@@ -757,6 +757,7 @@ test('a live update never moves what is being read - a row, a paragraph, a list 
       'keys/pair.md': pair(),
     })
     const served = await serveFolder(folder)
+
     const page = async (urlPath: string) => {
       const opened = await context.newPage()
       await opened.goto(`${served.base}/${urlPath}`)
@@ -764,6 +765,7 @@ test('a live update never moves what is being read - a row, a paragraph, a list 
       await opened.waitForTimeout(500)
       return opened
     }
+
     const firstTop = (opened: Page, selector: string) =>
       opened.$eval(selector, found => found.getBoundingClientRect().top)
 
@@ -997,6 +999,7 @@ test("every page keeps what is read through a live change: a data page, sorted t
       ),
     })
     const served = await serveFolder(folder)
+
     const page = async (urlPath: string) => {
       const opened = await context.newPage()
       await opened.goto(`${served.base}/${urlPath}`)
@@ -1257,6 +1260,7 @@ test('links and reads told at the version the tab holds are not fetched again', 
   const read = (await (await context.request.get(`${base}/held/target.md?read`)).json()).version
 
   page.on('request', request => asked.push(request.url()))
+
   for (const [kind, version] of [
     ['links', links],
     ['reads', read],

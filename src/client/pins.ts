@@ -83,6 +83,7 @@ function measure(table: HTMLTableElement): void {
     for (const animation of [pin.header, pin.shade]) {
       setKeyframes(animation, [])
     }
+
     return
   }
 

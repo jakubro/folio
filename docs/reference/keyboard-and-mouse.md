@@ -6,7 +6,7 @@
 |---|---|
 | <kbd>←</kbd> / <kbd>→</kbd> | Previous / next page in the tree's order. In a text field or a date picker, they move through it instead, and after a click into a block wider than the page, they scroll that block |
 | <kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>Alt</kbd>+<kbd>→</kbd> | Hide or show the tree / the outline |
-| A double-click on the toolbar, outside its buttons and links | Hide the tree and the outline and turn full width on; again to put back the layout it replaced. Changing the tree, outline or width by hand forgets that layout, so a page maximized by hand goes back to the starting one - tree and outline shown, full width off. The tab keeps the layout to go back to through a reload and hands it to a tab opened from a link |
+| A double-click on the toolbar, outside its buttons and links | Hide the tree and the outline and turn full width on; again to put back the layout it replaced. Changing the tree, outline or width by hand forgets that layout, so a page maximized by hand goes back to the starting one — tree and outline shown, full width off. The tab keeps the layout to go back to through a reload and hands it to a tab opened from a link |
 | <kbd>+</kbd> or <kbd>=</kbd>, <kbd>-</kbd> | Zoom a diagram, chart or image in the full-window viewer in, out |
 | Arrows, drag | Pan a diagram, chart or image in the full-window viewer |
 | Wheel | Zoom a diagram, chart or image in the full-window viewer about the pointer, and a map or model there; over a map or model on the page, scroll the page |

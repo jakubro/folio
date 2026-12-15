@@ -8,6 +8,7 @@ import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { DuckDBInstance } from '@duckdb/node-api'
 import { afterAll, beforeAll, test, vi } from 'vitest'
+import { entryKey } from '../src/client/component.ts'
 import { numberOf } from '../src/client/tableviews.ts'
 import { type Comparison, Data, type Search, urgently } from '../src/server/data.ts'
 
@@ -722,6 +723,7 @@ test('a fraction is found as the page writes it, a whole one without its point, 
     )
     connection.closeSync()
     duck.closeSync()
+
     const total = async (text: string, columns: [number, string][] = [], literal = false) => {
       const page = await data.page(path.join(folder, 'numbers.parquet'), 'v1', undefined, {
         search: { ...searchOf(text, columns), literal },
@@ -995,12 +997,14 @@ test('text written as a number sorts by its value before other text in every rea
 
 test('the server reads every text as a number exactly when the page does', async () => {
   let seed = 20261029
+
   const random = () => {
     seed = (seed + 0x6d2b79f5) | 0
     let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed)
     mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
     return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296
   }
+
   const pieces = [
     ...'0123456789,,  _..-+$%eEa\t',
     '\u2212',
@@ -1113,6 +1117,7 @@ test('a query that is not one SELECT, or reads outside the folder, is refused be
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-outside-'))
   fs.writeFileSync(path.join(outside, 'secret.csv'), 'a\n1\n')
   fs.symlinkSync(path.join(outside, 'secret.csv'), file('escape.csv'))
+
   const refusal = async (sql: string) => {
     try {
       await data.query(sql, root)
@@ -1121,6 +1126,7 @@ test('a query that is not one SELECT, or reads outside the folder, is refused be
       return (error as Error).message
     }
   }
+
   const before = fs.readdirSync(root).sort()
 
   for (const sql of [
@@ -1222,6 +1228,7 @@ test("a query names many files by a pattern, each match confined, stacked by nam
     fs.rmSync(file('deep'), { recursive: true, force: true })
     fs.rmSync(outside, { recursive: true, force: true })
   }
+
   fs.mkdirSync(file('swapped'), { recursive: true })
   fs.writeFileSync(file('swapped/a.csv'), 'x,y\n1,2\n')
   fs.writeFileSync(file('swapped/b.csv'), 'y,x\n4,3\n')
@@ -1243,6 +1250,7 @@ test("a query names many files by a pattern, each match confined, stacked by nam
   } finally {
     fs.rmSync(file('swapped'), { recursive: true, force: true })
   }
+
   fs.mkdirSync(file('own'), { recursive: true })
   fs.writeFileSync(file('own/a.csv'), 'filename,b\nmine,1\n')
   fs.writeFileSync(file('own/b.csv'), 'b\n2\n')
@@ -1294,12 +1302,72 @@ test('a read a tab waits on starts at once while slow work no tab waits on fills
   }
 })
 
+test('a query embed a background caller is working out goes first once a tab waits on it too', async () => {
+  const busy = new Data(root, fs.mkdtempSync(path.join(os.tmpdir(), 'folio-joined-')), 4000)
+  const page = file('lanes/page.md')
+  fs.mkdirSync(file('lanes'), { recursive: true })
+  fs.writeFileSync(file('lanes/n.csv'), 'n\n1\n2\n')
+  fs.writeFileSync(file('lanes/n.sql'), "select sum(n) as total from 'n.csv'")
+  fs.writeFileSync(page, '{value: n.sql#0.total}\n')
+  const read = await busy.reads(page, 'n.sql#0.total')
+  const slow = 'select sum(hash(a.range + b.range)) from range(200000) a, range(200000) b'
+  const background = [1, 2, 3].map(() => busy.query(slow, root).catch((error: Error) => error))
+
+  try {
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const behind = busy.embedReference(page, 'n.sql#0.total', read)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const started = Date.now()
+    const { value } = await urgently(() => busy.embedReference(page, 'n.sql#0.total', read))
+
+    assert.equal(value, 3)
+    assert.ok(Date.now() - started < 2000, `the tab waited ${Date.now() - started} ms`)
+    assert.equal(
+      (await behind).version,
+      (await busy.embedReference(page, 'n.sql#0.total', read)).version,
+    )
+  } finally {
+    await Promise.all(background)
+    await busy.close()
+  }
+})
+
+test('a query embed that ran out of time is run again by a fetch, not by asking its version at the same input', async () => {
+  const own = new Data(root, fs.mkdtempSync(path.join(os.tmpdir(), 'folio-stopped-')))
+  const page = file('stopped/page.md')
+  fs.mkdirSync(file('stopped'), { recursive: true })
+  fs.writeFileSync(file('stopped/n.csv'), 'n\n1\n2\n')
+  fs.writeFileSync(file('stopped/n.sql'), "select n from 'n.csv'")
+  fs.writeFileSync(page, '{table: n.sql}\n')
+  const read = await own.reads(page, 'n.sql')
+  const run = vi.spyOn(own, 'query').mockImplementationOnce(async () => {
+    throw new Error('The query ran longer than 10 s and was stopped.')
+  })
+
+  try {
+    const stopped = await own.embedReference(page, 'n.sql', read)
+    assert.match(stopped.error ?? '', /ran longer than/)
+    assert.equal(await own.embedVersion(page, 'n.sql', read), stopped.version)
+    assert.equal(run.mock.calls.length, 1, 'asking the version ran the query again')
+
+    const again = await own.embedReference(page, 'n.sql', read)
+    assert.deepEqual(again.grid?.rows, [[1], [2]])
+    assert.equal(await own.embedVersion(page, 'n.sql', read), again.version)
+    assert.notEqual(again.version, stopped.version)
+  } finally {
+    run.mockRestore()
+    await own.close()
+  }
+})
+
 test("a pattern's walk is kept until a change in a folder it walked is heard, an unwatched folder is read each time, and two walks at once both see every match", async () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-walks-')))
+
   const write = (name: string, text: string) => {
     fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true })
     fs.writeFileSync(path.join(folder, name), text)
   }
+
   write('logs/a/x.csv', 'n\n1\n')
   write('logs/b/deep/y.csv', 'n\n2\n')
   write('logs/b/notes.txt', 'not data')
@@ -1321,6 +1389,7 @@ test("a pattern's walk is kept until a change in a folder it walked is heard, an
   }) as never)
   const matched = async () =>
     (await walking.queryReads(path.join(folder, 'q.md'), "select * from 'logs/**/*.csv'")).files
+
   const heard = (dir: string) => {
     for (const listener of listeners) {
       listener(path.join(folder, dir))
@@ -1329,9 +1398,11 @@ test("a pattern's walk is kept until a change in a folder it walked is heard, an
 
   try {
     assert.deepEqual(await matched(), ['logs/a/x.csv', 'logs/b/deep/y.csv'])
+
     for (const dir of ['logs', 'logs/a', 'logs/b', 'logs/b/deep']) {
       watched.add(path.join(folder, dir))
     }
+
     assert.deepEqual(await matched(), ['logs/a/x.csv', 'logs/b/deep/y.csv'])
     reads.clear()
 
@@ -1510,6 +1581,7 @@ test('eight slow queries at once all stop at the time limit, and the engine answ
 
   assert.notEqual(outcome, 'wedged', 'the engine wedged')
   assert.ok(Date.now() - started < 5000, `the burst took ${Date.now() - started} ms`)
+
   for (const result of outcome as PromiseSettledResult<unknown>[]) {
     assert.equal(result.status, 'rejected')
     assert.match((result as PromiseRejectedResult).reason.message, /ran longer than 1 s/)
@@ -1607,6 +1679,7 @@ test('a SQLite read stops at the limit and the server works meanwhile: a view th
 test('a large YAML file is read without holding up other work, and one past 2 MB shows its start', async () => {
   const entry = (i: number) =>
     `- id: ${i}\n  name: item ${i}\n  tags: [a, b, c]\n  nested: {x: 1, y: two}\n`
+
   const lines = (bytes: number) => {
     let text = ''
 
@@ -1616,6 +1689,7 @@ test('a large YAML file is read without holding up other work, and one past 2 MB
 
     return text
   }
+
   fs.writeFileSync(file('large.yaml'), lines(1.8 * 1024 * 1024))
   fs.writeFileSync(file('larger.yaml'), lines(2.2 * 1024 * 1024))
   let ticks = 0
@@ -1670,6 +1744,8 @@ test('a query over documents waits while the folder is read, its version held st
       return ready
     },
     versionOf: () => String(revision),
+    standing: () => ({ all: 0, revisions: {} }),
+    changes: () => undefined,
     table: (schema, name) =>
       schema === 'kind' && name === 'station'
         ? { columns: [{ name: 'path', type: 'VARCHAR' }], rows: [{ path: 'stations/north.md' }] }
@@ -1685,14 +1761,13 @@ test('a query over documents waits while the folder is read, its version held st
     revision++
     assert.equal((await reading.reads(file('stations.md'), '#open')).version, first.version)
     assert.ok(first.tables, 'it is asked again when the documents change')
-    assert.deepEqual(await reading.embedReference(file('stations.md'), '#open'), {
-      version: first.version,
-      waiting: 'Folio is still reading the folder.',
-    })
+    const waiting = await reading.embedReference(file('stations.md'), '#open')
+    assert.equal(waiting.waiting, 'Folio is still reading the folder.')
+    assert.equal(waiting.grid, undefined)
 
     ready = true
     const read = await reading.embedReference(file('stations.md'), '#open')
-    assert.notEqual(read.version, first.version)
+    assert.notEqual(read.version, waiting.version)
     assert.deepEqual(read.grid?.rows, [['stations/north.md']])
   } finally {
     fs.rmSync(file('stations.md'))
@@ -1736,6 +1811,7 @@ test('YAML whose aliases expand past 20 MB is refused, in the page, an embed and
   for (const error of [page.error, embedded.error, queried.error]) {
     assert.equal(error, 'The file expands to more than 20 MB.')
   }
+
   assert.ok(ticks >= 1, `other work ran ${ticks} times`)
 })
 
@@ -1813,6 +1889,7 @@ test("whole numbers too large for a double stay exact - in databases, in a sort,
       ['9007199254740993'],
     ])
   }
+
   fs.writeFileSync(
     file('ids.json'),
     '{"orders": [{"id": 1234567890123456789, "share": 0.25, "n": 42}]}',
@@ -1862,6 +1939,7 @@ test('an engine that failed to start, or whose settings failed after it was crea
       const close = instance.closeSync.bind(instance)
 
       created.push(record)
+
       instance.closeSync = () => {
         record.closed = true
         close()
@@ -1948,16 +2026,17 @@ test("query copies keep one version per source; a stopped process's are cleared,
   const stopped = spawnSync(process.execPath, ['-e', '']).pid
   const startOf = (pid: number) =>
     fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' ')[19]
-  const leftover = path.join(store, 'engine', String(stopped), 'read', 'old.json')
-  const neighbour = path.join(store, 'engine', String(process.ppid), 'read', 'theirs.json')
+  const leftover = path.join(store, 'engine', `${stopped}-1`, 'read', 'old.json')
   const started = `${process.ppid}-${startOf(process.ppid)}`
   const current = path.join(store, 'engine', started, 'read', 'current.json')
   // The parent's id, recorded with a start time it never had: a process that stopped, its id taken again.
   const reused = path.join(store, 'engine', `${process.ppid}-1`, 'read', 'stale.json')
-  for (const copy of [leftover, neighbour, current, reused]) {
+
+  for (const copy of [leftover, current, reused]) {
     fs.mkdirSync(path.dirname(copy), { recursive: true })
     fs.writeFileSync(copy, '[]')
   }
+
   const own = new Data(root, store)
 
   fs.writeFileSync(file('copied.yaml'), '- n: 1\n')
@@ -1973,7 +2052,6 @@ test("query copies keep one version per source; a stopped process's are cleared,
     .find(entry => entry.startsWith(`${process.pid}-`))
   assert.equal(fs.readdirSync(path.join(store, 'engine', String(mine), 'read')).length, 1)
   assert.equal(fs.existsSync(path.dirname(path.dirname(leftover))), false)
-  assert.equal(fs.existsSync(neighbour), true)
   assert.equal(fs.existsSync(current), true)
   assert.equal(fs.existsSync(path.dirname(path.dirname(reused))), false, 'a reused id clears')
   fs.rmSync(store, { recursive: true, force: true })
@@ -2142,6 +2220,7 @@ test("a pattern keeps each JSON file's own shape, reads links and linked folders
     write(`dup/f${at}.csv`, `n\n${at}\n`)
     fs.symlinkSync(file(`dup/f${at}.csv`), file(`dup/links/f${at}.csv`))
   }
+
   fs.mkdirSync(file('links'))
 
   for (let at = 0; at < 50; at++) {
@@ -2213,6 +2292,7 @@ test('a pattern reads past a JSON, JSON Lines or YAML file it cannot read, namin
     fs.mkdirSync(path.dirname(file(name)), { recursive: true })
     fs.writeFileSync(file(name), content)
   }
+
   const read = async (sql: string) => {
     const { grid, leftOut } = await data.query(sql, root)
     return {
@@ -2221,6 +2301,7 @@ test('a pattern reads past a JSON, JSON Lines or YAML file it cannot read, namin
       leftOut: Object.fromEntries(leftOut.map(({ path: at, reason }) => [at, reason])),
     }
   }
+
   const steps = "select name, steps from 'plans/**/*.yaml' order by name"
 
   write('plans/a.yaml', 'name: a\nsteps: [draft]\n')
@@ -2354,6 +2435,7 @@ test('a query reading many JSON files at once, by several patterns, one by one o
     fs.mkdirSync(path.dirname(file(name)), { recursive: true })
     fs.writeFileSync(file(name), content)
   }
+
   const two = (at: number) => String(at).padStart(2, '0')
 
   for (const set of ['a', 'b', 'c']) {
@@ -2923,4 +3005,69 @@ test('a JSON Lines file cut short, replaced by one of the same time and size, sh
   assert.equal((await data.embed(file('cut.jsonl'), 'v2', '0.x')).value, 2)
   fs.rmSync(file('cut.jsonl'))
   fs.rmSync(kept)
+})
+
+test("a component entry's query reads the fence's options through {option} in a file name, and only the files they name move its version", async () => {
+  for (const [name, content] of Object.entries({
+    'ones/rows.csv': 'n\n1\n',
+    'twos/rows.csv': 'n\n2\n',
+    'fenced.md':
+      "# Fenced\n\n```sql query rows\nselect *, random() as r from '/{board}rows.csv'\n```\n\n```sql query plain\nselect random() as r\n```\n",
+  })) {
+    fs.mkdirSync(path.dirname(file(name)), { recursive: true })
+    fs.writeFileSync(file(name), content)
+  }
+
+  const entry = (options: Record<string, unknown>) => entryKey('#rows', options)
+  const read = async (options: Record<string, unknown>) =>
+    (await data.embedReference(file('fenced.md'), entry(options))).grid
+
+  const numbers = async (options: Record<string, unknown>) => {
+    const grid = await read(options)
+    const at = grid?.columns.findIndex(({ name }) => name === 'n') ?? -1
+    return grid?.rows.map(row => row[at])
+  }
+
+  try {
+    assert.deepEqual(await numbers({ board: 'ones/' }), [1])
+    assert.deepEqual((await numbers({ board: ['ones/', 'twos/'] }))?.sort(), [1, 2])
+
+    for (const options of [{}, { board: null }, { board: [] }, { other: 'ones/' }]) {
+      assert.deepEqual(await numbers(options), [], JSON.stringify(options))
+    }
+
+    const refused = await data.embedReference(file('fenced.md'), entry({ board: { x: 1 } }))
+    assert.match(refused.error ?? '', /\bboard\b/)
+
+    for (const board of ['../', ['ones/', '../']]) {
+      const outside = await data.embedReference(file('fenced.md'), entry({ board }))
+      assert.ok(outside.error, JSON.stringify(board))
+    }
+
+    const before = (await data.reads(file('fenced.md'), entry({ board: 'ones/' }))).version
+    fs.writeFileSync(file('twos/rows.csv'), 'n\n22\n')
+    assert.equal((await data.reads(file('fenced.md'), entry({ board: 'ones/' }))).version, before)
+    fs.writeFileSync(file('ones/rows.csv'), 'n\n11\n')
+    assert.notEqual(
+      (await data.reads(file('fenced.md'), entry({ board: 'ones/' }))).version,
+      before,
+    )
+
+    const first = await read({ board: 'ones/', unrelated: 1 })
+    const second = await read({ board: 'ones/', unrelated: 2 })
+    assert.equal(first?.rows[0].at(-1), second?.rows[0].at(-1))
+
+    const plain = await Promise.all(
+      [{ title: 'a' }, { title: 'b' }, {}].map(
+        async options =>
+          (await data.embedReference(file('fenced.md'), entryKey('#plain', options))).grid
+            ?.rows[0][0],
+      ),
+    )
+    assert.equal(new Set(plain).size, 1, JSON.stringify(plain))
+  } finally {
+    fs.rmSync(file('ones'), { recursive: true })
+    fs.rmSync(file('twos'), { recursive: true })
+    fs.rmSync(file('fenced.md'))
+  }
 })

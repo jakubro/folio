@@ -26,6 +26,7 @@ export function withSource(
 ): void {
   const toolbar = document.createElement('div')
   const toggle = button(ICONS.code, 'Show source', 'icon-button source-switch')
+
   const show = async (shown: boolean) => {
     if (shown) {
       await prepare()

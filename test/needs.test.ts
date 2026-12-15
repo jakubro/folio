@@ -34,12 +34,14 @@ test('what needs the reader: errors, problems in what they read, declared attent
     'draft.md': '# Draft\n',
     'review.csv': 'path\nunread.md\n',
   })
+
   const until = async (test: () => Promise<boolean>) => {
     for (let tries = 0; !(await test()); tries++) {
       assert.ok(tries < 200, 'timed out')
       await new Promise(resolve => setTimeout(resolve, 25))
     }
   }
+
   const listed = async () =>
     (await needsOf(model, data)).needs.map(
       ({ source, path: at, what }) => `${source} ${at} ${what}`,
@@ -127,12 +129,14 @@ test('a folder health leaves out entirely keeps its attention rows and query err
     'stations/north.md': '# North\n',
     'report.md': '# Report\n',
   })
+
   const until = async (test: () => Promise<boolean>) => {
     for (let tries = 0; !(await test()); tries++) {
       assert.ok(tries < 200, 'timed out')
       await new Promise(resolve => setTimeout(resolve, 25))
     }
   }
+
   const listed = async () =>
     (await needsOf(model, data)).needs.map(({ source, path: at }) => `${source} ${at}`)
 

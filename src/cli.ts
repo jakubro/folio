@@ -1,10 +1,12 @@
 #!/usr/bin/env node
+
 /** Entry point of the folio command. */
 
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { messageOf } from './checks.ts'
 import { HELP, parseOptions } from './server/args.ts'
 import { check } from './server/check.ts'
 import { componentFolders, componentsOf } from './server/components.ts'
@@ -12,6 +14,7 @@ import { Data } from './server/data.ts'
 import { documentsOf } from './server/documents.ts'
 import { Hub } from './server/events.ts'
 import { guarded } from './server/failures.ts'
+import { isInside } from './server/files.ts'
 import { healthOf } from './server/health.ts'
 import { createHandler, type Log, listen, listenFree } from './server/http.ts'
 import { impactOf } from './server/impact.ts'
@@ -34,7 +37,7 @@ let components: string[]
 try {
   options = parseOptions(process.argv.slice(2))
 } catch (error) {
-  fail((error as Error).message, 2)
+  fail(messageOf(error), 2)
 }
 
 if (options.command === 'help') {
@@ -60,9 +63,9 @@ try {
     throw new Error(`Not a folder: ${options.folder}`)
   }
 
-  components = componentFolders(root, options.components ?? [])
+  components = componentFolders(options.components ?? [])
 } catch (error) {
-  fail((error as Error).message, 2)
+  fail(messageOf(error), 2)
 }
 
 /** A model of the folder in this process alone, from the store a Folio serving it keeps. */
@@ -75,6 +78,7 @@ const standalone = (folder: string, log: Log = () => {}) => {
   data.useDocuments(documentsOf(model))
   data.useFolders(model)
   componentsOf(model).use(components)
+  data.useComponents(componentsOf(model))
   return {
     indexer,
     model,
@@ -120,6 +124,7 @@ data.useBlocks((file, text) => model.blocksReady(file, text))
 data.useDocuments(documentsOf(model))
 data.useFolders(model)
 componentsOf(model).use(components)
+data.useComponents(componentsOf(model))
 hub.follow(model)
 hub.read(data)
 const sockets = options.command === 'serve' ? (options.sockets ?? []) : []
@@ -146,7 +151,7 @@ try {
     await listenSocket(http.createServer({ maxHeaderSize: 1 << 20 }, handler), socket)
   }
 } catch (error) {
-  fail((error as Error).message, 1)
+  fail(messageOf(error), 1)
 }
 
 const paint = painter(process.stdout)
@@ -158,13 +163,15 @@ for (const socket of sockets) {
 }
 
 for (const folder of components) {
-  console.log(`  components from ${path.relative(root, folder) || '.'}`)
+  console.log(
+    `  components from ${isInside(root, folder) ? path.relative(root, folder) || '.' : folder}`,
+  )
 }
 
 try {
   recordServing(store, port)
 } catch (error) {
-  log(`folio check and folio mcp cannot find this Folio: ${(error as Error).message}`, 'warning')
+  log(`folio check and folio mcp cannot find this Folio: ${messageOf(error)}`, 'warning')
 }
 
 output.progress(() => reading(model))

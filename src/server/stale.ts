@@ -60,6 +60,7 @@ async function outlivedAt(
   now: number,
 ): Promise<{ state: StaleState; from: number; until: number; runs: DeclaredRun[] }> {
   let until = Infinity
+
   const crossing = (time: number) => {
     if (time + UNCHANGED_MS > now) {
       until = Math.min(until, time + UNCHANGED_MS)

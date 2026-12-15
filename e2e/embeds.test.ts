@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { Page } from '@playwright/test'
 import {
   base,
   browser,
@@ -254,10 +255,12 @@ test("Query in a document, Across files, One query several shapes, Shared query,
   write({
     'store/queries/busy.sql': "select city from 'visits.csv' where visits > 5000 order by city\n",
   })
+
   for (const shown of [page, other]) {
     await shown.reload()
     await shown.waitForSelector('.embed table')
   }
+
   assert.deepEqual(
     await other.$$eval('.embed tbody td', cells => cells.map(cell => cell.textContent)),
     [],
@@ -321,6 +324,7 @@ test('a failing, slow, huge, outside or writing query says so in place, and a ca
   const results = await page.$$eval('.embed-query > .query-result', found =>
     found.map(result => result.textContent),
   )
+
   for (const [at, subject] of [
     /\bselec\b/,
     /ran longer than 10 s/,
@@ -642,7 +646,7 @@ test("a page's table views live in its address: copied, with an anchor, through 
     const errors: string[] = []
     later.on('pageerror', error => errors.push(error.message))
     const malformed = Buffer.from(
-      JSON.stringify({ '~@0': { hidden: 'city', sort: 3, columns: [1] } }),
+      JSON.stringify({ '~@0': { hidden: 'city', sort: 3, filters: 'city' } }),
     ).toString('base64url')
     await later.goto(`${base}/store/views.csv?view=${malformed}#visits`)
     await later.waitForSelector('.markdown-body tbody td')
@@ -735,6 +739,48 @@ test('Freeze, Snapshot offline, Snapshot is frozen: a page downloads as one HTML
   fs.rmSync(saved)
 })
 
+test('Freeze, Heading by link: a heading reached by its link lands 12 px below the window of a frozen page, below the toolbar on a live one', async () => {
+  write({
+    'store/landing/page.md': [
+      '# Landing',
+      '',
+      ...Array.from({ length: 80 }, (_, i) => `Paragraph ${i} of filler text.\n`),
+      '## Target',
+      '',
+      ...Array.from({ length: 80 }, (_, i) => `Paragraph ${i} after the target.\n`),
+    ].join('\n'),
+  })
+  const topOf = (page: Page) =>
+    page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      return (document.getElementById('target') as HTMLElement).getBoundingClientRect().top
+    })
+
+  const page = await open('store/landing/page.md')
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.click('button[title="Freeze this page into one HTML file"]'),
+  ])
+  const saved = path.join(os.tmpdir(), `folio-frozen-landing-${process.pid}.html`)
+  await download.saveAs(saved)
+  await page.close()
+
+  const live = await context.newPage()
+  await live.goto(`${base}/store/landing/page.md#target`)
+  await landed(live)
+  await live.waitForTimeout(300)
+  assert.equal(Math.round(await topOf(live)), 56, 'on a live page: the toolbar and 12 px')
+  await live.close()
+
+  const frozen = await context.newPage()
+  await frozen.goto(`file://${saved}#target`)
+  await frozen.waitForSelector('#target')
+  await frozen.waitForTimeout(300)
+  assert.equal(Math.round(await topOf(frozen)), 12, 'on a frozen page: no toolbar, 12 px')
+  await frozen.close()
+  fs.rmSync(saved)
+})
+
 test('One save, one read: each embed asks for its query once per save', async () => {
   write({
     'once/rows.csv': 'n\n1\n2\n',
@@ -759,6 +805,7 @@ test('One save, one read: each embed asks for its query once per save', async ()
       asked.push(`${reference} at ${(await response.json()).version}`)
     }
   })
+
   const once = async (save: () => void, value: string) => {
     asked.length = 0
     save()
@@ -784,6 +831,40 @@ test('One save, one read: each embed asks for its query once per save', async ()
       }),
     '2',
   )
+  await page.close()
+})
+
+test('Same rows, Different rows: a query embed is fetched again only when its rows change', async () => {
+  write({
+    'rows/rows.csv': 'n\n1\n2\n',
+    'rows/report.md': [
+      '# Report',
+      '',
+      '```sql query counted',
+      "select count(*) as n from 'rows.csv'",
+      '```',
+      '',
+      'Counted: {value: #counted#0.n}.',
+      '',
+    ].join('\n'),
+  })
+  const page = await open('rows/report.md')
+  await page.waitForFunction(() => document.querySelector('.embed-value')?.textContent === '2')
+  await page.waitForTimeout(1000)
+  let fetched = 0
+  page.on('request', request => {
+    if (request.url().includes('?embed')) {
+      fetched++
+    }
+  })
+
+  write({ 'rows/rows.csv': 'n\n3\n4\n' })
+  await page.waitForTimeout(1500)
+  assert.equal(fetched, 0, 'a file saved with another content and the same answer fetches nothing')
+
+  write({ 'rows/rows.csv': 'n\n3\n4\n5\n' })
+  await page.waitForFunction(() => document.querySelector('.embed-value')?.textContent === '3')
+  assert.ok(fetched > 0, 'a changed answer is fetched')
   await page.close()
 })
 

@@ -15,13 +15,18 @@
     "e2e/*.test.ts"
   ],
   "project": ["*.mjs", "src/**/*.ts", "test/**/*.ts", "e2e/**/*.ts", "visual/**/*.ts"],
-  "ignoreBinaries": ["mkfifo", "script"],
+  "ignoreBinaries": ["script"],
   "ignoreDependencies": [
     "@biomejs/biome",
     "@fontsource/arimo",
     "@fontsource/jetbrains-mono",
     "@huggingface/tokenizers",
     "katex",
-    "onnxruntime-node"
+    "onnxruntime-node",
+    "eslint",
+    "eslint-plugin-jsdoc",
+    "@stylistic/eslint-plugin",
+    "@babel/eslint-parser",
+    "@babel/core"
   ]
 }

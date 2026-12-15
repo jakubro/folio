@@ -260,6 +260,7 @@ test('an stl fence draws as a model to turn and zoom, switches to its source and
   const page = await open('drawings/model.md')
   await page.waitForSelector('.stl-model canvas')
   const canvas = page.locator('.stl-canvas')
+
   const picture = async () => {
     await page.waitForTimeout(200)
     return (await canvas.screenshot()).toString('base64')
@@ -504,11 +505,13 @@ test('3D model, Back on the page, On the page: a model opens live filling the vi
   const page = await open('drawings/model.md')
   await page.waitForSelector('.stl-model canvas')
   const model = page.locator('.markdown-body .stl-model')
+
   const picture = async () => {
     await page.mouse.move(0, 0)
     await page.waitForTimeout(250)
     return (await page.locator('.stl-canvas').screenshot()).toString('base64')
   }
+
   const placed = () =>
     page.evaluate(() => {
       const canvas = document.querySelector('.stl-canvas') as HTMLElement
@@ -700,6 +703,7 @@ test('Contexts, Leading text, Not a model: a redrawn model, or one the reader le
 
         if (extension) {
           const lose = extension.loseContext.bind(extension)
+
           extension.loseContext = () => {
             lost.add(context)
             lose()

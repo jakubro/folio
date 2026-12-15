@@ -1,6 +1,7 @@
 /** GitHub's inline math written between backticks, `` $`...`$ ``, read as the same node `$...$` makes. */
 
 import type { Data, Processor } from 'unified'
+import { must } from '../checks.ts'
 
 type Syntax = NonNullable<Data['micromarkExtensions']>[number]
 type Construct = Extract<NonNullable<Syntax['text']>[number], { tokenize: unknown }>
@@ -283,7 +284,7 @@ const text: Handle = function (token) {
 
 const exit: Handle = function (token) {
   const value = this.resume().trim()
-  const node = this.stack.at(-1) as InlineMath
+  const node = must(this.stack.at(-1), 'the open inline math') as InlineMath
 
   this.exit(token)
   node.value = value
@@ -298,7 +299,7 @@ const enterCode: Handle = function (token) {
 /** As a code span: one space or line ending is dropped from each end when both have one. */
 const exitCode: Handle = function (token) {
   const value = this.resume()
-  const node = this.stack.at(-1) as { value: string }
+  const node = must(this.stack.at(-1), 'the open code span') as { value: string }
 
   this.exit(token)
   node.value =

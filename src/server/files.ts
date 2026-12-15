@@ -2,19 +2,12 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
+import { codeOf } from '../checks.ts'
 
 export type Kind = 'markdown' | 'mermaid' | 'image' | 'data'
 
 export type Format =
-  | 'csv'
-  | 'tsv'
-  | 'jsonl'
-  | 'parquet'
-  | 'json'
-  | 'yaml'
-  | 'sqlite'
-  | 'duckdb'
-  | 'sql'
+  'csv' | 'tsv' | 'jsonl' | 'parquet' | 'json' | 'yaml' | 'sqlite' | 'duckdb' | 'sql'
 
 export interface Glob {
   test(path: string): boolean
@@ -234,7 +227,7 @@ export function unseenWhy(file: string): string | undefined {
     fs.statSync(file)
     return undefined
   } catch (error) {
-    const { code } = error as NodeJS.ErrnoException
+    const code = codeOf(error)
     return code === 'ELOOP'
       ? 'whose links loop'
       : code === 'ENAMETOOLONG'
@@ -566,9 +559,7 @@ function reached(steps: Step[], from: number[]): Set<number> {
   const places = new Set<number>()
   const queue = [...from]
 
-  while (queue.length > 0) {
-    const place = queue.pop() as number
-
+  for (let place = queue.pop(); place !== undefined; place = queue.pop()) {
     if (places.has(place)) {
       continue
     }

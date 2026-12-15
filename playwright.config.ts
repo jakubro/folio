@@ -7,7 +7,6 @@ const PORT = 8650
 
 export default defineConfig({
   testDir: 'visual',
-  outputDir: '/tmp/folio--snapshots',
   workers: '20%',
   fullyParallel: true,
   reporter: [['list']],
@@ -30,7 +29,6 @@ export default defineConfig({
     {
       name: 'journeys',
       testDir: 'e2e',
-      outputDir: '/tmp/folio--journeys',
       fullyParallel: false,
       timeout: 60_000,
       use: {

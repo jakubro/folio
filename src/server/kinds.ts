@@ -5,6 +5,7 @@
 
 import path from 'node:path'
 import { parseDocument, visit, type YAMLError } from 'yaml'
+import { messageOf } from '../checks.ts'
 import { numberOf } from '../client/tableviews.ts'
 import { type Block, plainOf, titleHeading } from './blocks.ts'
 import { type Glob, globOf, linkTarget } from './files.ts'
@@ -253,7 +254,7 @@ export function frontmatterOf(blocks: Block[]): Frontmatter | undefined {
   try {
     value = parsed.toJS()
   } catch (error) {
-    return notYaml(aliasLine(parsed, body), (error as Error).message)
+    return notYaml(aliasLine(parsed, body), messageOf(error))
   }
 
   if (value === null || value === undefined) {
@@ -336,7 +337,7 @@ function fieldDefinition(field: string, value: unknown): FieldDefinition | strin
     try {
       new RegExp(String(pattern))
     } catch (error) {
-      return `the pattern cannot be read: ${(error as Error).message}`
+      return `the pattern cannot be read: ${messageOf(error)}`
     }
   }
 
@@ -367,14 +368,17 @@ function written(
       return labelled(blocks, definition.key)
     case 'section':
       return sectionOf(blocks, definition.key)
+
     case 'folder': {
       const folder = path.posix.basename(path.posix.dirname(urlPath))
       return folder === '.' ? undefined : { raw: folder, line: 1 }
     }
+
     case 'title': {
       const heading = titleHeading(blocks)
       return heading && { raw: heading.text, line: heading.line }
     }
+
     default: {
       const name = path.posix.basename(urlPath)
 
@@ -769,12 +773,14 @@ function typed(
         ? { value: null, wrong: `${String(text)} is not a number` }
         : { value: number }
     }
+
     case 'date': {
       const date = text instanceof Date ? text.toISOString() : String(text)
       return DATE.test(date) && realDay(date)
         ? { value: date }
         : { value: null, wrong: `${date} is not a date` }
     }
+
     case 'link': {
       const written = String(text)
       const address =
@@ -793,6 +799,7 @@ function typed(
         ? { value: null, id: written }
         : { value: null, wrong: `${written} is not a link` }
     }
+
     default:
       return {
         value:

@@ -142,6 +142,7 @@ test('the introduction names the moments to call a tool and who the reader is be
   ]) {
     assert.ok(length < 4096, `${length} characters`)
   }
+
   assert.equal(tools.length, 16)
 
   const routing = instructions.indexOf('Which tool answers what:')
@@ -765,6 +766,7 @@ function client(args: string[], options: { env: NodeJS.ProcessEnv; cwd: string }
       .split('\n')
       .filter(Boolean)
       .map(line => line.replace(/^\d\d:\d\d:\d\d /, ''))
+
   const until = async <T>(found: () => T | undefined): Promise<T> => {
     for (let tries = 0; ; tries++) {
       const value = found()
@@ -777,6 +779,7 @@ function client(args: string[], options: { env: NodeJS.ProcessEnv; cwd: string }
       await new Promise(resolve => setTimeout(resolve, 25))
     }
   }
+
   const exited = new Promise<number | null>(resolve => server.once('exit', resolve))
 
   return {

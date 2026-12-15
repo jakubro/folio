@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Data } from './data.ts'
+import { entriesOf } from './embeds.ts'
 import { isDocument, renderable, statOf } from './files.ts'
 import { includedIn } from './includes.ts'
 import type { Model } from './model.ts'
@@ -30,6 +31,7 @@ export interface Upstream extends Dependency {
  */
 interface Edges {
   hash: string
+  heardCount: number
   includes: string[]
   data: string[]
   queries: Record<string, string>
@@ -39,6 +41,8 @@ interface Edges {
 
 /** Documents are read in slices this size between turns of the event loop. */
 const SLICE = 100
+/** Embeds are versioned this many at a time between turns, so requests and watches are heard meanwhile. */
+const EMBED_SLICE = 8
 const IMPACTS = new WeakMap<Model, Impact>()
 
 /** The one impact of a model, so every caller shares what it has worked out. */
@@ -65,8 +69,11 @@ export class Impact {
   readonly #includedBy = new Map<string, Set<string>>()
   readonly #readBy = new Map<string, Set<string>>()
   readonly #contents = new Map<string, { state: string; hash: Promise<string | undefined> }>()
-  readonly #heard = new Set<string>()
-  #stale = true
+  readonly #heardIn = new Map<string, number>()
+  readonly #reaching = new Map<string, Promise<void>>()
+  #heardCount = 0
+  #changes = 1
+  #covered = 0
   #refreshing: Promise<void> | undefined
 
   constructor(root: string, model: Model, data: Data) {
@@ -74,34 +81,35 @@ export class Impact {
     this.#model = model
     this.#data = data
     model.listen(() => {
-      this.#stale = true
+      this.#changes++
     })
     model.listenFolders(dir => {
-      this.#heard.add(dir)
-      this.#stale = true
+      this.#heardIn.set(dir, ++this.#heardCount)
+      this.#changes++
     })
   }
 
-  /** Bring the index up to date; started once Folio is serving, so the first ask finds it ready. */
-  refresh(): Promise<void> {
-    if (!this.#refreshing) {
-      this.#refreshing = this.#data.apart(() =>
-        this.#catchUp().finally(() => {
+  /** Bring the index up to every change heard before the ask. */
+  async refresh(): Promise<void> {
+    const asked = this.#changes
+
+    while (this.#covered < asked) {
+      this.#refreshing ??= this.#data.apart(() =>
+        this.#pass().finally(() => {
           this.#refreshing = undefined
         }),
       )
+      await this.#data.joined(this.#refreshing)
     }
-
-    return this.#data.joined(this.#refreshing)
   }
 
   /** The files a document includes, at any depth, and the data and query files its embeds read. */
   async dependencies(urlPath: string): Promise<Dependency[]> {
-    await this.refresh()
     const found = new Map<string, Dependency['how']>()
     const documents = [urlPath]
 
     for (let next = documents.shift(); next !== undefined; next = documents.shift()) {
+      await this.#current(next)
       const edges = this.#edges.get(next)
 
       for (const included of edges?.includes ?? []) {
@@ -173,7 +181,7 @@ export class Impact {
 
   /**
    * Files are dated by their change time, not the modification time a restored file brings along.
-   * A read with no record of what the files held - stored before, or still being kept - goes by that time.
+   * A dependency the read holds no hash of - hashes not kept yet, or none for that file - goes by that time.
    */
   async upstream(urlPath: string, read: Pick<ReadRecord, 'at' | 'depended'>): Promise<Upstream[]> {
     const held = read.depended?.at === read.at ? read.depended.hashes : undefined
@@ -196,21 +204,45 @@ export class Impact {
     return found.sort((a, b) => b.at.localeCompare(a.at))
   }
 
-  async embeds(keys: string[]): Promise<EmbedVersions> {
+  async embeds(keys: string[], heldOnly = false): Promise<EmbedVersions> {
     const versions: EmbedVersions = new Map()
+    const documents = new Map<string, ReturnType<typeof renderable>>()
+    const stamped = new Map<string, string | undefined>()
+    const modified = new Map<string, number>()
 
-    for (const key of keys) {
+    const modifiedAt = (file: string) => {
+      if (!modified.has(file)) {
+        modified.set(file, statOf(file)?.mtimeMs ?? 0)
+      }
+
+      return modified.get(file) ?? 0
+    }
+
+    for (const [at, key] of keys.entries()) {
+      if (at > 0 && at % EMBED_SLICE === 0) {
+        await new Promise(resolve => setImmediate(resolve))
+      }
+
       const [from, reference] = key.split('\n')
-      const document = renderable(this.#root, from)
+
+      if (!documents.has(from)) {
+        documents.set(from, renderable(this.#root, from))
+      }
+
+      const document = documents.get(from)
 
       if (document && isDocument(document.kind) && reference !== undefined) {
-        const {
-          files,
-          version,
-          dirs = [],
-          stamps,
-        } = await this.#data.reads(document.file, reference)
-        const at = Math.max(0, ...files.map(file => statOf(file)?.mtimeMs ?? 0))
+        const read = await this.#data.reads(document.file, reference, stamped)
+        const { files, dirs = [], stamps } = read
+        const version = heldOnly
+          ? this.#data.heldEmbedVersion(document.file, reference, read)
+          : await this.#data.embedVersion(document.file, reference, read)
+
+        if (version === undefined) {
+          continue
+        }
+
+        const at = Math.max(0, ...files.map(modifiedAt))
         versions.set(key, { version, at, files, dirs, stamps })
       }
     }
@@ -245,34 +277,21 @@ export class Impact {
     return hash
   }
 
-  async #catchUp(): Promise<void> {
-    while (this.#stale) {
-      this.#stale = false
-      await this.#index()
-    }
+  async #pass(): Promise<void> {
+    const changes = this.#changes
+    await this.#index()
+    this.#covered = changes
   }
 
   async #index(): Promise<void> {
     const paths = this.#model.paths()
     const present = new Set(paths)
-    const heard = new Set(this.#heard)
-    this.#heard.clear()
 
     for (let start = 0; start < paths.length; start += SLICE) {
       await new Promise(resolve => setImmediate(resolve))
 
       for (const urlPath of paths.slice(start, start + SLICE)) {
-        const hash = this.#model.hashOf(urlPath)
-        const held = this.#edges.get(urlPath)
-
-        if (
-          hash !== undefined &&
-          (held?.hash !== hash ||
-            !current(this.#root, held.queries) ||
-            held.watched.some(dir => heard.has(dir)))
-        ) {
-          this.#set(urlPath, await this.#reach(urlPath, hash))
-        }
+        await this.#current(urlPath)
       }
     }
 
@@ -283,7 +302,37 @@ export class Impact {
     }
   }
 
-  async #reach(urlPath: string, hash: string): Promise<Edges> {
+  #current(urlPath: string): Promise<void> {
+    const hash = this.#model.hashOf(urlPath)
+    const held = this.#edges.get(urlPath)
+
+    if (hash === undefined) {
+      this.#set(urlPath, undefined)
+      return Promise.resolve()
+    }
+
+    if (
+      held?.hash === hash &&
+      current(this.#root, held.queries) &&
+      !held.watched.some(dir => (this.#heardIn.get(dir) ?? 0) > held.heardCount)
+    ) {
+      return Promise.resolve()
+    }
+
+    const key = `${urlPath}\0${hash}\0${this.#heardCount}`
+    let reaching = this.#reaching.get(key)
+
+    if (!reaching) {
+      reaching = this.#reach(urlPath, hash, this.#heardCount)
+        .then(edges => this.#set(urlPath, edges))
+        .finally(() => this.#reaching.delete(key))
+      this.#reaching.set(key, reaching)
+    }
+
+    return reaching
+  }
+
+  async #reach(urlPath: string, hash: string, heardCount: number): Promise<Edges> {
     const blocks = this.#model.held(urlPath) ?? []
     const texts = blocks.map(block => block.text)
     const includes = new Set<string>()
@@ -299,7 +348,7 @@ export class Impact {
       }
     }
 
-    const references = blocks.flatMap(block => block.references ?? [])
+    const references = blocks.flatMap(block => entriesOf(block))
     const sqls = blocks.some(block => block.queries)
       ? this.#data.documentQueries(path.join(this.#root, urlPath)).map(({ sql }) => sql)
       : []
@@ -323,7 +372,7 @@ export class Impact {
       ]),
     ]
 
-    return { hash, includes: [...includes], data, queries, watched }
+    return { hash, heardCount, includes: [...includes], data, queries, watched }
   }
 
   #set(urlPath: string, edges: Edges | undefined): void {

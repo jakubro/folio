@@ -2,6 +2,7 @@
 
 import fs from 'node:fs'
 import { parseArgs } from 'node:util'
+import { codeOf, messageOf } from '../checks.ts'
 
 export const DEFAULT_PORT = 8640
 const COMMANDS = ['check', 'lsp', 'mcp'] as const
@@ -74,7 +75,7 @@ export const HELP: Record<Command, Help> = {
           ['--socket PATH', 'Also serve on a unix socket; give it again for several'],
           [
             '--components PATH',
-            'Draw component fences with the scripts in PATH, a folder inside FOLDER; give it again for several, a name drawn from the first holding it',
+            'Draw component fences with the scripts in PATH, a folder inside or outside FOLDER; give it again for several, a name drawn from the first holding it',
           ],
           ['--verbose', 'Print every request and update, not only pages opened and problems'],
           ['--version', "Print Folio's version"],
@@ -90,7 +91,7 @@ export const HELP: Record<Command, Help> = {
           ],
           [
             '2',
-            'The arguments are wrong, FOLDER is not a folder, or a components folder is not a folder inside it',
+            'The arguments are wrong, FOLDER is not a folder, or a components folder is not a folder',
           ],
         ],
       },
@@ -123,7 +124,7 @@ export const HELP: Record<Command, Help> = {
           ['--socket PATH', 'Ask the Folio serving FOLDER on this unix socket'],
           [
             '--components PATH',
-            'With no Folio serving FOLDER, check component fences against the scripts in PATH, a folder inside FOLDER; give it again for several',
+            'With no Folio serving FOLDER, check component fences against the scripts in PATH, a folder inside or outside FOLDER; give it again for several',
           ],
           HELP_ROW,
         ],
@@ -135,7 +136,7 @@ export const HELP: Record<Command, Help> = {
           ['1', 'A problem is an error'],
           [
             '2',
-            'No health could be worked out, the arguments are wrong, or a components folder is not a folder inside FOLDER',
+            'No health could be worked out, the arguments are wrong, or a components folder is not a folder',
           ],
         ],
       },
@@ -330,7 +331,8 @@ function parsed(args: string[], command: Command) {
       },
     })
   } catch (error) {
-    const { code, message } = error as NodeJS.ErrnoException
+    const code = codeOf(error)
+    const message = messageOf(error)
     const option = /'([^']+)'/.exec(message)?.[1]
     const name = option
       ?.replace(/ <value>$/, '')

@@ -147,7 +147,7 @@ export class Hub {
   readonly #shown = new Map<string, string>()
   #model: Model | undefined
   #data: Data | undefined
-  #unwatched: { dirs: string; watches: number; found: string[] } | undefined
+  #unwatched: { dirs: string[]; watches: number; found: string[] } | undefined
 
   constructor(root: string, build: string, log: Log, heartbeatMs = 30_000) {
     this.#root = root
@@ -160,6 +160,7 @@ export class Hub {
   /** Tell tabs when the links into their page, its block sources or what is new on it change. */
   follow(model: Model): void {
     this.#model = model
+    componentsOf(model).useWatches(dir => this.registry.opened(dir))
     model.listen(() =>
       this.#refreshKinds(['links', 'reads', 'changes', 'health', 'needs', 'stale'], true),
     )
@@ -307,11 +308,8 @@ export class Hub {
         tab?: unknown
       }
 
-      if (typeof page === 'string') {
-        this.#opened(
-          typeof from === 'string' ? from : `#${tab.id}`,
-          `/${page}${typeof view === 'string' ? `?${view}` : ''}`,
-        )
+      if (typeof page === 'string' && typeof from === 'string') {
+        this.#opened(from, `/${page}${typeof view === 'string' ? `?${view}` : ''}`)
       }
 
       presenceOf(this.#model).look(
@@ -496,6 +494,7 @@ export class Hub {
     this.#data?.heard(dir)
 
     if (this.#model) {
+      componentsOf(this.#model).heard(dir)
       sharedOf(this.#model).moved()
     }
 
@@ -663,14 +662,12 @@ export class Hub {
       const { dirs } = health
 
       // Worked out again only when health reaches other folders or the model watches others.
-      const reached = dirs.join('\0')
-
-      if (this.#unwatched?.dirs !== reached || this.#unwatched.watches !== model.watchesVersion) {
+      if (this.#unwatched?.dirs !== dirs || this.#unwatched.watches !== model.watchesVersion) {
         const unwatched = dirs.filter(dir => !model.watches(dir))
         this.#unwatched = {
-          dirs: reached,
+          dirs,
           watches: model.watchesVersion,
-          found: [...new Set(unwatched.map(dir => watchable(root, dir)))],
+          found: [...new Set(unwatched.map(dir => this.#watchable(dir)))],
         }
       }
 
@@ -711,7 +708,7 @@ export class Hub {
       const watched = components?.watched(item.urlPath) ?? []
       return {
         version: components?.version(item.urlPath) ?? null,
-        dirs: [...new Set(watched.map(dir => watchable(root, dir)))],
+        dirs: [...new Set(watched.map(dir => this.#watchable(dir)))],
         paths: components?.through(item.urlPath) ?? [],
       }
     }
@@ -776,17 +773,12 @@ export class Hub {
       return { version: null, dirs: [watchable(root, path.dirname(path.join(root, from)))] }
     }
 
-    const {
-      files,
-      version,
-      missing,
-      tables,
-      written,
-      dirs: matched = [],
-    } = await urgently(() => data.reads(document.file, reference))
+    const read = await urgently(() => data.reads(document.file, reference))
+    const { files, missing, tables, written, dirs: matched = [] } = read
+    const version = await urgently(() => data.embedVersion(document.file, reference, read))
     const dirs = new Set([
-      ...files.map(file => watchable(root, path.dirname(file), this.#model)),
-      ...matched.map(dir => watchable(root, dir, this.#model)),
+      ...files.map(file => this.#watchable(path.dirname(file))),
+      ...matched.map(dir => this.#watchable(dir)),
       ...(missing && isInside(root, missing) ? [watchable(root, path.dirname(missing))] : []),
       // One of the document's own queries moves with the document's text, as nothing else it reads does.
       ...((files.length === 0 && !missing) || reference.startsWith('#')
@@ -805,6 +797,17 @@ export class Hub {
       ],
       ...(tables && { tables: { names: tables, version: data.documentsVersion(tables) } }),
     }
+  }
+
+  /** A folder outside the served one is watched only as a place a components folder is reached through. */
+  #watchable(dir: string): string {
+    const model = this.#model
+
+    if (model && !isInside(this.#root, dir) && componentsOf(model).hears(dir)) {
+      return dir
+    }
+
+    return watchable(this.#root, dir, model)
   }
 
   #release(item: Item): void {

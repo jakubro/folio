@@ -1,5 +1,6 @@
 /** Records drawn to be read: tables wherever they sit, nested values inline, a row opened into its record. */
 
+import { must } from '../checks.ts'
 import type { Grid } from '../server/data.ts'
 
 export type Row = Record<string, unknown>
@@ -291,7 +292,12 @@ function linesOf(view: HTMLElement): HTMLTableRowElement[] {
 }
 
 function toggle(table: HTMLTableElement, event: MouseEvent): void {
-  const target = event.target as Element
+  const { target } = event
+
+  if (!(target instanceof Element)) {
+    return
+  }
+
   const line = target.closest('tr')
 
   if (
@@ -307,7 +313,7 @@ function toggle(table: HTMLTableElement, event: MouseEvent): void {
 
 /** The record is as wide as the table's visible width, so a table scrolled sideways shows it in view. */
 function flip(table: HTMLTableElement, line: HTMLTableRowElement): void {
-  const row = RECORDS.get(line) as Row
+  const row = must(RECORDS.get(line), 'the record of the row')
   const next = line.nextElementSibling
 
   if (next?.hasAttribute('data-follows')) {
@@ -336,6 +342,7 @@ function fit(table: HTMLTableElement, record: HTMLTableRowElement, body: HTMLEle
   const fitted = () => {
     body.style.width = `${Math.max(table.clientWidth - 2, 0)}px`
   }
+
   const sized = new ResizeObserver(fitted)
 
   fitted()
@@ -418,6 +425,7 @@ function compact(value: unknown, depth: number): Node {
   const items: [string | undefined, unknown][] = list
     ? value.map(item => [undefined, item])
     : Object.entries(value).filter(([, item]) => item !== null && item !== undefined)
+
   const mark = (text: string) => {
     const shown = document.createElement('span')
     shown.className = 'data-k'

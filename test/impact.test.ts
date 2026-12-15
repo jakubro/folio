@@ -67,6 +67,47 @@ test('what reaches a file is found through includes at any depth, and follows ed
   }
 })
 
+test('what reaches a file is answered while the folder keeps changing', async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-')))
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-store-'))
+  fs.writeFileSync(path.join(root, 'pumps.csv'), 'n\n3\n')
+  fs.writeFileSync(path.join(root, 'report.md'), 'Pumps: {value: pumps.csv#0.n}.\n')
+  fs.writeFileSync(path.join(root, 'busy.md'), 'Busy 0: {value: pumps.csv#0.n}.\n')
+
+  const model = new Model(root, store, indexer, () => {})
+  const data = new Data(root, store)
+  const reachOf = data.reachOf.bind(data)
+
+  data.reachOf = async (file, references, sqls) => {
+    await new Promise(resolve => setTimeout(resolve, 100))
+    return reachOf(file, references, sqls)
+  }
+
+  const impact = impactOf(model, data)
+  let writes = 0
+  const writer = setInterval(() => {
+    fs.writeFileSync(path.join(root, 'busy.md'), `Busy ${++writes}: {value: pumps.csv#0.n}.\n`)
+  }, 60)
+
+  try {
+    await model.start()
+    await waitFor(async () => writes > 3)
+
+    const readers = await Promise.race([
+      impact.dependents('pumps.csv'),
+      new Promise<undefined>(resolve => setTimeout(resolve, 3000)),
+    ])
+    assert.deepEqual(
+      readers?.map(({ source }) => source),
+      ['busy.md', 'report.md'],
+    )
+  } finally {
+    clearInterval(writer)
+    model.close()
+    await data.close()
+  }
+})
+
 test("what reads a file follows files appearing and going where a document's reference or pattern points, in or beside a query file too", async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-reach-')))
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-reach-store-'))
@@ -143,6 +184,65 @@ test("what reads a file follows files appearing and going where a document's ref
     await waitFor(async () => (await readers('logs/a.csv')).length === 0)
     assert.deepEqual(await readers('logs/b.csv'), ['logs.md embeds'])
   } finally {
+    model.close()
+    await data.close()
+  }
+})
+
+test("a page's dependencies follow its includes, edited or deleted, while another document's reach is still being worked out", async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-')))
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-impact-store-'))
+  const files: Record<string, string> = {
+    'pumps.csv': 'n\n3\n',
+    'valves.csv': 'n\n5\n',
+    'part.md': 'Pumps: {value: pumps.csv#0.n}.\n',
+    'page.md': '# Page\n\n{include: part.md}\n',
+    'stuck.md': 'Valves: {value: valves.csv#0.n}.\n',
+  }
+
+  for (const [name, text] of Object.entries(files)) {
+    fs.writeFileSync(path.join(root, name), text)
+  }
+
+  const model = new Model(root, store, indexer, () => {})
+  const data = new Data(root, store)
+  const reachOf = data.reachOf.bind(data)
+  let release = () => {}
+  const held = new Promise<void>(resolve => {
+    release = resolve
+  })
+
+  data.reachOf = async (file, references, sqls) => {
+    if (file.endsWith('stuck.md')) {
+      await held
+    }
+
+    return reachOf(file, references, sqls)
+  }
+
+  const impact = impactOf(model, data)
+
+  const dependencies = async () => {
+    const found = await Promise.race([
+      impact.dependencies('page.md'),
+      new Promise<undefined>(resolve => setTimeout(resolve, 3000)),
+    ])
+    return found?.map(({ path: p, how }) => `${p} ${how}`)
+  }
+
+  try {
+    await model.start()
+    assert.deepEqual(await dependencies(), ['part.md includes', 'pumps.csv embeds'])
+
+    fs.writeFileSync(path.join(root, 'part.md'), 'Valves: {value: valves.csv#0.n}.\n')
+    await waitFor(
+      async () => (await dependencies())?.join() === 'part.md includes,valves.csv embeds',
+    )
+
+    fs.rmSync(path.join(root, 'part.md'))
+    await waitFor(async () => (await dependencies())?.length === 0)
+  } finally {
+    release()
     model.close()
     await data.close()
   }

@@ -12,6 +12,7 @@ import remarkMath from 'remark-math'
 import remarkParse from 'remark-parse'
 import remarkRehype from 'remark-rehype'
 import { type Processor, unified } from 'unified'
+import { must } from '../checks.ts'
 import { backticks } from '../client/backticks.ts'
 import { linksOf } from '../client/frontmatter.ts'
 import { SCHEMA } from '../client/schema.ts'
@@ -150,6 +151,7 @@ function parts(text: string): Part[] {
   const tree = MARKDOWN.runSync(MARKDOWN.parse(text), text) as Root
   const drawn = headingsOf(tree, text)
   const breaks = [...text.matchAll(/\n/g)].map(found => found.index)
+
   const lineAt = (offset: number) => {
     let [low, high] = [0, breaks.length]
 
@@ -160,6 +162,7 @@ function parts(text: string): Part[] {
 
     return low + 1
   }
+
   const definitions = new Map(
     tree.children.flatMap(node =>
       node.type === 'definition' ? [[node.identifier.toLowerCase(), node.url]] : [],
@@ -180,6 +183,7 @@ function parts(text: string): Part[] {
         link.context = read[at].context
       })
     }
+
     const { literals, addresses } = placesIn(node, text)
     const [from, to] = [start.offset as number, end.offset as number]
     const headings = drawn.filter(({ offset }) => from <= offset && offset < to)
@@ -241,6 +245,7 @@ function headingsOf(tree: Root, text: string): Drawn[] {
 
   const slugger = new GithubSlugger()
   const drawn: Drawn[] = []
+
   const visit = (node: HastNodes, inDetails: boolean) => {
     if (node.type === 'element' && /^h[1-6]$/.test(node.tagName)) {
       const id = typeof node.properties.id === 'string' ? node.properties.id : undefined
@@ -262,6 +267,7 @@ function headingsOf(tree: Root, text: string): Drawn[] {
 
     if ('children' in node) {
       const within = inDetails || (node.type === 'element' && node.tagName === 'details')
+
       for (const child of node.children) {
         visit(child, within)
       }
@@ -310,7 +316,7 @@ function linksIn(node: RootContent, definitions: Map<string, string>): Link[] {
         open.push(spans.length)
         spans.push([plain.length, plain.length])
       } else {
-        spans[open.pop() as number][1] = plain.length
+        spans[must(open.pop(), 'the open link span')][1] = plain.length
       }
     } else {
       plain += marked[at]
@@ -409,6 +415,7 @@ function placesIn(node: Nodes, markdown: string): Places {
   const shift = markdown.startsWith('\uFEFF') ? 1 : 0
   const literals: Literal[] = []
   const addresses: Address[] = []
+
   const visit = (child: Nodes) => {
     if (LITERALS.has(child.type) && child.position) {
       literals.push({
@@ -445,7 +452,7 @@ function destinations(this: Processor): void {
 }
 
 function destination(this: { stack: unknown[] }, token: NonNullable<Nodes['position']>): void {
-  const node = this.stack.at(-1) as LinkNode | Image | Definition
+  const node = must(this.stack.at(-1), 'the open destination') as LinkNode | Image | Definition
   node.data = { ...node.data, destination: { start: token.start, end: token.end } }
 }
 
@@ -499,7 +506,7 @@ export function unitsOf(text: string, kind: string): Unit[] | undefined {
   if (kind === 'code') {
     const fence = opening(lines[0])
     const end =
-      fence !== undefined && lines.length > 1 && closes(lines.at(-1) as string, fence)
+      fence !== undefined && lines.length > 1 && closes(lines[lines.length - 1], fence)
         ? lines.length - 1
         : lines.length
     const first = fence === undefined ? 0 : 1
@@ -525,6 +532,7 @@ export function identify(current: Part[], previous: Block[]): Block[] {
   const unused = new Set(previous)
   const alike = new Map<string, Block[]>()
   const grams = new Map<string, Set<string>>()
+
   const gramsOf = (text: string) => {
     let found = grams.get(text)
 
@@ -660,7 +668,7 @@ function items(text: string): string {
     if (item) {
       const width = item[1].replace(/\t/g, '    ').length
 
-      while (widths.length > 0 && (widths.at(-1) as number) > width) {
+      while (widths.length > 0 && widths[widths.length - 1] > width) {
         widths.pop()
       }
 
@@ -696,6 +704,7 @@ function items(text: string): string {
 
 function itemsOf(text: string, lines: string[]): Unit[] {
   const starts: { line: number; depth: number; start?: number }[] = []
+
   const visit = (node: Nodes, depth: number, start?: number) => {
     if (node.type === 'listItem' && node.position) {
       starts.push({ line: node.position.start.line - 1, depth, start })
@@ -712,6 +721,7 @@ function itemsOf(text: string, lines: string[]): Unit[] {
       }
     }
   }
+
   visit(MARKDOWN.runSync(MARKDOWN.parse(text), text) as Root, 0)
 
   const before = lines.slice(0, starts[0]?.line ?? lines.length).join('\n')

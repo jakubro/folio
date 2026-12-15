@@ -27,6 +27,7 @@ test("a failure is named by the innermost part it escaped, thrown or rejected; a
       return error
     }
   }
+
   const gauge = guarded('data engine', new Gauge())
 
   assert.equal(gauge.read(), 7)

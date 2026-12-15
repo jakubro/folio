@@ -5,7 +5,18 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { base, browser, context, open, root, test, write } from './harness.ts'
+import {
+  base,
+  browser,
+  context,
+  open,
+  root,
+  serveFolder,
+  test,
+  waitFor,
+  write,
+  writeIn,
+} from './harness.ts'
 
 const FIRST = path.join(root, 'components/first')
 const SECOND = path.join(root, 'components/second')
@@ -164,12 +175,28 @@ const FIRST_FILES: Record<string, string> = {
 
 const NOT_READ = 'Markdown from a component takes no includes, data references or queries.'
 const DIAGRAM = ['```mermaid', 'flowchart LR', '  A --> B', '```']
-const HANDED = (lines: string[]) => `export default () => ${JSON.stringify(lines.join('\n'))}\n`
 
 const SECOND_FILES: Record<string, string> = {
-  'components/first/said.js': HANDED(['Hello **World**!']),
-  'components/first/diagram.js': HANDED(DIAGRAM),
-  'components/first/failing.js': HANDED(['```mermaid', 'this is not a diagram', '```']),
+  'components/first/said.js': [
+    'export default () => [',
+    "  'Hello **World**!',",
+    "].join('\\n')",
+  ].join('\n'),
+  'components/first/diagram.js': [
+    'export default () => [',
+    "  '```mermaid',",
+    "  'flowchart LR',",
+    "  '  A --> B',",
+    "  '```',",
+    "].join('\\n')",
+  ].join('\n'),
+  'components/first/failing.js': [
+    'export default () => [',
+    "  '```mermaid',",
+    "  'this is not a diagram',",
+    "  '```',",
+    "].join('\\n')",
+  ].join('\n'),
   'components/first/lines.js':
     "export default (element, { data }) => data.lines.map((row) => row.text).join('\\n\\n')\n",
   'components/first/asked.js': [
@@ -192,52 +219,56 @@ const SECOND_FILES: Record<string, string> = {
     '  return { update: show }',
     '}',
   ].join('\n'),
-  'components/first/bound.js': HANDED([
-    'Before {value: readings.csv#0.rain_mm} after.',
-    '',
-    '{table: readings.csv}',
-    '',
-    '{include: said.md}',
-    '',
-    '```sql query',
-    'select 1 as one',
-    '```',
-    '',
-    '```vega-lite',
-    '{"data": {"url": "readings.csv"}, "mark": "bar", "encoding": {"x": {"field": "station"}}}',
-    '```',
-  ]),
-  'components/first/browser.js': HANDED([
-    '| Station | Rain |',
-    '|---|---|',
-    '| north | 0.7 |',
-    '',
-    '```js',
-    'const rain = 0.7',
-    '```',
-    '',
-    '$$x^2$$',
-    '',
-    '```vega-lite',
-    '{"data": {"values": [{"station": "north", "mm": 0.7}]}, "mark": "bar", "encoding": {"x": {"field": "station"}, "y": {"field": "mm", "type": "quantitative"}}}',
-    '```',
-    '',
-    '```geojson',
-    '{"type": "Point", "coordinates": [14.4, 50.1]}',
-    '```',
-    '',
-    '```stl',
-    'solid gauge',
-    'facet normal 0 0 1',
-    'outer loop',
-    'vertex 0 0 0',
-    'vertex 1 0 0',
-    'vertex 0 1 0',
-    'endloop',
-    'endfacet',
-    'endsolid gauge',
-    '```',
-  ]),
+  'components/first/bound.js': [
+    'export default () => [',
+    "  'Before {value: readings.csv#0.rain_mm} after.',",
+    "  '',",
+    "  '{table: readings.csv}',",
+    "  '',",
+    "  '{include: said.md}',",
+    "  '',",
+    "  '```sql query',",
+    "  'select 1 as one',",
+    "  '```',",
+    "  '',",
+    "  '```vega-lite',",
+    '  \'{"data": {"url": "readings.csv"}, "mark": "bar", "encoding": {"x": {"field": "station"}}}\',',
+    "  '```',",
+    "].join('\\n')",
+  ].join('\n'),
+  'components/first/browser.js': [
+    'export default () => [',
+    "  '| Station | Rain |',",
+    "  '|---|---|',",
+    "  '| north | 0.7 |',",
+    "  '',",
+    "  '```js',",
+    "  'const rain = 0.7',",
+    "  '```',",
+    "  '',",
+    "  '$$x^2$$',",
+    "  '',",
+    "  '```vega-lite',",
+    '  \'{"data": {"values": [{"station": "north", "mm": 0.7}]}, "mark": "bar", "encoding": {"x": {"field": "station"}, "y": {"field": "mm", "type": "quantitative"}}}\',',
+    "  '```',",
+    "  '',",
+    "  '```geojson',",
+    '  \'{"type": "Point", "coordinates": [14.4, 50.1]}\',',
+    "  '```',",
+    "  '',",
+    "  '```stl',",
+    "  'solid gauge',",
+    "  'facet normal 0 0 1',",
+    "  'outer loop',",
+    "  'vertex 0 0 0',",
+    "  'vertex 1 0 0',",
+    "  'vertex 0 1 0',",
+    "  'endloop',",
+    "  'endfacet',",
+    "  'endsolid gauge',",
+    "  '```',",
+    "].join('\\n')",
+  ].join('\n'),
   'comp/said.md': [
     '# Said',
     '',
@@ -263,6 +294,35 @@ const SECOND_FILES: Record<string, string> = {
   'comp/edges.csv': 'from,to\nA,B\n',
   'comp/asked.md': '# Asked\n\n```component asked\ndata:\n  edges: edges.csv\n```\n',
   'comp/bound.md': '# Bound\n\n```component bound\n```\n',
+  'components/first/boards.js':
+    "export default (element, { data, options }) => { element.textContent = options.note + ': ' + data.rows.map((row) => row.n).sort().join(',') }\n",
+  'comp/boards/one/rows.csv': 'n\n1\n',
+  'comp/boards/two/rows.csv': 'n\n2\n',
+  'comp/boards/rows.sql': "select * from '/comp/boards/{board}/rows.csv'",
+  'comp/boards.md': [
+    '# Boards',
+    '',
+    '```component boards',
+    'data:',
+    '  rows: boards/rows.sql',
+    'board: one',
+    'note: first',
+    '```',
+    '',
+    '```component boards',
+    'data:',
+    '  rows: boards/rows.sql',
+    'board: two',
+    'note: second',
+    '```',
+    '',
+    '```component boards',
+    'data:',
+    '  rows: boards/rows.sql',
+    'board: [one, two]',
+    'note: both',
+    '```',
+  ].join('\n'),
   'comp/browser.md': [
     '# Browser',
     '',
@@ -916,6 +976,40 @@ test('a component whose data entry changed fetches that entry alone and keeps th
   await page.close()
 })
 
+test('two fences reading one query with different options each draw their own rows, and saving a file one names fetches the entries of the fences naming it alone', async () => {
+  const page = await open('comp/boards.md')
+  const texts = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('folio-component')].map(host => host.shadowRoot?.textContent),
+    )
+
+  await page.waitForFunction(() => document.querySelectorAll('folio-component').length === 3)
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('folio-component')].every(host =>
+      host.shadowRoot?.textContent?.includes(':'),
+    ),
+  )
+  assert.deepEqual(await texts(), ['first: 1', 'second: 2', 'both: 1,2'])
+
+  const asked: string[] = []
+  page.on('request', request => asked.push(decodeURIComponent(request.url().slice(base.length))))
+  write({ 'comp/boards/two/rows.csv': 'n\n22\n' })
+  await page.waitForFunction(
+    () => document.querySelectorAll('folio-component')[1]?.shadowRoot?.textContent === 'second: 22',
+  )
+  await page.waitForTimeout(500)
+  assert.deepEqual(await texts(), ['first: 1', 'second: 22', 'both: 1,22'])
+  assert.deepEqual(
+    asked
+      .filter(url => url.includes('?embed='))
+      .map(url => url.slice(url.indexOf('?embed=') + 7).split('\0')[1])
+      .sort(),
+    ['{"board":"two","note":"second"}', '{"board":["one","two"],"note":"both"}'].sort(),
+  )
+  write({ 'comp/boards/two/rows.csv': 'n\n2\n' })
+  await page.close()
+})
+
 test('a board whose block was replaced during its redraw draws again for the data that follows', async () => {
   const page = await open('comp/leave.md')
   let delay = 700
@@ -998,4 +1092,68 @@ test('a component whose update never settles holds up no other embed reading its
     [3],
   )
   await page.close()
+})
+
+test('a published components folder outside the served one draws a board from its shipped query, follows a new publish, and health names a shipped query that is missing or leads out', async () => {
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-e2e-served-')))
+  const published = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-e2e-published-')))
+  const release = (name: string) => ({
+    [`${name}/dist/shelf.js`]: `export default function shelf(element, context) {
+  const list = document.createElement('ul')
+  const show = (rows) =>
+    list.replaceChildren(
+      ...rows.map((row) => Object.assign(document.createElement('li'), { textContent: '${name} ' + row.release })),
+    )
+
+  show(context.data.rows)
+  element.append(list)
+
+  return { update(next) { show(next.data.rows) } }
+}
+`,
+    [`${name}/dist/queries/rows.sql`]: `select '${name}' as release`,
+  })
+  const fence = (query: string) =>
+    `\`\`\`component shelf\ndata:\n  rows: components:${query}\n\`\`\`\n`
+  writeIn(published, { ...release('v1'), ...release('v2') })
+  fs.symlinkSync('v1', path.join(published, 'current'))
+  writeIn(folder, { 'board.md': `# Board\n\n${fence('queries/rows.sql')}` })
+  const served = await serveFolder(folder, ['--components', path.join(published, 'current/dist')])
+  const page = await context.newPage()
+  const shown = () => page.locator('.embed-component folio-component li').allTextContents()
+
+  const problemsOf = async () => {
+    const state = await (await fetch(`${served.base}/?health-data`)).json()
+    return state.ready
+      ? state.problems.filter((problem: { path: string }) => problem.path === 'board.md')
+      : undefined
+  }
+
+  try {
+    await page.goto(`${served.base}/board.md`)
+    await page.waitForSelector('.embed-component.drawn folio-component li')
+    assert.deepEqual(await shown(), ['v1 v1'])
+    await waitFor(async () => (await problemsOf())?.length === 0)
+
+    fs.rmSync(path.join(published, 'current'))
+    fs.symlinkSync('v2', path.join(published, 'current'))
+    await waitFor(async () => (await shown()).join() === 'v2 v2')
+
+    writeIn(folder, {
+      'board.md': `# Board\n\n${fence('queries/absent.sql')}\n${fence('../../v1/dist/queries/rows.sql')}`,
+    })
+    await waitFor(async () => (await problemsOf())?.length === 2)
+    const listed = await problemsOf()
+    assert.deepEqual(
+      listed.map((problem: { kind: string }) => problem.kind),
+      ['query', 'query'],
+    )
+    assert.ok(listed[0].what.includes('components:queries/absent.sql'), listed[0].what)
+    assert.ok(listed[1].what.includes('components:../../v1/dist/queries/rows.sql'), listed[1].what)
+    await page.close()
+  } finally {
+    served.stop()
+    fs.rmSync(folder, { recursive: true, force: true })
+    fs.rmSync(published, { recursive: true, force: true })
+  }
 })

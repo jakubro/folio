@@ -1,5 +1,7 @@
 /** Where the reader is on a page: the smallest thing at the reading line, found again after a redraw. */
 
+import { must } from '../checks.ts'
+
 export interface Place {
   spots: Spot[]
 }
@@ -63,7 +65,7 @@ export function hold(article: HTMLElement, line: number): Place {
   }
 
   const spots = path.toReversed().map(element => spotOf(article, element))
-  const unit = path.at(-1) as Element
+  const unit = must(path.at(-1), 'the block at the top of the page')
   const code = unit.tagName === 'PRE' ? unit.querySelector(':scope > code') : null
   const at = code ? lineAt(code, line) : undefined
 

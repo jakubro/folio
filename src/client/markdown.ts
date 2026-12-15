@@ -40,6 +40,7 @@ const CONTAINERS = /^(?:[ \t]*(?:>|[-*+]|\d{1,9}[.)])(?=[ \t]|$)[ \t]?)*[ \t]*/
 export function sitesIn(tree: Root, text: string): Site[] {
   const shift = byteOrderMark(text)
   const found: Site[] = []
+
   const visit = (node: Nodes) => {
     if (node.position?.start.offset === undefined || node.position.end.offset === undefined) {
       return

@@ -87,7 +87,7 @@ test('a declaration applies to its folder and below, a deeper one adding to it a
   }
 })
 
-test('only yaml folio fences of FOLIO.md declare: a plain yaml fence, another fence and an old folio.md do not', async () => {
+test('only yaml folio fences of FOLIO.md declare: a plain yaml fence, other fences and a lowercase folio.md do not', async () => {
   const { model, data } = await served({
     'FOLIO.md': [
       '# Conventions',
@@ -96,12 +96,12 @@ test('only yaml folio fences of FOLIO.md declare: a plain yaml fence, another fe
       '',
       "```yaml\nkinds:\n  example: {where: '*.md'}\n```",
       '',
-      "```folio\nkinds:\n  old: {where: '*.md'}\n```",
+      "```folio\nkinds:\n  bare: {where: '*.md'}\n```",
       '',
       '```sql query\nselect 1\n```',
       '',
     ].join('\n'),
-    'team/folio.md': `# Old name\n\n${fence("kinds:\n  team: {where: '*.md'}")}\n`,
+    'team/folio.md': `# Lowercase\n\n${fence("kinds:\n  team: {where: '*.md'}")}\n`,
     'a.md': '# A\n',
     'team/b.md': '# B\n',
   })
@@ -859,6 +859,7 @@ test('a text field of 160,000 dots, underscores or `](` never holds up the serve
       ),
     })
     data.useDocuments(documentsOf(model))
+
     const read = (name: string) => {
       const started = performance.now()
       assert.ok(conventionsOf(model).describe(`parts/${name}.md`).fields?.note, name)

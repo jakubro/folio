@@ -7,10 +7,10 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { afterAll, beforeAll, test } from 'vitest'
+import { afterAll, beforeAll, test, vi } from 'vitest'
 import WebSocket from 'ws'
 import { versionOf as blockVersion } from '../src/server/blocks.ts'
-import { componentsOf } from '../src/server/components.ts'
+import { componentFolders, componentsOf } from '../src/server/components.ts'
 import { Data } from '../src/server/data.ts'
 import { documentsOf } from '../src/server/documents.ts'
 import { Hub, type Subscription } from '../src/server/events.ts'
@@ -306,6 +306,135 @@ test('nothing outside the served folder is ever watched', async () => {
   tab.close()
 })
 
+test('a components folder outside the served folder is heard through the link naming it, by a component and by an embed of its shipped query', async () => {
+  const published = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'folio-events-published-')),
+  )
+
+  for (const version of ['v1', 'v2']) {
+    fs.mkdirSync(path.join(published, version, 'dist/queries'), { recursive: true })
+    fs.writeFileSync(
+      path.join(published, version, 'dist/levels.js'),
+      `export default () => '${version}'\n`,
+    )
+    fs.writeFileSync(
+      path.join(published, version, 'dist/queries/n.sql'),
+      `select '${version}' as release`,
+    )
+  }
+
+  fs.symlinkSync('v1', path.join(published, 'current'))
+  componentsOf(model).use(componentFolders([path.join(published, 'current/dist')]))
+  data.useComponents(componentsOf(model))
+  const shipped = 'figures/page.md\ncomponents:queries/n.sql'
+  const embedVersion = async () =>
+    (
+      await (
+        await fetch(
+          `${base}/figures/page.md?embed=${encodeURIComponent('components:queries/n.sql')}`,
+        )
+      ).json()
+    ).version
+
+  const tab = await new Tab().connected()
+
+  try {
+    await tab.subscribe({
+      components: { levels: componentsOf(model).version('levels') },
+      embeds: { [shipped]: await embedVersion() },
+    })
+    await sleep(100)
+    assert.deepEqual(tab.changes(), [])
+
+    fs.rmSync(path.join(published, 'current'))
+    fs.symlinkSync('v2', path.join(published, 'current'))
+    await waitFor(() => tab.changes().length >= 2)
+    assert.deepEqual(
+      tab
+        .changes()
+        .map(({ kind, path: key }) => [kind, key])
+        .sort(),
+      [
+        ['component', 'levels'],
+        ['embed', shipped],
+      ],
+    )
+  } finally {
+    tab.close()
+    componentsOf(model).use([])
+    fs.rmSync(published, { recursive: true })
+  }
+})
+
+test('with a tab reading a shipped query, finding its file costs no file-system work, and a change in a components folder is still found', async () => {
+  const published = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-events-found-')))
+
+  const write = (name: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(published, name)), { recursive: true })
+    fs.writeFileSync(path.join(published, name), text)
+  }
+
+  write('v1/dist/levels.js', 'export default () => {}\n')
+  write('v2/dist/queries/n.sql', "select 'v2' as release")
+  write('b/dist/queries/n.sql', "select 'b' as release")
+  fs.symlinkSync('v1', path.join(published, 'current'))
+  const components = componentsOf(model)
+  components.use(
+    componentFolders([path.join(published, 'current/dist'), path.join(published, 'b/dist')]),
+  )
+  data.useComponents(components)
+  const reference = 'components:queries/n.sql'
+  const found = () => data.resolve(reference, root).file
+  const key = `figures/page.md\n${reference}`
+  const tab = await new Tab().connected()
+
+  try {
+    await tab.subscribe({ embeds: { [key]: null } })
+    await waitFor(() => tab.changes().length >= 1)
+    assert.equal(found(), path.join(published, 'b/dist/queries/n.sql'))
+    components.places()
+    components.hears(published)
+
+    const spies = ['readlinkSync', 'realpathSync', 'statSync', 'lstatSync'].map(name =>
+      vi.spyOn(fs, name as 'readlinkSync'),
+    )
+
+    try {
+      for (let read = 0; read < 5; read++) {
+        found()
+        components.places()
+        components.hears(published)
+      }
+
+      const worked = spies.flatMap(spy =>
+        spy.mock.calls.filter(([at]) => String(at).startsWith(published)),
+      )
+      assert.deepEqual(worked, [])
+    } finally {
+      for (const spy of spies) {
+        spy.mockRestore()
+      }
+    }
+
+    write('v1/dist/queries/n.sql', "select 'v1' as release")
+    await waitFor(() => found() === path.join(published, 'v1/dist/queries/n.sql'))
+    assert.equal(found(), path.join(published, 'v1/dist/queries/n.sql'))
+
+    fs.rmSync(path.join(published, 'v1/dist/queries/n.sql'))
+    await waitFor(() => found() === path.join(published, 'b/dist/queries/n.sql'))
+    assert.equal(found(), path.join(published, 'b/dist/queries/n.sql'))
+
+    fs.rmSync(path.join(published, 'current'))
+    fs.symlinkSync('v2', path.join(published, 'current'))
+    await waitFor(() => found() === path.join(published, 'v2/dist/queries/n.sql'))
+    assert.equal(found(), path.join(published, 'v2/dist/queries/n.sql'))
+  } finally {
+    tab.close()
+    components.use([])
+    fs.rmSync(published, { recursive: true })
+  }
+})
+
 test('a tab that stops answering pings is dropped', async () => {
   const tab = await new Tab({ autoPong: false }).connected()
   const closed = new Promise(resolve => tab.socket.once('close', resolve))
@@ -383,6 +512,62 @@ test('an embed is answered when a file it reads changes, through a query too, an
   tab.close()
 })
 
+test('a query embed is told to tabs only when its rows change, worked out once for every tab however many show it', async () => {
+  const sums = path.join(root, 'sums')
+  fs.mkdirSync(sums, { recursive: true })
+  fs.writeFileSync(path.join(sums, 'n.csv'), 'n\n1\n2\n')
+  fs.writeFileSync(path.join(sums, 'n.sql'), "select n from 'n.csv'")
+  fs.writeFileSync(path.join(sums, 'page.md'), '{table: n.sql}\n')
+  const key = 'sums/page.md\nn.sql'
+  const answer = async () =>
+    (await (await fetch(`${base}/sums/page.md?embed=${encodeURIComponent('n.sql')}`)).json())
+      .version as string
+  const shown = await answer()
+  const tabs = await Promise.all(Array.from({ length: 4 }, () => new Tab().connected()))
+
+  for (const tab of tabs) {
+    await tab.subscribe({ embeds: { [key]: shown } })
+  }
+
+  await sleep(300)
+  const run = vi.spyOn(data, 'query')
+  const built = vi.spyOn(data, 'embedQuery')
+
+  try {
+    fs.writeFileSync(path.join(sums, 'n.csv'), 'n\n1\n2\n')
+    await sleep(500)
+    assert.deepEqual(
+      tabs.flatMap(tab => tab.changes()),
+      [],
+      'a save that leaves the rows as they were is told to no tab',
+    )
+
+    fs.writeFileSync(path.join(sums, 'n.csv'), 'n\n1\n3\n')
+    await Promise.all(tabs.map(tab => tab.next('change')))
+    await sleep(200)
+
+    const moved = await answer()
+    assert.notEqual(moved, shown)
+    assert.deepEqual(
+      tabs.map(tab => tab.changes().map(({ kind, version }) => [kind, version])),
+      tabs.map(() => [['embed', moved]]),
+      'every tab hears the new answer once, at the version a fetch of it carries',
+    )
+    assert.ok(run.mock.calls.length <= 2, `${run.mock.calls.length} runs for 2 saves and 4 tabs`)
+    assert.ok(
+      built.mock.calls.length <= 2,
+      `${built.mock.calls.length} answers worked out for 2 saves, 4 tabs and a fetch`,
+    )
+  } finally {
+    run.mockRestore()
+    built.mockRestore()
+
+    for (const tab of tabs) {
+      tab.close()
+    }
+  }
+})
+
 test("a page's change reaches its tab while another item of the tab is still being worked out, leaving before another item's work that holds the thread", async () => {
   const tab = await new Tab().connected()
   const slow = data as unknown as Record<string, unknown>
@@ -419,6 +604,7 @@ test("a page's change reaches its tab while another item of the tab is still bei
     let holding = false
     let held = 0
     let heardWhileHeld = false
+
     slow.reads = (file: string, reference: string) => {
       if (reference !== '#total') {
         return Data.prototype.reads.call(data, file, reference)
@@ -426,16 +612,19 @@ test("a page's change reaches its tab while another item of the tab is still bei
 
       if (holding) {
         held += 1
+
         // Ends on the tab's signal, not after a duration, so a slow host cannot fail the test.
         for (
           const until = Date.now() + 5000;
           !Atomics.load(pageHeard, 0) && Date.now() < until;
         ) {}
+
         heardWhileHeld = Atomics.load(pageHeard, 0) === 1
       }
 
       return Promise.resolve({ files: [], version: 'held', dirs: [] })
     }
+
     const subscription = {
       type: 'subscribe',
       embeds: { 'page.md\n#total': 'stale' },
@@ -613,7 +802,7 @@ test('an embed reading the document tables is worked out once at a time however 
       await sleep(80)
     }
 
-    const last = (await slowed.reads(path.join(folder, 'page.md'), 'q.sql')).version
+    const last = (await slowed.embedReference(path.join(folder, 'page.md'), 'q.sql')).version
     const deadline = Date.now() + 5000
 
     while (tab.changes().at(-1)?.version !== last && Date.now() < deadline) {
@@ -660,6 +849,7 @@ test('a subscription sent again works out only what it names anew or at a versio
   const key = 'page.md\nq.sql'
 
   const tab = await new Tab({}, origin).connected()
+
   const changed = async (seen: number) => {
     for (let tries = 0; tab.changes().length === seen && tries < 100; tries++) {
       await sleep(20)
@@ -791,7 +981,7 @@ test('an embed worked out before the model hears a change in its folder is worke
     await tab.subscribe({ embeds: { [key]: 'stale' } })
     await sleep(500)
     await reading.settled()
-    const fresh = (await walking.reads(page, 'q.sql#0.n')).version
+    const fresh = (await walking.embedReference(page, 'q.sql#0.n')).version
     const opened = tab
 
     for (let tries = 0; opened.changes().at(-1)?.version !== fresh && tries < 100; tries++) {

@@ -6,6 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import GithubSlugger from 'github-slugger'
+import { must } from '../checks.ts'
 import { type Block, placesOf } from './blocks.ts'
 import type { Data } from './data.ts'
 import { confine, isInside, isPruned, linkTarget, readRegularText } from './files.ts'
@@ -267,6 +268,7 @@ export async function renameHeading(
       ),
     )
   }
+
   const before = anchors()
   const after = anchors(name)
   const moved = new Map(
@@ -288,6 +290,7 @@ export async function renameHeading(
 /** A file's move, or a folder's as the move of everything under it, dot-folders and node_modules too. */
 export function movesOf(root: string, from: string, to: string): Map<string, string> {
   const moves = new Map<string, string>()
+
   const walk = (at: string) => {
     const placed = `${to}${at.slice(from.length)}`
     moves.set(at, placed)
@@ -358,6 +361,7 @@ export async function moveFiles(editor: Editor, moves: Map<string, string>): Pro
 
     return placed ?? at
   }
+
   const reaching = new Map<string, Set<string>>()
 
   for (const from of moves.keys()) {
@@ -582,7 +586,10 @@ function lineStarts(text: string): number[] {
 }
 
 function addressOf(match: RegExpMatchArray): string {
-  return match.slice(1).find(group => group !== undefined) as string
+  return must(
+    match.slice(1).find(group => group !== undefined),
+    `an address in ${match[0]}`,
+  )
 }
 
 function entries(dir: string): fs.Dirent[] {
@@ -742,6 +749,7 @@ function matchesOf(pattern: RegExp | string, text: string): Iterable<RegExpMatch
  */
 function figuresIn(line: string): RegExpMatchArray[] {
   const length = line.length
+
   const next = (character: string) => {
     const found = new Int32Array(length + 2).fill(-1)
 
@@ -751,6 +759,7 @@ function figuresIn(line: string): RegExpMatchArray[] {
 
     return found
   }
+
   const [closes, opens, doubles, singles] = [next('>'), next('<'), next('"'), next("'")]
   const bare = new Int32Array(length + 1).fill(length)
 
@@ -763,6 +772,7 @@ function figuresIn(line: string): RegExpMatchArray[] {
     const open = close < 0 ? -1 : opens[close + 1]
     return open >= 0 && line.startsWith('</data>', open) ? open + 7 : -1
   }
+
   const valued: ({ end: number; groups: (string | undefined)[] } | undefined)[] = []
   const firstValued = new Int32Array(length + 2).fill(-1)
 

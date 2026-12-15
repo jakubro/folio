@@ -243,6 +243,7 @@ test('neighbours walk every page in tree order across folders, passing over imag
     'index.md',
     'readme.md',
   ]
+
   const walk = (start: string, key: 'previous' | 'next') => {
     const seen = [start]
 

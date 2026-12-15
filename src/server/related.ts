@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { messageOf } from '../checks.ts'
 import { type Block, titleOf } from './blocks.ts'
 import { conventionsOf } from './conventions.ts'
 import { Embedder, type Preparing } from './embedder.ts'
@@ -28,8 +29,7 @@ export interface Neighbour {
 }
 
 export type RelatedAnswer =
-  | { asked: false }
-  | { asked: true; state: RelatedState; related: Neighbour[]; version: string }
+  { asked: false } | { asked: true; state: RelatedState; related: Neighbour[]; version: string }
 
 interface Entry {
   path: string
@@ -316,7 +316,7 @@ export class Related {
       } while (this.#again)
     } catch (error) {
       this.#failedAt = Date.now()
-      this.#set({ status: 'failed', message: (error as Error).message })
+      this.#set({ status: 'failed', message: messageOf(error) })
       clearTimeout(this.#retry)
       this.#retry = setTimeout(() => void this.#index(), RETRY_MS)
       this.#retry.unref()

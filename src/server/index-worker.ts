@@ -1,6 +1,7 @@
 /** The indexer's worker thread: splits a text into blocks, or gives parsed blocks their identities. */
 
 import { parentPort } from 'node:worker_threads'
+import { messageOf } from '../checks.ts'
 import { type Block, blocks, identify, type Part } from './blocks.ts'
 
 type Request = { id: number; previous: Block[] } & (
@@ -20,7 +21,7 @@ parentPort?.on('message', (request: Request) => {
           : blocks(request.text, request.kind, previous),
     })
   } catch (error) {
-    parentPort?.postMessage({ id, error: (error as Error).message })
+    parentPort?.postMessage({ id, error: messageOf(error) })
   }
 })
 

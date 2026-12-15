@@ -69,6 +69,7 @@ function convert(parent: Nodes, quoteDepth: number, source: Source): void {
     if (child.type === 'paragraph') {
       return split(child, depth, source)
     }
+
     convert(child, depth, source)
 
     return [child]
@@ -78,6 +79,7 @@ function convert(parent: Nodes, quoteDepth: number, source: Source): void {
 function split(paragraph: Paragraph, quoteDepth: number, source: Source): RootContent[] {
   let offset = paragraph.position?.start.offset ?? 0
   const segments: { table: boolean; start: number; lines: string[]; starts: number[] }[] = []
+
   for (const [index, raw] of source.text
     .slice(offset, paragraph.position?.end.offset)
     .split('\n')
@@ -93,10 +95,12 @@ function split(paragraph: Paragraph, quoteDepth: number, source: Source): RootCo
     } else {
       segments.push({ table: piped, start: offset, lines: [line], starts: [begins] })
     }
+
     offset += raw.length + 1
   }
 
   const merged: typeof segments = []
+
   for (const segment of segments) {
     const table = segment.table && segment.lines.length > 1
     const last = merged.at(-1)
@@ -215,6 +219,7 @@ function alignments(divider: string): Table['align'] {
 
 function strip(line: string, quoteDepth: number): string {
   let content = line
+
   for (let level = 0; level < quoteDepth; level++) {
     content = content.replace(/^\s*>/, '')
   }

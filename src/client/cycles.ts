@@ -6,6 +6,7 @@ export function cycleIn(value: unknown): string | undefined {
   // A value reached again through an alias, once walked through, holds no cycle.
   // Walking it again could take as many steps as the aliases expand to.
   const done = new Set<object>()
+
   const visit = (node: unknown, at: string[]): string | undefined => {
     if (node === null || typeof node !== 'object' || done.has(node)) {
       return undefined

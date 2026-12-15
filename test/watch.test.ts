@@ -8,6 +8,7 @@ function recorder() {
   const opened: string[] = []
   const closed: string[] = []
   const triggers = new Map<string, () => void>()
+
   const watch: Watch = (dir, onChange) => {
     opened.push(dir)
     triggers.set(dir, onChange)

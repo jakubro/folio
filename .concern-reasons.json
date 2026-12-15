@@ -1,0 +1,119 @@
+{
+  "e2e/blocks.test.ts": {
+    "lines": "awaiting its split"
+  },
+  "e2e/changes.test.ts": {
+    "lines": "awaiting its split"
+  },
+  "e2e/components.test.ts": {
+    "lines": "awaiting its split"
+  },
+  "e2e/embeds.test.ts": {
+    "lines": "awaiting its split"
+  },
+  "e2e/live.test.ts": {
+    "lines": "awaiting its split"
+  },
+  "e2e/render.test.ts": {
+    "lines": "awaiting its split"
+  },
+  "e2e/tables.test.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/client/data.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/client/embeds.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/client/marks.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/client/page.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/client/render.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/client/stats.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/client/tableviews.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/api.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/blocks.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/conventions.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/data.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/documents.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/editor.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/events.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/files.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/gfm.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/health.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/history.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/http.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/indexer.ts": {
+    "subjects": "awaiting its split"
+  },
+  "src/server/kinds.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/mcp.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/model.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/queries.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/reads.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/related.ts": {
+    "lines": "awaiting its split"
+  },
+  "src/server/saved.ts": {
+    "lines": "awaiting its split"
+  },
+  "test/data.test.ts": {
+    "lines": "awaiting its split"
+  },
+  "test/events.test.ts": {
+    "lines": "awaiting its split"
+  },
+  "test/health.test.ts": {
+    "lines": "awaiting its split"
+  },
+  "test/http.test.ts": {
+    "lines": "awaiting its split"
+  },
+  "test/saved.test.ts": {
+    "lines": "awaiting its split"
+  }
+}

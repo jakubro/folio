@@ -98,6 +98,7 @@ function draw(
   const map = L.map(canvas, { scrollWheelZoom: wheel, minZoom: 1, maxZoom: 19 })
   const accent = getComputedStyle(canvas).getPropertyValue('--accent').trim()
   const bounds = layer.getBounds()
+
   const load = () => {
     L.tileLayer(TILES, { maxZoom: 19, attribution: ATTRIBUTION }).addTo(map)
     tiles.hidden = true

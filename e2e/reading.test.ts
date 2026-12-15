@@ -29,12 +29,14 @@ test('Reading counts, Glance does not count, Version, Shared, Survives restarts,
   const files = () => snapshotTree(folder)
   const written = files()
   let served = await serveFolder(folder)
+
   const readOf = async (address: string) => {
     const response = await fetch(`${address}/log.md?read`)
     return (await response.json()) as {
       blocks: { id: string; version: string; lines: number[]; read: { version: string } | null }[]
     }
   }
+
   const readLines = async (address: string) =>
     (await readOf(address)).blocks.filter(block => block.read).map(block => block.lines[0])
   const page = await context.newPage()
@@ -121,6 +123,7 @@ test('Reading counts: a block many windows tall is read once it fills the window
   })
   const served = await serveFolder(folder)
   const page = await context.newPage()
+
   const readOf = async () => {
     const { blocks } = await (await fetch(`${served.base}/tall.md?read`)).json()
     return Object.fromEntries(
@@ -161,11 +164,13 @@ test('Tall block, Sleep: a change far down a tall block stays new until seen, an
     `# Tall\n\n\`\`\`text\n${Array.from({ length: 1200 }, (_, i) => `line ${i + 1}`).join('\n')}\n${last}\n\`\`\`\n\n## After\n\n${'After the block. '.repeat(900)}\n`
   writeIn(folder, { 'tall.md': tall('the end'), 'short.md': '# Short\n\nA few words.\n' })
   const served = await serveFolder(folder)
+
   const codeRead = async () => {
     const { blocks } = await (await fetch(`${served.base}/tall.md?read`)).json()
     const code = blocks.find((block: { kind: string }) => block.kind === 'code')
     return code.read !== null && code.read.version === code.version
   }
+
   const page = await context.newPage()
 
   try {
@@ -196,10 +201,12 @@ test('Tall block, Sleep: a change far down a tall block stays new until seen, an
     await sleeper.waitForSelector('.markdown-body > p[data-folio-version]')
     await sleeper.clock.fastForward(60_000)
     await sleeper.waitForTimeout(500)
+
     const shortRead = async () => {
       const { blocks } = await (await fetch(`${served.base}/short.md?read`)).json()
       return blocks.some((found: { read: unknown }) => found.read !== null)
     }
+
     assert.equal(await shortRead(), false, 'nothing is read across a sleep')
     await sleeper.clock.runFor(2_000)
     await waitFor(shortRead)

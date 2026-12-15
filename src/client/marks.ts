@@ -7,6 +7,7 @@
 import type { Upstream } from '../server/impact.ts'
 import type { PartMark } from '../server/parts.ts'
 import type { LinkMark, Mark, Removed } from '../server/reads.ts'
+import { entryShown } from './component.ts'
 import { drawDiff } from './diff.ts'
 import { embedVersions } from './embeds.ts'
 import { foldedUnder } from './folds.ts'
@@ -802,7 +803,11 @@ function elementUnits(
   return {
     count: elements.length,
     element: at => elements[at],
-    indexOf: node => elements.indexOf(node.closest<HTMLElement>(selector) as HTMLElement),
+    indexOf: node => {
+      const unit = node.closest<HTMLElement>(selector)
+
+      return unit ? elements.indexOf(unit) : -1
+    },
     rect: (at, count) => union(elements.slice(at, at + count).map(rect)),
   }
 }
@@ -936,7 +941,7 @@ function earlier(
     shown.append(
       Object.assign(document.createElement('span'), {
         className: 'mark-data',
-        textContent: `${before === undefined ? '' : '\n\n'}Its data changed since you read it: ${data.join(', ')}`,
+        textContent: `${before === undefined ? '' : '\n\n'}Its data changed since you read it: ${data.map(entryShown).join(', ')}`,
       }),
     )
   }

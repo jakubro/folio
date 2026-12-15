@@ -86,29 +86,23 @@ test('a port another process holds ends the command with exit 1 naming that port
   }
 })
 
-test('a components folder outside the served folder, or none at all, stops Folio before it starts; a check reads the folders it is given', () => {
+test('a components folder that is absent stops Folio before it starts, one outside the served folder is read as one inside it; a check reads the folders it is given', () => {
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-e2e-components-')))
   const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-e2e-outside-')))
 
   try {
     for (const command of [[], ['check'], ['lsp']]) {
-      const refused = folio([...command, folder, '--components', outside])
+      const absent = folio([...command, folder, '--components', path.join(folder, 'absent')])
 
-      assert.equal(refused.status, 2, command.join(' '))
-      assert.ok(refused.stderr.includes(outside) && refused.stderr.includes(folder), refused.stderr)
+      assert.equal(absent.status, 2, command.join(' '))
+      assert.ok(absent.stderr.includes(path.join(folder, 'absent')), absent.stderr)
     }
 
-    const absent = folio([folder, '--components', path.join(folder, 'absent')])
-    assert.equal(absent.status, 2)
-    assert.ok(absent.stderr.includes(path.join(folder, 'absent')), absent.stderr)
-
-    writeIn(folder, {
-      'page.md': '# Page\n\n```component levels\n```\n',
-      'comps/levels.js': 'export default () => {}\n',
-    })
+    writeIn(folder, { 'page.md': '# Page\n\n```component levels\n```\n' })
+    writeIn(outside, { 'levels.js': 'export default () => {}\n' })
     const unnamed = folio(['check', folder])
     assert.match(unnamed.stdout, /^page\.md:3 +- +component +.*\blevels\.js\b/m)
-    const named = folio(['check', folder, '--components', path.join(folder, 'comps')])
+    const named = folio(['check', folder, '--components', outside])
     assert.equal(named.status, 0)
     assert.ok(!named.stdout.includes('component'), named.stdout)
   } finally {
@@ -125,6 +119,7 @@ test('a running Folio and folio check print what a person watching wants: a summ
     'logo.svg': "<svg xmlns='http://www.w3.org/2000/svg'/>",
   })
   const started: ChildProcess[] = []
+
   const serve = async (...extra: string[]) => {
     for (const earlier of started.splice(0)) {
       const gone = new Promise(resolve => earlier.once('exit', resolve))
@@ -144,6 +139,7 @@ test('a running Folio and folio check print what a person watching wants: a summ
     await until(() => said.includes('documents in'))
     return { base: `http://localhost:${port}`, said: () => said }
   }
+
   const browse = async (base: string) => {
     const page = await context.newPage()
     await page.addInitScript(() => {
@@ -185,6 +181,7 @@ test('a running Folio and folio check print what a person watching wants: a summ
     await image.close()
     await new Promise(resolve => setTimeout(resolve, 200))
   }
+
   const lines = (text: string) =>
     text
       .split('\n')

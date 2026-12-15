@@ -19,6 +19,7 @@ test('a running Folio slow to work out health is waited for, and a failure is sa
   let healthy = true
   const server = http.createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json')
+
     if (request.url === '/?api') {
       response.end(JSON.stringify({ root }))
     } else if (healthy) {
@@ -37,6 +38,7 @@ test('a running Folio slow to work out health is waited for, and a failure is sa
     }
   })
   await new Promise<void>(resolve => server.listen(socket, resolve))
+
   const unused = () => {
     throw new Error('the running Folio should have answered')
   }
@@ -83,6 +85,7 @@ test('waiting on a running Folio, the live line follows its reading and then its
   const counts = [12, 340]
   const server = http.createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json')
+
     if (request.url === '/?api') {
       response.end(JSON.stringify({ root }))
     } else if (request.url === '/?model') {

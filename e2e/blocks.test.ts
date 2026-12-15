@@ -191,6 +191,7 @@ test('Hear a redraw: while ids parse, twins stay apart, a load waits, and a bloc
       json: { ...content, blocks: [], version: `${content.version}-partial` },
     })
   })
+
   // Lets real answers through until an event arrives, then disguises again; returns what was heard.
   const settle = async (): Promise<Heard[]> => {
     const seen = (await heard()).length
@@ -200,6 +201,7 @@ test('Hear a redraw: while ids parse, twins stay apart, a load waits, and a bloc
     disguising = true
     return (await heard()).slice(seen)
   }
+
   const idOf = async (file: string): Promise<string> => {
     const served = await (await context.request.get(`${base}/held/${file}?page`)).json()
     const block = served.blocks.find(
@@ -359,11 +361,14 @@ test('Get a link, Follow it, Block moved, Block reworded, Block gone, Heading li
     await fresh.close()
     return found
   }
+
   const justBelow = (top: number | null) => top !== null && top >= bar && top - bar <= 16
+
   const reached = async () => {
     const found = await landed()
     return { ...found, top: justBelow(found.top) }
   }
+
   const below = { top: true, marked: true, gone: false, scrolled: true }
 
   assert.deepEqual(await reached(), below)
@@ -519,16 +524,19 @@ test("Open, Few versions, No history, Absent, The page, A version, New tab, One 
 
     return page
   }
+
   const page = await start(
     'past/five.md',
     'The pump runs 1 hour.',
     [2, 3, 4, 5].map(hours => `The pump runs ${hours} hours.`),
   )
   const paragraph = '.markdown-body > p >> nth=0'
+
   const clock = async () => {
     await page.hover(paragraph, { position: { x: 5, y: 5 } })
     await page.click('.block-history')
   }
+
   const shown = () =>
     page.$eval('.provenance-panel', panel =>
       (panel as HTMLElement).hidden
@@ -578,6 +586,7 @@ test("Open, Few versions, No history, Absent, The page, A version, New tab, One 
   await page.keyboard.press('Escape')
 
   const id = await page.getAttribute(paragraph, 'data-folio-id')
+
   for (const button of ['left', 'middle'] as const) {
     await page.hover(paragraph, { position: { x: 5, y: 5 } })
     const [tab] = await Promise.all([
@@ -597,6 +606,7 @@ test("Open, Few versions, No history, Absent, The page, A version, New tab, One 
     )
     await tab.close()
   }
+
   assert.equal(await shown(), null, 'a click for a new tab opens no popup')
 
   await clock()
@@ -754,12 +764,14 @@ test('Beside the button, No room below, Size, At once, Scrolling, Caution sign, 
         scrolls: panel.scrollHeight > panel.clientHeight,
       }
     })
+
   const click = async (block: string, button: string) => {
     await page.hover(block, { position: { x: 5, y: 5 } })
     const at = await box(button)
     await page.click(button)
     return at
   }
+
   const near = (a: number, b: number) => Math.abs(a - b) <= 1
 
   const paragraph = '.markdown-body > p >> nth=3'
@@ -933,6 +945,7 @@ test('Into a section, Follow back: outline entries land on the linking block, an
     'backlinks2/target.md': '# Target\n\n{include: shared.md}',
     'backlinks2/shared.md': '## Shared notes\n\nShared paragraph.',
   })
+
   const served = async (): Promise<{
     version: string
     blocks: { id: string; kind: string; source: string }[]
@@ -940,6 +953,7 @@ test('Into a section, Follow back: outline entries land on the linking block, an
     const content = await (await context.request.get(`${base}/backlinks2/target.md?page`)).json()
     return content.version.endsWith('-partial') ? served() : content
   }
+
   const shared = (await served()).blocks.find(
     block => block.kind === 'paragraph' && block.source === 'backlinks2/shared.md',
   )?.id
@@ -966,6 +980,7 @@ test('a document includes a section or a block of another, or a section of itsel
   const design = (policy: string) =>
     `# Design\n\nIntro.\n\n## ${policy}\n\nRetries back off.\n\n### Limits\n\nThree tries.\n\n## Storage\n\nKept on disk.`
   write({ 'parts/design.md': design('Retry policy'), 'parts/whole.md': 'Whole file.' })
+
   const parsed = async (): Promise<{
     version: string
     blocks: { lines: number[]; id: string }[]
@@ -973,6 +988,7 @@ test('a document includes a section or a block of another, or a section of itsel
     const served = await (await context.request.get(`${base}/parts/design.md?page`)).json()
     return served.version.endsWith('-partial') ? parsed() : served
   }
+
   const storage = (await parsed()).blocks.find(block => block.lines[0] === 15)?.id
   write({
     'parts/page.md': `# Page\n\n{include: design.md#retry-policy}\n\nBetween.\n\n{include: design.md#^${storage}}\n\n{include: whole.md}`,
@@ -1089,10 +1105,12 @@ test('Start, Unopened change, Blocks, Identity through edits, Pruned folders: Fo
     'model/node_modules/pkg/README.md': '# Package',
   })
   const page = await context.newPage()
+
   const inspect = async (urlPath: string) => {
     const response = await page.goto(`${base}/${urlPath}?model`)
     return response?.status() === 200 ? JSON.parse(await page.innerText('body')) : undefined
   }
+
   const blocksOf = async () =>
     ((await inspect('model/pumps.md'))?.blocks ?? []) as {
       id: string
@@ -1129,6 +1147,7 @@ test('a tab open while Folio restarts on a new build reloads into it and keeps d
   const dist = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-e2e-dist-'))
   const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-e2e-publish-')))
   const publishPort = await freePort()
+
   const serve = async () => {
     let said = ''
     const child = spawn(
@@ -1144,6 +1163,7 @@ test('a tab open while Folio restarts on a new build reloads into it and keeps d
     await until(() => said.includes('serving'))
     return child
   }
+
   fs.cpSync(path.dirname(CLI), dist, { recursive: true })
   writeIn(folder, { 'page.md': '# Page\n\nWords.\n\nMore words.' })
   let running = await serve()
@@ -1155,6 +1175,7 @@ test('a tab open while Folio restarts on a new build reloads into it and keeps d
 
     running.kill()
     await new Promise(resolve => running.once('exit', resolve))
+
     // A new build names its chunks afresh, so every chunk the open tab's script knows is gone.
     for (const name of fs.readdirSync(dist)) {
       const file = path.join(dist, name)
@@ -1167,6 +1188,7 @@ test('a tab open while Folio restarts on a new build reloads into it and keeps d
         fs.renameSync(file, path.join(dist, name.replace('chunk-', 'chunk-next')))
       }
     }
+
     running = await serve()
 
     writeIn(folder, { 'page.md': '# Page\n\n```mermaid\ngraph LR\n  A --> B\n```\n\nMore words.' })

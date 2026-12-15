@@ -6,6 +6,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { isMap, isSeq, parseDocument } from 'yaml'
+import { messageOf } from '../checks.ts'
 import type { Block } from './blocks.ts'
 import { guarded } from './failures.ts'
 import { type Glob, isPruned } from './files.ts'
@@ -575,6 +576,7 @@ function readFence(block: Block, declaration: Declaration, model: Model, urlPath
       declaration.rules[name] = rule
     }
   }
+
   for (const [index, entry] of ((value.health as unknown[] | undefined) ?? []).entries()) {
     const scope = healthScope(entry)
 
@@ -688,7 +690,7 @@ function fenceValue(body: string, at: (line: number, what: string) => void) {
   try {
     value = parsed.toJS() as Record<string, unknown>
   } catch (error) {
-    at(aliasLine(parsed, body), `The declaration cannot be read: ${(error as Error).message}`)
+    at(aliasLine(parsed, body), `The declaration cannot be read: ${messageOf(error)}`)
     return
   }
 

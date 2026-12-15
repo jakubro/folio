@@ -226,6 +226,7 @@ async function moving(files: Record<string, string> = MOVING, prepare?: (root: s
         read(at).split('\n')[line].slice(start, end),
         text,
       ])
+
   const move = async (from: string, to: string) => {
     const edits = await moveFiles(editor, movesOf(root, from, to))
     const said = shown(edits)
@@ -246,6 +247,7 @@ async function moving(files: Record<string, string> = MOVING, prepare?: (root: s
     fs.renameSync(path.join(root, from), path.join(root, to))
     return said
   }
+
   // Health is asked only once the model holds the moved file, so a clean answer is about the new state.
   const broken = async (present: string) => {
     for (let tries = 0; model.hashOf(present) === undefined; tries++) {
@@ -263,6 +265,7 @@ async function moving(files: Record<string, string> = MOVING, prepare?: (root: s
       }
     }
   }
+
   const close = async () => {
     model.close()
     await data.close()

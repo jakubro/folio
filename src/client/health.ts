@@ -30,7 +30,7 @@ let shown:
   | undefined
 
 export async function healthPage(): Promise<{ version: string; article: HTMLElement } | undefined> {
-  const response = await fetch('/?health-data')
+  const response = await fetch('/?health-data', { priority: 'low' })
   const state: HealthState | undefined = response.ok ? await response.json() : undefined
 
   if (!state) {
@@ -58,7 +58,9 @@ export async function updateHealth(
     return undefined
   }
 
-  const response = await fetch(`/?health-data&since=${encodeURIComponent(held.version)}`)
+  const response = await fetch(`/?health-data&since=${encodeURIComponent(held.version)}`, {
+    priority: 'low',
+  })
   const answer: HealthState | HealthDelta | undefined = response.ok
     ? await response.json()
     : undefined

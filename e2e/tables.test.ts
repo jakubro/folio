@@ -79,9 +79,11 @@ test('a header sorts on Enter with its order announced; the filter button follow
   assert.ok(await page.isVisible('.table-control'))
 
   const last = await page.$$eval('.markdown-body table >> nth=1 >> th', cells => cells.length)
+
   for (let index = 2; index < last; index++) {
     await page.keyboard.press('Tab')
   }
+
   assert.equal(await focused(), 'th:Note')
   await page.keyboard.press('Tab')
   assert.equal(await focused(), 'icon-button table-control')
@@ -139,6 +141,7 @@ test('a header sorts on Enter with its order announced; the filter button follow
     for (let step = 0; step < 20 && (await focused()) !== 'box:Note'; step++) {
       await page.keyboard.press('Tab')
     }
+
     await page.keyboard.press(' ')
     assert.equal(await focused(), 'box:Note')
     assert.equal(await page.isVisible('.markdown-body th >> nth=2'), true)
@@ -146,6 +149,7 @@ test('a header sorts on Enter with its order announced; the filter button follow
     for (let step = 0; step < 20 && (await focused()) !== 'Show as written'; step++) {
       await page.keyboard.press('Tab')
     }
+
     await page.keyboard.press('Tab')
     assert.equal(await focused(), 'After the table')
     assert.equal(await page.isVisible('.table-panel'), false)
@@ -259,12 +263,14 @@ test('a view is kept through saves: a sorted, filtered table keeps its view whil
       page
         .$eval('.data-more-rows', shown => ((shown as HTMLElement).hidden ? '' : shown.textContent))
         .catch(() => '')
+
     const switchTheme = async () => {
       const was = await page.evaluate(() => document.documentElement.dataset.theme)
       await page.click('button[title="Switch theme"]')
       await page.waitForFunction(t => document.documentElement.dataset.theme !== t, was)
       await page.waitForTimeout(500)
     }
+
     const save = (changed: (n: number) => boolean) =>
       write({ 'kept/rows.jsonl': lines(records(1000, changed)) })
     await page.waitForSelector('.data-page > table > tbody > tr')
@@ -294,10 +300,12 @@ test('a view is kept through saves: a sorted, filtered table keeps its view whil
     assert.equal(await chosen(), 'Compare')
 
     await page.click('.data-switch:has-text("Table")')
+
     for (const count of [400, 600]) {
       await page.click('.data-more-rows button')
       await waitFor(async () => (await rows()) === count)
     }
+
     save(n => n === 0 || n === 450)
     await waitFor(
       async () =>
@@ -339,6 +347,7 @@ test('a view is kept through saves: a sorted, filtered table keeps its view whil
     await page.waitForSelector('.data-page > table > tbody > tr')
     await page.waitForTimeout(300)
     await page.click('.data-switch:has-text("Records")')
+
     for (const count of [51, 52, 53]) {
       fs.appendFileSync(
         path.join(root, 'kept/log.jsonl'),
@@ -540,6 +549,7 @@ test("Largest first, Smallest first, Text, As written, Every reader, A small fil
 
   const page = await openData('big/rows.jsonl')
   const first = async (column: number, count = 3) => (await cells(page, 0, column)).slice(0, count)
+
   const sorted = async (column: number, wanted: string[]) => {
     await waitFor(
       async () => JSON.stringify(await first(column, wanted.length)) === JSON.stringify(wanted),
@@ -1108,10 +1118,12 @@ test('a data page of any size opens on a page of its rows and loads more, in eve
     page
       .$eval('.data-more-rows', shown => ((shown as HTMLElement).hidden ? '' : shown.textContent))
       .catch(() => '')
+
   const more = async (count: number, selector?: string) => {
     await page.click('.data-more-rows button')
     await waitFor(async () => (await rows(selector)) === count)
   }
+
   await page.waitForSelector('.data-page > table > tbody > tr')
 
   assert.equal(await rows(), 200)
@@ -1890,14 +1902,17 @@ test("a column with few values offers them as you filter it: a pick keeps equal 
           )
         : null
     })
+
   const opened = async (shown: Page) => {
     await waitFor(async () => (await listed(shown)) !== null)
     return listed(shown)
   }
+
   const none = async (shown: Page) => {
     await shown.waitForTimeout(400)
     return listed(shown)
   }
+
   const status = '.table-panel input[aria-label="Filter status"]'
   const city = '.table-panel input[aria-label="Filter city"]'
   const code = '.table-panel input[aria-label="Filter code"]'
@@ -2048,7 +2063,7 @@ test("a column with few values offers them as you filter it: a pick keeps equal 
   })
 })
 
-test('New sort, Reverse, then off, Replace, Add a level, A level reversed, A level leaves, A middle level leaves, Click on a level, Keyboard, Panel buttons, Side panel, Line above the table, Data page, Show as written, Address, Earlier address, Frozen page: a table sorts by several columns', async () => {
+test('New sort, Reverse, then off, Replace, Add a level, A level reversed, A level leaves, A middle level leaves, Click on a level, Keyboard, Panel buttons, Side panel, Line above the table, Data page, Show as written, Address, Frozen page: a table sorts by several columns', async () => {
   write({
     'levels/daily.md':
       '# Daily\n\n| date | station | rain_mm |\n|---|---|---|\n| 2026-10-01 | north | 4 |\n| 2026-10-02 | south | 0 |\n| 2026-10-03 | north | 9 |\n| 2026-10-04 | south | 2 |\n| 2026-10-05 | north | 4 |\n',
@@ -2114,24 +2129,6 @@ test('New sort, Reverse, then off, Replace, Add a level, A level reversed, A lev
   await again.goto(address)
   await again.waitForSelector('.markdown-body table caption')
   seen.address = await state(again)
-  const id = await again.$eval(
-    '.markdown-body > table',
-    table => (table as HTMLElement).dataset.folioId as string,
-  )
-  const earlier = {
-    [`levels/daily.md#^${id}`]: {
-      sort: { column: 'rain_mm', descending: true },
-      filter: '',
-      columns: {},
-      hidden: [],
-      expanded: false,
-    },
-  }
-  await again.goto(
-    `${base}/levels/daily.md?view=${Buffer.from(JSON.stringify(earlier)).toString('base64url')}`,
-  )
-  await again.waitForSelector('.markdown-body table caption')
-  seen.earlierAddress = await state(again)
   await again.close()
 
   const [download] = await Promise.all([
@@ -2152,12 +2149,15 @@ test('New sort, Reverse, then off, Replace, Add a level, A level reversed, A lev
 
   const data = await openData('levels/daily.csv')
   const first = () => cells(data, 0, 0).then(found => found.slice(0, 3))
+
   const settle = async (want: string[]) => {
     for (let i = 0; i < 50 && JSON.stringify(await first()) !== JSON.stringify(want); i++) {
       await data.waitForTimeout(100)
     }
+
     return first()
   }
+
   await data.waitForSelector('.data-page > table > tbody > tr')
   await data.click(".data-page > table th:has-text('station')")
   await data.click(".data-page > table th:has-text('date')", { modifiers: ['Alt'] })
@@ -2239,11 +2239,6 @@ test('New sort, Reverse, then off, Replace, Add a level, A level reversed, A lev
       levels: ['', '1', '2'],
       caption: '5 rows · sorted by station, then rain_mm, descending',
     },
-    earlierAddress: {
-      dates: ['2026-10-03', '2026-10-01', '2026-10-05', '2026-10-04', '2026-10-02'],
-      ...plain,
-      caption: '5 rows · sorted by rain_mm, descending',
-    },
     frozen: {
       dates: ['2026-10-01', '2026-10-05', '2026-10-03', '2026-10-02', '2026-10-04'],
       levels: ['', '1', '2'],
@@ -2254,7 +2249,7 @@ test('New sort, Reverse, then off, Replace, Add a level, A level reversed, A lev
   })
 })
 
-test("The strip, And, Or, Column's list, And before or, Another badge, Edit a badge, Move, Remove, The panel's field, Any column, Show as written, No filter, Address, Earlier address, Frozen page, Data page, Records view: a table's filters combine with and and or on a strip above it", async () => {
+test("The strip, And, Or, Column's list, And before or, Another badge, Edit a badge, Move, Remove, The panel's field, Any column, Show as written, No filter, Address, Frozen page, Data page, Records view: a table's filters combine with and and or on a strip above it", async () => {
   write({
     'strip/weather.md': [
       '# Weather',
@@ -2333,25 +2328,6 @@ test("The strip, And, Or, Column's list, And before or, Another badge, Edit a ba
   await again.goto(address)
   await again.waitForSelector('.markdown-body table caption .table-filters')
   seen.address = await state(again)
-  const id = await again.$eval(
-    '.markdown-body > table',
-    table => (table as HTMLElement).dataset.folioId as string,
-  )
-  const earlier = {
-    [`strip/weather.md#^${id}`]: {
-      filter: '',
-      columns: { station: 'north', rain_mm: '"0"' },
-      hidden: [],
-      expanded: false,
-    },
-  }
-  await again.goto(
-    `${base}/strip/weather.md?view=${Buffer.from(JSON.stringify(earlier)).toString('base64url')}`,
-  )
-  await again.waitForSelector('.markdown-body table caption .table-filters')
-  seen.earlierAddress = await state(again)
-  await again.goto(address)
-  await again.waitForSelector('.markdown-body table caption .table-filters')
   const [download] = await Promise.all([
     again.waitForEvent('download'),
     again.click('button[title="Freeze this page into one HTML file"]'),
@@ -2433,11 +2409,6 @@ test("The strip, And, Or, Column's list, And before or, Another badge, Edit a ba
       words: ['and', 'or'],
       rows: ['north', 'east', 'south'],
     },
-    earlierAddress: {
-      badges: ['station: north', 'rain_mm: "0"'],
-      words: ['and'],
-      rows: ['north'],
-    },
     frozen: [
       {
         badges: ['station: south', 'station: north', 'rain_mm: "0"'],
@@ -2477,16 +2448,19 @@ test('The control, Headers, Filter to a value, Another value, Add a value, Other
         ].map(badge => badge.textContent),
       table,
     )
+
   const filterBy = async (shown: Page, selector: string, alt = false) => {
     await shown.hover(selector)
     await shown.click('.table-cell-filter', alt ? { modifiers: ['Alt'] } : {})
     await shown.waitForTimeout(200)
   }
+
   const reset = async (shown: Page, table = 0) => {
     await panel(shown, table)
     await shown.click('.table-panel .table-reset')
     await shown.keyboard.press('Escape')
   }
+
   const station = '.table-panel input[aria-label="Filter station"]'
   const seen: Record<string, unknown> = {}
   const page = await open('cells/weather.md')

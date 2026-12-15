@@ -36,6 +36,7 @@ write({
 
 afterAll(() => {
   void indexer.close()
+
   for (const model of models) {
     model.close()
   }
@@ -340,61 +341,6 @@ test('a link from a document with one h1 carries that h1, and follows it when it
   model.close()
 })
 
-test("a store or a document of an older format is parsed again, keeping every block's id", async () => {
-  write({ 'older/doc.md': '# Older\n\nThe valve leaks at night.' })
-  const first = await started()
-  write({ 'older/doc.md': '# Older\n\nThe valve leaks at night, slowly.' })
-  const edited = await until(first, 'older/doc.md', v => v.blocks[1].text.includes('slowly'))
-  first.close()
-  const marker = path.join(store, 'folder.json')
-  fs.writeFileSync(
-    marker,
-    JSON.stringify({ ...JSON.parse(fs.readFileSync(marker, 'utf8')), format: 1 }),
-  )
-
-  const second = await started()
-
-  assert.deepEqual(
-    view(second, 'older/doc.md').blocks.map(block => block.id),
-    edited.blocks.map(block => block.id),
-  )
-  assert.equal(JSON.parse(fs.readFileSync(marker, 'utf8')).format, 19)
-  second.close()
-
-  {
-    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folio-model-older-')))
-    const kept = fs.mkdtempSync(path.join(os.tmpdir(), 'folio-model-older-store-'))
-    const text = '# Doc\n\nSee `a` here.\n'
-    fs.writeFileSync(path.join(folder, 'doc.md'), text)
-    const first = new Model(folder, kept, indexer, () => {})
-    models.push(first)
-    await first.start()
-    await first.flush()
-    first.close()
-    const documents = path.join(kept, 'documents')
-
-    for (const name of fs.readdirSync(documents)) {
-      const { format: _, ...older } = JSON.parse(
-        fs.readFileSync(path.join(documents, name), 'utf8'),
-      )
-      older.blocks = older.blocks.map(({ literals: __, ...block }: { literals?: unknown }) => block)
-      fs.writeFileSync(path.join(documents, name), JSON.stringify(older))
-    }
-
-    const second = new Model(folder, kept, indexer, () => {})
-    models.push(second)
-    await second.start()
-
-    assert.deepEqual(
-      (second.heldFor('doc.md', text) ?? [])
-        .flatMap(({ literals = [] }) => literals)
-        .map(({ start, end }) => text.slice(start, end)),
-      ['`a`'],
-    )
-    second.close()
-  }
-})
-
 test('a page whose text cannot be parsed, or crashes the parser, is served without block sources, never failing, not parsed again and holding up no other', async () => {
   write({ 'broken/doc.md': '# Broken\n\nThe gasket text.' })
   const failing = {
@@ -633,6 +579,7 @@ test('holds where a document has text markdown reads no link in, for exactly the
 test('a document of markers in turn or of brackets after an image label is indexed as fast as ordinary text of its length', async () => {
   const model = await started()
   const sentence = 'Some *emphasis* and _more_ text, `code`, ~~gone~~ and [a link](x). '
+
   const indexed = async (name: string, line: string) => {
     const started = performance.now()
     write({ [`timed/${name}.md`]: `# ${name}\n\n${line}\n` })
@@ -811,6 +758,7 @@ test("an edit read just before a page's newer text is parsed never leaves the mo
     release = resolve
   })
   let gated = false
+
   handles.readFile = async function (this: fs.promises.FileHandle, ...all: unknown[]) {
     const text = await read.apply(this, all)
 
@@ -926,6 +874,7 @@ test("a moved document keeps its blocks' ids, what was read of it and its histor
   const read = await until(model, 'moves/a.md', v => v.blocks[1].text.includes('dawn'))
   const [, paragraph] = model.held('moves/a.md') ?? []
   await model.reads.read('moves/a.md', [{ id: paragraph.id, version: versionOf(paragraph) }])
+
   const kept = async (urlPath: string) => {
     assert.deepEqual(
       view(model, urlPath).blocks.map(block => block.id),

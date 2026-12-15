@@ -35,6 +35,7 @@ interface Prepared {
 
 /** Long enough to skip links the pointer only crosses on its way elsewhere. */
 const HOVER_MS = 65
+
 /**
  * Nothing in this document loads: a page rendered before its address takes over fetches its images
  * only once it joins the page, so relative paths resolve against the new address.
@@ -157,7 +158,8 @@ export class Prerender {
 }
 
 function pageLink(target: EventTarget | null): HTMLAnchorElement | undefined {
-  const link = (target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+  const closest = target instanceof Element ? target.closest('a[href]') : null
+  const link = closest instanceof HTMLAnchorElement ? closest : null
 
   const url = link && URL.canParse(link.href) && new URL(link.href)
 

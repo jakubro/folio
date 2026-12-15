@@ -8,8 +8,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
+import { messageOf, must } from '../checks.ts'
+import { entryOf } from '../client/component.ts'
 import { CATEGORIES, numberOf, type Wanted, wanted } from '../client/tableviews.ts'
-import type { DocumentTable } from './documents.ts'
+import type { DocumentTable, Standing, TableChanges } from './documents.ts'
 import { type QueryFence, queriesIn, queriesOf, referencesIn } from './embeds.ts'
 import { partOf } from './failures.ts'
 import { type Format, formatOf, isInside, openRegular, readRegularText } from './files.ts'
@@ -24,10 +26,12 @@ import {
   type Reference,
   type Runner,
   resolve,
+  SHIPPED,
+  type Shipped,
   Unreadable,
   Walks,
 } from './queries.ts'
-import { fileVersion } from './versions.ts'
+import { fileVersion, stampOf } from './versions.ts'
 
 export type Cell = string | number | boolean | null
 
@@ -37,6 +41,14 @@ interface PlannedFiles {
   dirs: string[]
   linked: boolean
   written: string[]
+  used: Record<string, unknown>
+}
+
+interface Plan {
+  heard: number
+  read: string[]
+  done: Promise<PlannedFiles>
+  folders?: string[]
 }
 
 interface Column {
@@ -46,6 +58,8 @@ interface Column {
 
 interface Lane {
   urgent: boolean
+  shown?: true
+  waits?: Set<Lane>
 }
 
 export interface Grid {
@@ -114,11 +128,15 @@ const ALIKE = 0.03
 const EMBED_ROWS = 100_000
 const QUERY_ROWS = 10_000
 const SHARED_KEPT = 64
+/** Below the number of embeds a read record names, every catch-up would run queries again. */
+const ANSWER_VERSIONS_KEPT = 20_000
 const FIRST_ROWS = 10
 const QUERY_MS = 10_000
 const COPY_WAIT_MS = 1000
 const NESTING = 5
 const PLANNED_KEPT = 256
+const FENCES_KEPT = 256
+const WRITE_CLOCK_SLACK_MS = 100
 const PLANNING = 2
 const COPY_BATCH = 5000
 /** Below Node's four worker threads, so one is always free to carry a running query's interruption. */
@@ -127,6 +145,7 @@ const RUNNING = 3
 const BACKGROUND = RUNNING - 1
 const LANE = new AsyncLocalStorage<Lane>()
 const URGENT: Lane = { urgent: true }
+const SHOWN: Lane = { urgent: true, shown: true }
 const INTERRUPT_AGAIN_MS = 250
 const CLOSE_POLL_MS = 50
 /** An engine interruption lands within milliseconds; what is still running by then is no engine work. */
@@ -166,6 +185,7 @@ const START_BYTES = 64 * 1024
 const SQLITE_MAGIC = 'SQLite format 3\0'
 const DELIMITERS = [',', ';', '\t', '|']
 const UNEVEN = 'null_padding = true, strict_mode = false'
+
 /**
  * A pattern's CSV buffer, one held per file and thread, is sized to its largest file, whose lines cannot
  * outgrow it, and never past the longest line the engine reads by default, 2 MiB.
@@ -174,6 +194,7 @@ const SMALL_BUFFER = 64 * 1024
 const LINE_BUFFER = 2 * 1024 * 1024 + 1024
 const THREADS = Math.min(os.availableParallelism(), 8)
 const KEYWORDS = new Set<string>()
+
 /**
  * The engine holds 32 MiB for each JSON reader until its statement ends: a query keeps twelve, leaving room for
  * a reader of its own, and the rest are read into tables sixteen to a statement.
@@ -193,7 +214,22 @@ type Connection = Awaited<ReturnType<Instance['connect']>>
 export interface DocumentTables {
   readonly ready: boolean
   versionOf(tables: readonly string[]): string
+  standing(tables: readonly string[]): Standing
   table(schema: 'folio' | 'kind', name: string): DocumentTable | undefined
+  changes(table: string, since: Standing): TableChanges | undefined
+}
+
+interface Loaded {
+  table: string
+  ready: Promise<void>
+}
+
+type Shape = { columns: DocumentTable['columns']; empty: boolean }
+
+interface Patch {
+  from: string
+  base: Loaded
+  changes: TableChanges
 }
 
 export interface Order {
@@ -203,8 +239,7 @@ export interface Order {
 
 /** Dates are epoch milliseconds; `last` takes a range's upper end in, as a last bin holds its highest value. */
 export type Filter =
-  | { field: string; eq: string }
-  | { field: string; from: number; to: number; last?: boolean }
+  { field: string; eq: string } | { field: string; from: number; to: number; last?: boolean }
 
 /**
  * A table view's filters as the page reads them: a term's column `-1` is any shown column, and binds
@@ -299,6 +334,7 @@ interface Run {
   loose: Map<string, Set<string>>
   filled: Map<string, string>
   clash?: unknown
+  values?: Record<string, unknown>
 }
 
 interface JsonPart {
@@ -319,12 +355,31 @@ export function timedOut(error: string): boolean {
   )
 }
 
-/** Run work a tab waits on, such as the rows of a data page: its engine jobs go before any other. */
+/** Run work a tab waits on, such as the read state of a page: its engine jobs go before background work. */
 export function urgently<T>(work: () => T): T {
   return LANE.run(URGENT, work)
 }
 
+/** Run work a tab waits on to show a save, such as the rows of a data page: its engine jobs go first. */
+export function shown<T>(work: () => T): T {
+  return LANE.run(SHOWN, work)
+}
+
 export class Reading extends Error {}
+
+class ReadFailed extends Error {
+  leftOut: LeftOut[]
+
+  constructor(message: string, leftOut: LeftOut[]) {
+    super(message)
+    this.leftOut = leftOut
+  }
+}
+
+interface ComponentFolders {
+  shipped: Shipped
+  places(): string[]
+}
 
 /** Reads a served folder's data files; the engine starts on first use. */
 export class Data {
@@ -333,11 +388,12 @@ export class Data {
   #documents: DocumentTables | undefined
   #walks: Walks | undefined
   #watches: (dir: string) => boolean = () => false
+  #components: ComponentFolders | undefined
+  #shipped: Shipped | undefined
   #heardCount = 0
-  readonly #planned = new Map<
-    string,
-    { heard: number; read: string[]; done: Promise<PlannedFiles> }
-  >()
+  readonly #fences = new Map<string, { queries: QueryFence[]; stamps: string[]; files: string[] }>()
+  readonly #heardIn = new Map<string, number>()
+  readonly #planned = new Map<string, Plan>()
   #planning = 0
   readonly #planQueue: (() => void)[] = []
   readonly #parser: Runner = {
@@ -350,15 +406,19 @@ export class Data {
   /** The copies made for queries, by the source they copy, read from their folder once. */
   #versions: Map<string, Set<string>> | undefined
   readonly #converting = new Map<string, Promise<void>>()
-  readonly #shapes = new Map<string, { columns: DocumentTable['columns']; empty: boolean }>()
+  readonly #shapes = new Map<string, Shape>()
   /** A document table's copy as read into the engine, and the engine's tables of retired copies. */
-  readonly #loaded = new Map<string, { table: string; ready: Promise<void> }>()
+  readonly #loaded = new Map<string, Loaded>()
   readonly #dropping: string[] = []
+  readonly #lineage = new Map<string, { target: string; standing: Standing }>()
   /** The last run of each query, by folder and text, the most recently asked last. */
   readonly #queries = new Map<
     string,
     { version: string; run: Promise<{ grid: Grid; files: string[]; leftOut: LeftOut[] }> }
   >()
+  readonly #answers = new Map<string, { input: string; answer: Promise<Embedded> }>()
+  readonly #answerVersions = new Map<string, { input: string; version: string }>()
+  readonly #gridPrints = new WeakMap<Grid, string>()
   #instance: Promise<Instance> | undefined
   #attached = 0
   #views = 0
@@ -409,6 +469,7 @@ export class Data {
           }
         case 'duckdb':
           return { ...base, ...(await this.#database(file, table, rows, refinement)) }
+
         case 'sql': {
           const text = readRegularText(file)
           const ran = await this.query(text, path.dirname(file), { limit: QUERY_ROWS }).catch(
@@ -418,6 +479,7 @@ export class Data {
             ? { ...base, text, error: this.#message(ran) }
             : { ...base, text, grid: (ran as { grid: Grid }).grid }
         }
+
         default:
           return { ...base, ...(await this.#tabular(file, format, rows, refinement)) }
       }
@@ -520,7 +582,12 @@ export class Data {
    * Read what a part of a data file names: a database's table, or a path into a file's value - a
    * tabular file being its list of records - whose dotted steps are keys or list positions.
    */
-  async embed(file: string, version: string, part: string): Promise<Embedded> {
+  async embed(
+    file: string,
+    version: string,
+    part: string,
+    values?: Record<string, unknown>,
+  ): Promise<Embedded> {
     try {
       const format = await sniff(file)
 
@@ -537,7 +604,7 @@ export class Data {
       }
 
       if (format === 'sql') {
-        return this.embedQuery(readRegularText(file), path.dirname(file), version, part)
+        return this.embedQuery(readRegularText(file), path.dirname(file), version, part, values)
       }
 
       if (format === 'json' || format === 'yaml') {
@@ -567,34 +634,69 @@ export class Data {
   }
 
   /** Embed a query's result, or the value a part of it names, as a file's rows are embedded. */
-  async embedQuery(sql: string, folder: string, version: string, part: string): Promise<Embedded> {
+  async embedQuery(
+    sql: string,
+    folder: string,
+    version: string,
+    part: string,
+    values?: Record<string, unknown>,
+  ): Promise<Embedded> {
     const read = (leftOut: LeftOut[] = []) => ({ version, ...(leftOut.length > 0 && { leftOut }) })
 
     try {
-      const { grid, leftOut } = await this.#shared(sql, folder, version)
+      const { grid, leftOut } = await this.#shared(sql, folder, version, values)
       return part
         ? { ...read(leftOut), value: walk(records(grid), part) }
         : { ...read(leftOut), grid }
     } catch (error) {
       return error instanceof Reading
         ? { version, waiting: READING }
-        : { ...read((error as { leftOut?: LeftOut[] }).leftOut), error: this.#message(error) }
+        : {
+            ...read(error instanceof ReadFailed ? error.leftOut : undefined),
+            error: this.#message(error),
+          }
     }
   }
 
   /** Run work several callers wait on in a lane of its own, so an urgent caller can raise it with `joined`. */
   apart<T>(work: () => Promise<T>): Promise<T> {
-    const lane = { urgent: LANE.getStore()?.urgent === true }
+    const caller = LANE.getStore()
+    const lane: Lane = {
+      urgent: caller?.urgent === true,
+      ...(caller?.shown && { shown: true }),
+      waits: new Set(),
+    }
     const done = LANE.run(lane, work)
     this.#lanes.set(done, lane)
+    caller?.waits?.add(lane)
     return done
   }
 
-  /** Wait on work run `apart`; from an urgent caller its engine jobs, queued ones too, go first from now on. */
+  /**
+   * Wait on work run `apart`; from an urgent caller its engine jobs, queued ones too, go first from now on.
+   * Work run `apart` that waits on other such work raises it too, now and whenever it is raised later.
+   */
   joined<T>(done: Promise<T>): Promise<T> {
     const lane = this.#lanes.get(done)
+    const caller = LANE.getStore()
 
-    if (lane && !lane.urgent && LANE.getStore()?.urgent) {
+    if (lane) {
+      caller?.waits?.add(lane)
+      this.#raise(lane, caller)
+    }
+
+    return done
+  }
+
+  #raise(lane: Lane, by: Lane | undefined): void {
+    const shown = by?.shown === true && !lane.shown
+    const urgent = by?.urgent === true && !lane.urgent
+
+    if (shown) {
+      lane.shown = true
+    }
+
+    if (urgent) {
       lane.urgent = true
 
       for (
@@ -607,7 +709,11 @@ export class Data {
       }
     }
 
-    return done
+    if (shown || urgent) {
+      for (const inner of lane.waits ?? []) {
+        this.#raise(inner, by)
+      }
+    }
   }
 
   /**
@@ -619,10 +725,21 @@ export class Data {
   async query(
     sql: string,
     folder: string,
-    { limit = ROWS, whole = false, absolute = false } = {},
+    {
+      limit = ROWS,
+      whole = false,
+      absolute = false,
+      values,
+    }: {
+      limit?: number
+      whole?: boolean
+      absolute?: boolean
+      values?: Record<string, unknown>
+    } = {},
   ): Promise<{ grid: Grid; files: string[]; leftOut: LeftOut[] }> {
     return this.#with(async (connection, deadline) => {
       const run = runOn(connection, deadline)
+      run.values = values
       const leftOut = () => [...run.leftOut].map(([at, reason]) => ({ path: at, reason }))
 
       try {
@@ -662,7 +779,7 @@ export class Data {
           text = text.replaceAll(view, name)
         }
 
-        throw Object.assign(new Error(this.#placed(text)), { leftOut: leftOut() })
+        throw new ReadFailed(this.#placed(text), leftOut())
       } finally {
         for (const alias of run.attached) {
           await connection.run(`detach ${alias}`).catch(() => {})
@@ -671,6 +788,15 @@ export class Data {
         this.#release(run.held)
       }
     }, 'The query')
+  }
+
+  useComponents(components: ComponentFolders): void {
+    this.#components = components
+    this.#shipped = name => components.shipped(name)
+  }
+
+  resolve(reference: string, folder: string): Reference {
+    return resolve(reference, this.#root, folder, false, this.#shipped)
   }
 
   /** Lend the folder model's blocks, so a document's part includes expand as its page shows them. */
@@ -701,7 +827,7 @@ export class Data {
   /** Hear a folder in which a file changed before the model does, so no walk or plan through it is reused. */
   heard(dir: string): void {
     this.#walks?.heard(dir)
-    this.#heardCount++
+    this.#heardIn.set(dir, ++this.#heardCount)
   }
 
   /** A piece of a document's text as its page shows it, includes expanded. */
@@ -711,7 +837,33 @@ export class Data {
 
   /** A document's queries as its page shows and runs them, includes expanded. */
   documentQueries(file: string): QueryFence[] {
-    return queriesOf(expand(this.#root, file, this.#blocksOf))
+    const held = this.#fences.get(file)
+
+    if (held?.files.every((read, at) => stampOf(read) === held.stamps[at])) {
+      return held.queries
+    }
+
+    const began = Date.now()
+    const expansion = expand(this.#root, file, this.#blocksOf)
+    const queries = queriesOf(expansion)
+    const files = [...new Set([file, ...expansion.files, ...expansion.through])]
+    this.#fences.delete(file)
+
+    // Such an expansion changes with no file stamp moving: blocks arrive later, a rewrite ends,
+    // a file written after expand read it and before it is stamped.
+    if (
+      !expansion.partial &&
+      expansion.emptyIncludes.length === 0 &&
+      files.every(read => changedAt(read) < began - WRITE_CLOCK_SLACK_MS)
+    ) {
+      this.#fences.set(file, { queries, files, stamps: files.map(stampOf) })
+
+      for (const oldest of [...this.#fences.keys()].slice(0, -FENCES_KEPT)) {
+        this.#fences.delete(oldest)
+      }
+    }
+
+    return queries
   }
 
   /** Only that query's includes, as named and as resolved; a target not there yet counts. */
@@ -732,7 +884,7 @@ export class Data {
     const text = readRegularText(file)
     return this.dependenciesFrom(
       file,
-      referencesIn(text),
+      referencesIn(text, true),
       this.documentQueries(file).map(({ sql }) => sql),
     )
   }
@@ -751,17 +903,16 @@ export class Data {
     const found = new Set<string>()
     const missing = new Set<string>()
     const dirs = new Set<string>()
-    const queries = sqls.map(sql => ({ sql, folder }))
+    const queries: { sql: string; folder: string; values?: Record<string, unknown> }[] = sqls.map(
+      sql => ({ sql, folder }),
+    )
+
     const absent = (error: unknown) => {
-      const {
-        missing: first,
-        unresolved,
-        files = [],
-      } = error as {
-        missing?: string
-        unresolved?: string[]
-        files?: string[]
+      if (!(error instanceof Unreadable)) {
+        return
       }
+
+      const { missing: first, unresolved, files = [], dirs: walked = [] } = error
 
       for (const at of unresolved ?? (first === undefined ? [] : [first])) {
         if (isInside(this.#root, at)) {
@@ -773,33 +924,43 @@ export class Data {
         found.add(read)
       }
 
-      for (const dir of (error as { dirs?: string[] }).dirs ?? []) {
+      for (const dir of walked) {
         dirs.add(dir)
       }
     }
 
-    for (const reference of references) {
-      if (reference.startsWith('#')) {
-        continue
-      }
-
+    for (const key of references) {
       try {
-        const { file: read, format } = resolve(reference, this.#root, folder)
+        const { reference, options } = entryOf(key)
+
+        if (reference.startsWith('#')) {
+          const fence = options && this.#fenceOf(file, reference.slice(1).split('#')[0])
+
+          if (fence) {
+            queries.push({ sql: fence.sql, folder, values: options })
+          }
+
+          continue
+        }
+
+        const { file: read, format } = this.resolve(reference, folder)
         found.add(this.#relative(read))
 
         if (format === 'sql') {
-          queries.push({ sql: readRegularText(read), folder: path.dirname(read) })
+          queries.push({ sql: readRegularText(read), folder: path.dirname(read), values: options })
         }
       } catch (error) {
         absent(error)
       }
     }
 
-    for (const { sql, folder: from } of queries) {
-      const planned = await this.#queryFiles(sql, from, []).catch((error: unknown) => {
-        absent(error)
-        return { files: [], dirs: [] }
-      })
+    for (const { sql, folder: from, values } of queries) {
+      const planned = await this.#queryFiles(sql, from, [], undefined, values).catch(
+        (error: unknown) => {
+          absent(error)
+          return { files: [], dirs: [] }
+        },
+      )
 
       for (const read of planned.files) {
         found.add(read)
@@ -815,27 +976,156 @@ export class Data {
 
   /**
    * Embed what a reference written in the document `from` names - a data file, a `.sql` file, or
-   * `#<name>` for one of the document's own queries - versioned by every file it reads.
+   * `#<name>` for one of the document's own queries.
+   * A file's version moves with every file it reads, a query's with its answer alone.
    */
-  async embedReference(from: string, reference: string): Promise<Embedded> {
-    const { version } = await this.reads(from, reference)
+  async embedReference(
+    from: string,
+    key: string,
+    read?: Awaited<ReturnType<Data['reads']>>,
+  ): Promise<Embedded> {
+    const reading = read ?? (await this.reads(from, key))
+
+    if (!reading.query) {
+      return this.#embedOf(from, key, reading)
+    }
+
+    const memo = `${from}\0${key}`
+    const held = this.#answers.get(memo)
+
+    if (held?.input === reading.version) {
+      this.#answers.delete(memo)
+      this.#answers.set(memo, held)
+      return this.joined(held.answer)
+    }
+
+    const answer = this.apart(async () => {
+      const embedded = await this.#embedOf(from, key, reading)
+      return { ...embedded, version: this.#answerVersion(embedded) }
+    })
+    const current = () => this.#answers.get(memo)?.answer ?? answer
+    this.#answers.delete(memo)
+    this.#answers.set(memo, { input: reading.version, answer })
+
+    for (const oldest of [...this.#answers.keys()].slice(0, -SHARED_KEPT)) {
+      this.#answers.delete(oldest)
+    }
+
+    void answer.then(
+      ({ version, waiting, error }) => {
+        // A timed-out version is kept so catch-up runs it once, its answer not, so a page's fetch tries again.
+        const stopped = error !== undefined && timedOut(error)
+
+        if ((waiting !== undefined || stopped) && this.#answers.get(memo)?.answer === answer) {
+          this.#answers.delete(memo)
+        }
+
+        if (waiting === undefined && current() === answer) {
+          this.#answerVersions.delete(memo)
+          this.#answerVersions.set(memo, { input: reading.version, version })
+
+          for (const oldest of [...this.#answerVersions.keys()].slice(0, -ANSWER_VERSIONS_KEPT)) {
+            this.#answerVersions.delete(oldest)
+          }
+        }
+      },
+      () => {
+        if (this.#answers.get(memo)?.answer === answer) {
+          this.#answers.delete(memo)
+        }
+      },
+    )
+
+    return answer
+  }
+
+  /** The version `embedReference` answers, which runs a query's answer unless what it reads is unmoved. */
+  async embedVersion(
+    from: string,
+    key: string,
+    read: Awaited<ReturnType<Data['reads']>>,
+  ): Promise<string> {
+    return (
+      this.heldEmbedVersion(from, key, read) ?? (await this.embedReference(from, key, read)).version
+    )
+  }
+
+  /** The version `embedReference` answers when known without running a query; undefined when not. */
+  heldEmbedVersion(
+    from: string,
+    key: string,
+    read: Awaited<ReturnType<Data['reads']>>,
+  ): string | undefined {
+    if (!read.query) {
+      return read.version
+    }
+
+    const memo = `${from}\0${key}`
+    const held = this.#answerVersions.get(memo)
+
+    if (held?.input !== read.version) {
+      return undefined
+    }
+
+    this.#answerVersions.delete(memo)
+    this.#answerVersions.set(memo, held)
+    return held.version
+  }
+
+  async #embedOf(
+    from: string,
+    key: string,
+    { version, used }: Awaited<ReturnType<Data['reads']>>,
+  ): Promise<Embedded> {
     const folder = path.dirname(from)
+    const { reference, options } = entryOf(key)
+    const values = used ?? options
 
     if (reference.startsWith('#')) {
-      const [key, ...part] = reference.slice(1).split('#')
-      const fence = this.#fenceOf(from, key)
+      const [name, ...part] = reference.slice(1).split('#')
+      const fence = this.#fenceOf(from, name)
 
       return fence
-        ? { ...(await this.embedQuery(fence.sql, folder, version, part.join('#'))), version }
-        : { version, error: `No query named ${key} in this document.` }
+        ? {
+            ...(await this.embedQuery(fence.sql, folder, version, part.join('#'), values)),
+            version,
+          }
+        : { version, error: `No query named ${name} in this document.` }
     }
 
     try {
-      const { file, part } = resolve(reference, this.#root, folder)
-      return { ...(await this.embed(file, version, part)), version }
+      const { file, part } = this.resolve(reference, folder)
+      return { ...(await this.embed(file, version, part, values)), version }
     } catch (error) {
-      return { version, error: (error as Error).message }
+      return { version, error: messageOf(error) }
     }
+  }
+
+  #answerVersion({ grid, value, error, waiting }: Embedded): string {
+    const shown = grid
+      ? { grid: this.#gridPrint(grid) }
+      : error !== undefined
+        ? { error }
+        : waiting !== undefined
+          ? { waiting }
+          : { value }
+
+    return createHash('sha1')
+      .update(JSON.stringify(shown) ?? '')
+      .digest('hex')
+      .slice(0, 16)
+  }
+
+  #gridPrint(grid: Grid): string {
+    const held = this.#gridPrints.get(grid)
+
+    if (held !== undefined) {
+      return held
+    }
+
+    const print = createHash('sha1').update(JSON.stringify(grid)).digest('hex')
+    this.#gridPrints.set(grid, print)
+    return print
   }
 
   /**
@@ -844,7 +1134,8 @@ export class Data {
    */
   async reads(
     from: string,
-    reference: string,
+    key: string,
+    seen?: Map<string, string | undefined>,
   ): Promise<{
     files: string[]
     version: string
@@ -855,44 +1146,65 @@ export class Data {
     dirs?: string[]
     /** The files read through a link on the way, as the reference or query names them. */
     written?: string[]
+    used?: Record<string, unknown>
+    query?: true
   }> {
+    const read: string[] = []
+    let reference = key
+
     try {
-      const { files, written, sql, documents, dirs } = await this.#readsOf(from, reference)
+      const entry = entryOf(key)
+      reference = entry.reference
+      const { files, written, sql, documents, dirs, used, query } = await this.#readsOf(
+        from,
+        reference,
+        read,
+        entry.options,
+      )
       // While the folder is read the tables move with every document; what reads them moves once it is whole.
       const tables =
         this.#documents?.ready === false ? READING : this.#documents?.versionOf(documents)
       const moved = documents.length > 0 ? `${sql}\0${tables}` : sql
+      const named = Object.keys(used).length > 0 ? `${moved}\0${JSON.stringify(used)}` : moved
+      const reached = [...dirs, ...this.#placesOf(reference, files)]
       return {
         files,
-        ...versioned(files, moved),
+        ...versioned(files, named, seen),
         ...(written.length > 0 && { written }),
+        used,
         ...(documents.length > 0 && { tables: documents }),
-        ...(dirs.length > 0 && { dirs }),
+        ...(reached.length > 0 && { dirs: reached }),
+        ...(query && { query }),
       }
     } catch (error) {
-      const {
-        missing,
-        dirs,
-        read = [],
-      } = error as {
-        missing?: string
-        dirs?: string[]
-        read?: string[]
-      }
+      const unreadable = error instanceof Unreadable ? error : undefined
 
       // Asked again on any change to the documents, so the end of the folder's first reading is heard.
       if (error instanceof Reading) {
-        return { files: read, ...versioned(read, READING), tables: [] }
+        return {
+          files: read,
+          ...versioned(read, READING, seen),
+          tables: [],
+          ...(querying(reference, read) && { query: true as const }),
+        }
       }
 
       // A query file that fails stays read, so fixing it is heard and moves the version.
+      const reached = [...(unreadable?.dirs ?? []), ...this.#placesOf(reference, read)]
       return {
         files: read,
-        ...(read.length > 0 ? versioned(read, MISSING) : { version: MISSING, stamps: [] }),
-        ...(missing && { missing }),
-        ...(dirs && { dirs }),
+        ...(read.length > 0 ? versioned(read, MISSING, seen) : { version: MISSING, stamps: [] }),
+        ...(unreadable?.missing && { missing: unreadable.missing }),
+        ...(reached.length > 0 && { dirs: reached }),
+        ...(querying(reference, read) && { query: true as const }),
       }
     }
+  }
+
+  #placesOf(reference: string, files: string[]): string[] {
+    return reference.startsWith(SHIPPED) || files.some(file => !isInside(this.#root, file))
+      ? (this.#components?.places() ?? [])
+      : []
   }
 
   /**
@@ -923,12 +1235,16 @@ export class Data {
     sql: string,
     folder: string,
     version: string,
+    values?: Record<string, unknown>,
   ): Promise<{ grid: Grid; files: string[]; leftOut: LeftOut[] }> {
     if (!version) {
-      return this.query(sql, folder, { limit: QUERY_ROWS })
+      return this.query(sql, folder, { limit: QUERY_ROWS, values })
     }
 
-    const key = `${folder}\0${sql}`
+    const key =
+      values && Object.keys(values).length > 0
+        ? `${folder}\0${sql}\0${JSON.stringify(values)}`
+        : `${folder}\0${sql}`
     const held = this.#queries.get(key)
 
     if (held?.version === version) {
@@ -937,7 +1253,7 @@ export class Data {
       return this.joined(held.run)
     }
 
-    const run = this.apart(() => this.query(sql, folder, { limit: QUERY_ROWS }))
+    const run = this.apart(() => this.query(sql, folder, { limit: QUERY_ROWS, values }))
     this.#queries.delete(key)
     this.#queries.set(key, { version, run })
     run.catch(() => {
@@ -1159,6 +1475,7 @@ export class Data {
       })
       const spreads: string[] = []
       const reads: ((counts: Record<string, number>) => void)[] = []
+
       // Only the commonest values leave the engine: counts of thousands of values get cut short.
       const commonest = (stats: ColumnStats, named: string) => {
         spreads.push(
@@ -1555,10 +1872,12 @@ export class Data {
           ]),
         )
         const names = [...named.keys()].sort()
+
         const qualified = (name: string) => {
-          const { schema, name: bare } = named.get(name) as { schema: string; name: string }
+          const { schema, name: bare } = must(named.get(name), `the table ${name}`)
           return `${alias}.${identifier(schema)}.${identifier(bare)}`
         }
+
         const read = async (name: string, limit: number, whole = false): Promise<DataTable> => {
           const first = await gridOf(
             connection,
@@ -1610,12 +1929,16 @@ export class Data {
   async #readsOf(
     from: string,
     reference: string,
+    read: string[],
+    values?: Record<string, unknown>,
   ): Promise<{
     files: string[]
     written: string[]
     sql: string
     documents: string[]
     dirs: string[]
+    used: Record<string, unknown>
+    query: boolean
   }> {
     const folder = path.dirname(from)
     const absolute = (files: string[]) => files.map(file => path.join(this.#root, file))
@@ -1624,43 +1947,58 @@ export class Data {
       const fence = this.#fenceOf(from, reference.slice(1).split('#')[0])
 
       if (!fence) {
-        return { files: [], written: [], sql: '', documents: [], dirs: [] }
+        return { files: [], written: [], sql: '', documents: [], dirs: [], used: {}, query: true }
       }
 
-      const read: string[] = []
-      const { files, written, documents, dirs } = await this.#queryFiles(
+      const { files, written, documents, dirs, used } = await this.#queryFiles(
         fence.sql,
         folder,
         [],
         read,
-      ).catch(error => {
-        throw Object.assign(error, { read })
-      })
-      return { files: absolute(files), written, sql: fence.sql, documents, dirs }
+        values,
+      )
+      return {
+        files: absolute(files),
+        written,
+        sql: fence.sql,
+        documents,
+        dirs,
+        used,
+        query: true,
+      }
     }
 
-    const { file, written, format } = resolve(reference, this.#root, folder)
+    const { file, written, format } = this.resolve(reference, folder)
 
     if (format !== 'sql') {
-      return { files: [file], written: [written], sql: '', documents: [], dirs: [] }
+      return {
+        files: [file],
+        written: [written],
+        sql: '',
+        documents: [],
+        dirs: [],
+        used: {},
+        query: false,
+      }
     }
 
-    const read = [file]
     const text = readRegularText(file)
+    read.push(file)
     const {
       files,
       written: within,
       documents,
       dirs,
-    } = await this.#queryFiles(text, path.dirname(file), [file], read).catch(error => {
-      throw Object.assign(error, { read })
-    })
+      used,
+    } = await this.#queryFiles(text, path.dirname(file), [file], read, values)
     return {
       files: [file, ...absolute(files)],
       written: [written, ...within],
       sql: '',
       documents,
       dirs,
+      used,
+      query: true,
     }
   }
 
@@ -1677,8 +2015,12 @@ export class Data {
         ...(dirs.length > 0 && { dirs }),
       }
     } catch (error) {
-      const { missing, dirs } = error as { missing?: string; dirs?: string[] }
-      return { files: [], ...(missing && { missing }), ...(dirs && { dirs }) }
+      const unreadable = error instanceof Unreadable ? error : undefined
+      return {
+        files: [],
+        ...(unreadable?.missing && { missing: unreadable.missing }),
+        ...(unreadable?.dirs && { dirs: unreadable.dirs }),
+      }
     }
   }
 
@@ -1689,24 +2031,28 @@ export class Data {
   }
 
   /**
-   * Callers asking alike before another folder change is heard share one plan; one whose folders were all
-   * watched is kept until then. At most two run at once, so a burst of them never starves the folder model.
+   * Callers asking alike before another folder change is heard share one plan.
+   * One whose folders were all watched is kept until a change is heard in one of them.
+   * At most two run at once, so a burst of them never starves the folder model.
    */
   async #queryFiles(
     sql: string,
     folder: string,
     nesting: string[],
     read: string[] = [],
+    values?: Record<string, unknown>,
   ): Promise<PlannedFiles> {
-    const key = `${folder}\0${nesting.join('\0')}\0${sql}`
+    const key = `${folder}\0${nesting.join('\0')}\0${sql}\0${values ? JSON.stringify(values) : ''}`
     let held = this.#planned.get(key)
 
-    if (held?.heard !== this.#heardCount) {
+    if (!(held && this.#planHolds(held.heard, held.folders))) {
       const planned: string[] = []
-      const planning = {
+      const planning: Plan = {
         heard: this.#heardCount,
         read: planned,
-        done: this.#planSlot(() => this.#filesOf(this.#parser, sql, folder, nesting, planned)),
+        done: this.#planSlot(() =>
+          this.#filesOf(this.#parser, sql, folder, nesting, planned, values),
+        ),
       }
       held = planning
       this.#planned.delete(key)
@@ -1721,6 +2067,12 @@ export class Data {
 
           if (!watched && this.#planned.get(key) === planning) {
             this.#planned.delete(key)
+          } else {
+            planning.folders = this.#foldersOf([
+              ...planned.dirs,
+              ...read.map(file => path.dirname(file)),
+              folder,
+            ])
           }
         },
         () => {
@@ -1744,6 +2096,25 @@ export class Data {
     } finally {
       read.push(...held.read)
     }
+  }
+
+  #planHolds(count: number, folders?: string[]): boolean {
+    return folders
+      ? folders.every(dir => (this.#heardIn.get(dir) ?? 0) <= count)
+      : count === this.#heardCount
+  }
+
+  #foldersOf(dirs: string[]): string[] {
+    const found = new Set<string>()
+
+    for (const dir of dirs) {
+      for (let at = dir; !found.has(at) && (at === this.#root || isInside(this.#root, at)); ) {
+        found.add(at)
+        at = path.dirname(at)
+      }
+    }
+
+    return [...found]
   }
 
   async #planSlot<T>(work: () => Promise<T>): Promise<T> {
@@ -1773,22 +2144,30 @@ export class Data {
     folder: string,
     nesting: string[],
     read: string[],
+    values?: Record<string, unknown>,
   ): Promise<PlannedFiles> {
-    const nested: PlannedFiles = { files: [], documents: [], dirs: [], linked: false, written: [] }
+    const nested: PlannedFiles = {
+      files: [],
+      documents: [],
+      dirs: [],
+      linked: false,
+      written: [],
+      used: {},
+    }
     const unresolved: string[] = []
-    const merged = (error: unknown) => {
-      const failed = error as { unresolved?: string[]; files?: string[]; dirs?: string[] }
 
-      if (failed.unresolved === undefined) {
+    const merged = (error: unknown) => {
+      if (!(error instanceof Unreadable) || error.unresolved === undefined) {
         throw error
       }
 
-      return Object.assign(error as object, {
-        unresolved: [...failed.unresolved, ...unresolved],
-        files: [...(failed.files ?? []), ...nested.files],
-        dirs: [...(failed.dirs ?? []), ...nested.dirs],
-      })
+      error.unresolved = [...error.unresolved, ...unresolved]
+      error.files = [...(error.files ?? []), ...nested.files]
+      error.dirs = [...(error.dirs ?? []), ...nested.dirs]
+
+      return error
     }
+
     const planned = await plan(
       parser,
       sql,
@@ -1807,30 +2186,29 @@ export class Data {
             path.dirname(file),
             [...nesting, file],
             read,
+            values,
           ).catch(error => {
-            const {
-              unresolved: missing,
-              files = [],
-              dirs = [],
-            } = error as {
-              unresolved?: string[]
-              files?: string[]
-              dirs?: string[]
-            }
-
             // A query file that cannot be planned reads nothing more; the query's own files still count.
-            if (missing === undefined) {
-              return { files: [], documents: [], dirs: [], linked: false, written: [] }
+            if (!(error instanceof Unreadable) || error.unresolved === undefined) {
+              return { files: [], documents: [], dirs: [], linked: false, written: [], used: {} }
             }
 
-            unresolved.push(...missing)
-            return { files, documents: [], dirs, linked: false, written: [] }
+            unresolved.push(...error.unresolved)
+            return {
+              files: error.files ?? [],
+              documents: [],
+              dirs: error.dirs ?? [],
+              linked: false,
+              written: [],
+              used: {},
+            }
           })
           nested.files.push(...inner.files)
           nested.written.push(...inner.written)
           nested.documents.push(...inner.documents)
           nested.dirs.push(...inner.dirs)
           nested.linked ||= inner.linked
+          Object.assign(nested.used, inner.used)
         }
 
         return 'folio_unread'
@@ -1839,13 +2217,15 @@ export class Data {
         documents: this.#documents && (async () => 'folio_unread'),
         walks: this.#walks,
         filesOnly: true,
+        shipped: this.#shipped,
+        values,
       },
     ).catch(error => {
       throw merged(error)
     })
 
     if (unresolved.length > 0) {
-      throw Object.assign(new Unreadable(`No data file at ${unresolved[0]}.`), {
+      throw new Unreadable(`No data file at ${unresolved[0]}.`, {
         missing: unresolved[0],
         unresolved,
         files: [...planned.files, ...nested.files],
@@ -1859,6 +2239,7 @@ export class Data {
       dirs: [...planned.dirs, ...nested.dirs],
       linked: planned.linked || nested.linked,
       written: [...planned.written, ...nested.written],
+      used: { ...planned.used, ...nested.used },
     }
   }
 
@@ -1890,6 +2271,8 @@ export class Data {
         },
         absolute,
         walks: this.#walks,
+        shipped: this.#shipped,
+        values: run.values,
       },
     )
 
@@ -1901,8 +2284,8 @@ export class Data {
   }
 
   /**
-   * Written once per version of the table, and read with its columns named so an empty table keeps them;
-   * a version already written is read again without building the table.
+   * Built once per version of the table: written whole and read with its columns named, so an empty table
+   * keeps them, or patched from the earlier version's engine table with only the rows that changed.
    */
   async #documentView(run: Run, schema: 'folio' | 'kind', name: string): Promise<string> {
     const documents = this.#documents as DocumentTables
@@ -1912,28 +2295,53 @@ export class Data {
       throw new Reading(READING)
     }
 
+    await this.#drop(run.connection)
+    const key = `${schema}.${name}`
     const folder = path.join(this.#own, 'documents')
-    const stem = `${schema}.${name}@`
-    const target = path.join(folder, `${stem}${documents.versionOf([`${schema}.${name}`])}.jsonl`)
+    const stem = `${key}@`
+    const target = path.join(folder, `${stem}${documents.versionOf([key])}.jsonl`)
     let shape = this.#shapes.get(target)
+    let patch: Patch | undefined
 
-    if (!(shape && fs.existsSync(target))) {
-      const table = documents.table(schema, name)
-
-      if (!table) {
-        throw new Error(
-          schema === 'kind'
-            ? `No kind is named ${name}: a declaration names the kinds a query reads.`
-            : `No table is named folio.${name}: folio has documents, headings, links, tasks, frontmatter and tables.`,
-        )
-      }
+    if (!(shape && (this.#loaded.has(target) || fs.existsSync(target)))) {
+      const standing = documents.standing([key])
+      const lineage = this.#lineage.get(key)
+      const earlier = lineage?.target === target ? undefined : lineage
+      const base = earlier && !this.#loaded.has(target) && this.#loaded.get(earlier.target)
+      const changes = earlier && base && documents.changes(key, earlier.standing)
+      const before = earlier && this.#shapes.get(earlier.target)
 
       fs.mkdirSync(folder, { recursive: true })
-      const written = `${target}.${randomUUID()}.tmp`
-      fs.writeFileSync(written, table.rows.map(row => `${JSON.stringify(row)}\n`).join(''))
-      fs.renameSync(written, target)
-      shape = { columns: table.columns, empty: table.rows.length === 0 }
+
+      if (
+        earlier &&
+        base &&
+        changes &&
+        before &&
+        sameColumns(before.columns, changes.columns) &&
+        this.#claim(earlier.target).length
+      ) {
+        patch = { from: earlier.target, base, changes }
+        shape = { columns: changes.columns, empty: false }
+      } else {
+        const table = documents.table(schema, name)
+
+        if (!table) {
+          throw new Error(
+            schema === 'kind'
+              ? `No kind is named ${name}: a declaration names the kinds a query reads.`
+              : `No table is named folio.${name}: folio has documents, headings, links, tasks, frontmatter and tables.`,
+          )
+        }
+
+        const written = `${target}.${randomUUID()}.tmp`
+        fs.writeFileSync(written, table.rows.map(row => `${JSON.stringify(row)}\n`).join(''))
+        fs.renameSync(written, target)
+        shape = { columns: table.columns, empty: table.rows.length === 0 }
+      }
+
       this.#shapes.set(target, shape)
+      this.#lineage.set(key, { target, standing })
 
       for (const old of fs.readdirSync(folder)) {
         const copy = path.join(folder, old)
@@ -1943,50 +2351,81 @@ export class Data {
           this.#retire(copy)
         }
       }
+
+      if (earlier) {
+        this.#shapes.delete(earlier.target)
+        this.#retire(earlier.target)
+      }
     }
 
     this.#copies.set(target, {
-      source: `${schema}.${name}`,
+      source: key,
       holders: (this.#copies.get(target)?.holders ?? 0) + 1,
       stale: false,
     })
     run.held.push(target)
 
-    const columns = shape.columns.map(
-      ({ name: column, type }) => `${literal(column)}: ${literal(type)}`,
-    )
     const view = `folio_view_${++this.#views}`
-    const body = shape.empty
-      ? `select ${shape.columns.map(column => `null::${column.type} as ${identifier(column.name)}`).join(', ')} where false`
-      : `select * from read_json(${literal(target)}, format = 'newline_delimited', columns = {${columns.join(', ')}})`
-
-    for (const table of this.#dropping.splice(0)) {
-      await run.connection.run(`drop table if exists ${table}`)
-    }
-
-    // The copy is read into a table of the engine once per version, which every query then reads.
-    let loaded = this.#loaded.get(target)
-
-    if (!loaded) {
-      const table = `folio_documents_${++this.#views}`
-      const once: { table: string; ready: Promise<void> } = {
-        table,
-        ready: run.connection.run(`create table ${table} as ${body}`).then(() => {}),
-      }
-      once.ready.catch(() => {
-        if (this.#loaded.get(target) === once) {
-          this.#loaded.delete(target)
-        }
-      })
-      this.#loaded.set(target, once)
-      loaded = once
-    }
+    // Each version becomes one engine table, loaded from its copy or patched from the earlier one.
+    const loaded = this.#loaded.get(target) ?? this.#load(run, target, shape as Shape, patch)
 
     await loaded.ready
     await run.connection.run(`create temp view ${view} as select * from ${loaded.table}`)
-    run.views.set(view, `${schema}.${name}`)
-    run.views.set(loaded.table, `${schema}.${name}`)
+    run.views.set(view, key)
+    run.views.set(loaded.table, key)
     return view
+  }
+
+  #load(run: Run, target: string, shape: Shape, patch?: Patch): Loaded {
+    const table = `folio_documents_${++this.#views}`
+    const once: Loaded = { table, ready: this.#create(run.connection, table, target, shape, patch) }
+    once.ready.catch(() => {
+      if (this.#loaded.get(target) === once) {
+        this.#loaded.delete(target)
+      }
+    })
+    this.#loaded.set(target, once)
+    return once
+  }
+
+  async #create(
+    connection: Connection,
+    table: string,
+    target: string,
+    shape: Shape,
+    patch?: Patch,
+  ): Promise<void> {
+    const columns = shape.columns.map(({ name, type }) => `${literal(name)}: ${literal(type)}`)
+    const reading = (file: string) =>
+      `select * from read_json(${literal(file)}, format = 'newline_delimited', columns = {${columns.join(', ')}})`
+
+    if (!patch) {
+      const body = shape.empty
+        ? `select ${shape.columns.map(column => `null::${column.type} as ${identifier(column.name)}`).join(', ')} where false`
+        : reading(target)
+      await connection.run(`create table ${table} as ${body}`)
+      return
+    }
+
+    const { from, base, changes } = patch
+    const delta = `${target}.${randomUUID()}.tmp`
+
+    try {
+      await base.ready
+      fs.writeFileSync(delta, changes.rows.map(row => `${JSON.stringify(row)}\n`).join(''))
+      const kept = `select * from ${base.table} where path not in (${changes.paths.map(literal).join(', ')})`
+      const moved = changes.rows.length ? ` union all by name ${reading(delta)}` : ''
+      await connection.run(`create table ${table} as select * from (${kept}${moved}) order by path`)
+    } finally {
+      fs.rmSync(delta, { force: true })
+      this.#release([from])
+    }
+  }
+
+  async #drop(connection: Connection): Promise<void> {
+    for (const table of this.#dropping.splice(0)) {
+      await connection.run(`drop table if exists ${table}`)
+    }
   }
 
   /**
@@ -2133,6 +2572,7 @@ export class Data {
 
       return keys.filter(({ key }) => !loose.has(key)).map(typed => ({ written, typed, loose }))
     })
+
     const loosen = (found: typeof pending) => {
       for (const { typed, loose } of found) {
         loose.add(typed.key)
@@ -2516,9 +2956,7 @@ export class Data {
               read[index] ??
               broken(
                 name,
-                index === read.length
-                  ? (error as Error).message
-                  : `Not read: ${(error as Error).message}`,
+                index === read.length ? messageOf(error) : `Not read: ${messageOf(error)}`,
               ),
           ),
         }
@@ -2645,6 +3083,7 @@ export class Data {
       const deadline = limited ? Date.now() + this.#queryMs : Number.POSITIVE_INFINITY
       let timer: NodeJS.Timeout | undefined
       let stopped = false
+
       const stop = () => {
         stopped = true
         connection.interrupt()
@@ -2670,7 +3109,8 @@ export class Data {
         connection.closeSync()
       }
     } finally {
-      const urgent = this.#waiting.findIndex(({ lane }) => lane?.urgent)
+      const first = this.#waiting.findIndex(({ lane }) => lane?.shown)
+      const urgent = first >= 0 ? first : this.#waiting.findIndex(({ lane }) => lane?.urgent)
       const next = urgent >= 0 ? urgent : this.#running <= BACKGROUND ? 0 : -1
 
       if (next >= 0 && next < this.#waiting.length) {
@@ -2711,7 +3151,7 @@ export class Data {
     fs.mkdirSync(engines, { recursive: true })
 
     for (const entry of fs.readdirSync(engines)) {
-      const [, pid, start] = /^(\d+)(?:-(\d+))?$/.exec(entry) ?? []
+      const [, pid, start] = /^(\d+)-(\d+)$/.exec(entry) ?? []
       const live = pid !== undefined && alive(Number(pid), start)
 
       if (path.join(engines, entry) !== spill && !live) {
@@ -2834,6 +3274,7 @@ function scan(file: string, format: Format, lenient: boolean): string {
       const { delimiter, skip } = layoutOf(file)
       return `read_csv(${literal(file)}, delim = ${literal(delimiter)}, ${skip > 0 ? `skip = ${skip}, ` : ''}${UNEVEN}${rejected})`
     }
+
     case 'tsv':
       return `read_csv(${literal(file)}, delim = '\t', ${UNEVEN}${rejected})`
     case 'jsonl':
@@ -2963,6 +3404,7 @@ function exactly(text: string): { value: unknown; exact?: string[][] } {
       : parsed,
   )
   const exact: string[][] = []
+
   const walk = (kept: unknown, double: unknown, keys: string[]) => {
     if (typeof kept === 'string' && typeof double === 'number') {
       exact.push(keys)
@@ -2972,6 +3414,7 @@ function exactly(text: string): { value: unknown; exact?: string[][] } {
       }
     }
   }
+
   walk(value, JSON.parse(text), [])
 
   return { value, ...(exact.length > 0 && { exact }) }
@@ -3035,12 +3478,14 @@ function yaml(text: string): Promise<{ json?: string; error?: string }> {
       yamlIdle.push(worker)
       resolve(answer)
     }
+
     const failed = (error: Error) => {
       clearTimeout(timer)
       worker.off('message', answered)
       void worker.terminate()
       resolve({ error: `The file could not be read: ${message(error)}` })
     }
+
     const timer = setTimeout(() => {
       worker.off('message', answered)
       worker.off('error', failed)
@@ -3075,6 +3520,7 @@ export function readSqlite(
       )
       .all()
       .map(row => String(row.name))
+
     const readTable = (name: string, limit: number, order: Order[] = []): DataTable => {
       const quoted = identifier(name)
       const columns = db
@@ -3277,8 +3723,24 @@ function broken(name: string, error: string): DataTable {
   return { name, columns: [], total: 0, first: { columns: [], rows: [], partial: false }, error }
 }
 
-function versioned(files: string[], sql: string): { version: string; stamps: string[] } {
-  const versions = new Map(files.map(file => [file, fileVersion(file)]))
+function querying(reference: string, read: string[]): boolean {
+  return reference.startsWith('#') || read.length > 0
+}
+
+function versioned(
+  files: string[],
+  sql: string,
+  seen?: Map<string, string | undefined>,
+): { version: string; stamps: string[] } {
+  const versions = new Map(
+    files.map(file => {
+      if (!seen?.has(file)) {
+        seen?.set(file, fileVersion(file))
+      }
+
+      return [file, seen ? seen.get(file) : fileVersion(file)]
+    }),
+  )
   const lines = [...versions.keys()].sort().map(file => `${file}\0${versions.get(file) ?? '-'}`)
   const version = createHash('sha1')
     .update(`${sql}\0${lines.join('\n')}`)
@@ -3591,6 +4053,7 @@ function refinedSql(
 function conditionsOf(columns: Column[], { filter, search }: Refinement): string {
   const within = (index: number, text: string) =>
     `contains(lower(${shownText(columns[index])}), ${literal(text.toLowerCase())})`
+
   const found = (index: number, typed: string) => {
     const values = wanted(typed)
     const trimmed = `lower(regexp_replace(coalesce(${shownText(columns[index])}, ''), '^[${SPACE}]+|[${SPACE}]+$', '', 'g'))`
@@ -3604,7 +4067,9 @@ function conditionsOf(columns: Column[], { filter, search }: Refinement): string
 
     return each.length > 0 ? `(${each.join(' or ')})` : 'true'
   }
+
   const parts = filter ? [whereOf(filter, columns)] : []
+
   const term = ([index, text]: [number, string]) => {
     if (index !== -1 && !columns[index]) {
       throw new Error(`There is no column ${index + 1} to filter.`)
@@ -3614,6 +4079,7 @@ function conditionsOf(columns: Column[], { filter, search }: Refinement): string
       index !== -1 ? [index] : columns.flatMap((_, at) => (search?.hidden.includes(at) ? [] : [at]))
     return `(${shown.map(at => (search?.literal ? within(at, text) : found(at, text))).join(' or ') || 'false'})`
   }
+
   const groups: string[][] = []
 
   for (const [at, pair] of (search?.terms ?? []).entries()) {
@@ -3881,6 +4347,13 @@ function numeric(named: string): string {
   return `list_transform([list_transform([${trimmed}], lambda t: ${plain})[1]], lambda p: ${value})[1]`
 }
 
+function sameColumns(a: Shape['columns'], b: Shape['columns']): boolean {
+  return (
+    a.length === b.length &&
+    a.every(({ name, type }, at) => name === b[at].name && type === b[at].type)
+  )
+}
+
 function literal(text: string): string {
   return `'${text.replaceAll("'", "''")}'`
 }
@@ -3925,4 +4398,8 @@ function firstParts(kind: ReturnType<typeof kindOf>, named: string, type: string
   }
 
   return parts
+}
+
+function changedAt(file: string): number {
+  return fs.statSync(file, { throwIfNoEntry: false })?.ctimeMs ?? Number.POSITIVE_INFINITY
 }

@@ -19,7 +19,7 @@ npm install --global @jakubro/folio
 folio ~/notes
 ```
 
-Folio reads your folder and writes into it only what a `FOLIO.md` there asks for. What it remembers - its model of the folder, what you have read, the versions it saw - lives in `~/.local/state/folio/`.
+Folio reads your folder and writes into it only what a `FOLIO.md` there asks for. What it remembers — its model of the folder, what you have read, the versions it saw — lives in `~/.local/state/folio/`.
 
 ## Guide and reference
 

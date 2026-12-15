@@ -55,6 +55,7 @@ export async function lsp(
   const connection = createConnection(ProposedFeatures.all, process.stdin, process.stdout)
   const documents = new TextDocuments(TextDocument)
   const timers = new Map<string, NodeJS.Timeout>()
+
   const urlPathOf = (uri: string) => {
     if (!uri.startsWith('file:')) {
       return undefined
@@ -66,6 +67,7 @@ export async function lsp(
       ? undefined
       : relative.split(path.sep).join('/')
   }
+
   const uriOf = (urlPath: string) => pathToFileURL(path.join(root, urlPath)).href
   const editor: Editor = {
     root,
@@ -93,6 +95,7 @@ export async function lsp(
       end: { line: spot.line, character: spot.end },
     },
   })
+
   const workspace = (edits: Edit[]): WorkspaceEdit => {
     const changes: Record<string, TextEdit[]> = {}
 
@@ -103,6 +106,7 @@ export async function lsp(
 
     return { changes }
   }
+
   const check = (uri: string) => {
     clearTimeout(timers.get(uri))
     timers.set(
@@ -130,6 +134,7 @@ export async function lsp(
       }, SETTLE_MS),
     )
   }
+
   const pathAt = (uri: string) => urlPathOf(uri) ?? ''
 
   connection.onInitialize(({ clientInfo }) => {

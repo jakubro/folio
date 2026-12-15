@@ -6,6 +6,7 @@
 import type { Link, Nodes, Parent, PhrasingContent, Root, Text } from 'mdast'
 import remarkGfm from 'remark-gfm'
 import type { Data, Processor } from 'unified'
+import { must } from '../checks.ts'
 
 type Syntax = NonNullable<Data['micromarkExtensions']>[number]
 type Construct = Extract<NonNullable<Syntax['text']>[number], { tokenize: unknown }>
@@ -193,9 +194,15 @@ function longest(defined: string[]): number {
 
 /** micromark's own attention tokenizer, found beside this one, so sequences are marked alike. */
 const tokenizeAttention: Tokenizer = function (this: Context, effects, ok, nok) {
-  const own = (this.parser.constructs.text[ASTERISK] as Construct[]).find(
-    construct => construct.name === 'attention' && construct.tokenize !== tokenizeAttention,
-  ) as Construct
+  const constructs = this.parser.constructs.text[ASTERISK]
+  const own = must(
+    Array.isArray(constructs)
+      ? constructs.find(
+          construct => construct.name === 'attention' && construct.tokenize !== tokenizeAttention,
+        )
+      : undefined,
+    "micromark's attention tokenizer",
+  )
 
   return own.tokenize.call(this, effects, ok, nok)
 }
@@ -495,6 +502,7 @@ function replaced(node: Text, found: Found[]): PhrasingContent[] | undefined {
   }
 
   const nodes: PhrasingContent[] = []
+
   const add = (child: PhrasingContent) => {
     const previous = nodes.at(-1)
 
@@ -504,6 +512,7 @@ function replaced(node: Text, found: Found[]): PhrasingContent[] | undefined {
       nodes.push(child)
     }
   }
+
   let start = 0
 
   for (const { at, length, nodes: made } of found) {

@@ -62,6 +62,7 @@ async function served(
   saved.start()
   const read = (name: string) => fs.readFileSync(path.join(root, name), 'utf8')
   const write = (name: string, text: string) => fs.writeFileSync(path.join(root, name), text)
+
   const until = async (test: () => boolean) => {
     for (let tries = 0; !test(); tries++) {
       assert.ok(tries < 200, 'timed out')
@@ -70,6 +71,7 @@ async function served(
 
     await saved.settled()
   }
+
   return { root, model, data, saved, read, write, until }
 }
 
@@ -105,10 +107,12 @@ async function restarted(root: string, store: string) {
   const data = new Data(root, store)
   data.useBlocks((at, text) => model.blocksReady(at, text))
   await model.start()
+
   const close = async () => {
     model.close()
     await data.close()
   }
+
   return { ...clocked(root, new Saved(model, data, 0)), close }
 }
 
@@ -331,6 +335,7 @@ test("an edit landing while a view's result is worked out is never written over"
   data.useBlocks((at, text) => model.blocksReady(at, text))
   let edits = 0
   const embedReference = data.embedReference.bind(data)
+
   data.embedReference = async (from: string, reference: string) => {
     if (edits++ === 0) {
       fs.writeFileSync(file, PLAN.replace('Kept by hand.', 'Edited meanwhile.'))
@@ -338,6 +343,7 @@ test("an edit landing while a view's result is worked out is never written over"
 
     return embedReference(from, reference)
   }
+
   await model.start()
   const saved = savedOf(model, data)
   saved.start()
@@ -752,10 +758,12 @@ test('a view whose result moves with each of its own writes is stopped and repor
     const handles = Object.getPrototypeOf(probe) as { sync: () => Promise<void> }
     await probe.close()
     const flush = handles.sync
+
     handles.sync = async function (this: unknown) {
       await new Promise(resolve => setTimeout(resolve, 150))
       return flush.call(this)
     }
+
     const saved = new Saved(model, data, 0)
     saved.start()
 
@@ -1083,6 +1091,7 @@ test("a write keeps the bytes outside the region, the file's mode and owner", as
       fs.writeFileSync(path.join(at, 'odd.md'), odd)
       fs.chmodSync(path.join(at, 'private.md'), 0o600)
       fs.chmodSync(path.join(at, 'script.md'), 0o755)
+
       if (ROOT) {
         fs.chownSync(path.join(at, 'private.md'), 4321, 4321)
       }
@@ -1210,6 +1219,7 @@ test("a copy of a private document is readable by Folio's user alone from the mo
   await probe.close()
   const writeFile = handles.writeFile
   const modes: number[] = []
+
   handles.writeFile = async function (this: unknown, ...all: unknown[]) {
     await writeFile.apply(this, all)
 
@@ -1217,6 +1227,7 @@ test("a copy of a private document is readable by Folio's user alone from the mo
       modes.push(fs.statSync(path.join(root, name)).mode & 0o777)
     }
   }
+
   const mask = process.umask(0o022)
 
   try {
@@ -1256,6 +1267,7 @@ test('a save renamed over the document while Folio prepares its text is kept, an
 
     try {
       await until(() => read('rota.md').includes('| wire |'))
+
       handles[moment] = async function (this: unknown, ...all: unknown[]) {
         await original.apply(this, all)
 
@@ -1266,6 +1278,7 @@ test('a save renamed over the document while Folio prepares its text is kept, an
           fs.renameSync(temporary, path.join(root, 'rota.md'))
         }
       }
+
       write('tasks.csv', 'name\nseal\n')
       await until(() => saved && read('rota.md').includes('| seal |'))
       assert.equal(
@@ -1309,6 +1322,7 @@ test('a program writing the document in place as Folio swaps in its view keeps e
 
     try {
       await until(() => read('rota.md').includes('| wire |'))
+
       fs.renameSync = (from, to) => {
         if (before === undefined && String(from).endsWith('.folio') && String(to) === file) {
           before = fs.readFileSync(file, 'utf8')
@@ -1339,6 +1353,7 @@ test('a program writing the document in place as Folio swaps in its view keeps e
 
         rename(from, to)
       }
+
       write('tasks.csv', 'name\nseal\n')
       await until(() => before !== undefined && read('rota.md') === kept(before))
       assert.deepEqual(
@@ -1380,6 +1395,7 @@ test("a file written at a digest's path while Folio creates the digest there is 
 
     return handle
   }) as typeof fs.promises.open
+
   handles.writeFile = async function (this: object, ...all: unknown[]) {
     if (!created && copies.has(this)) {
       created = true
@@ -1388,6 +1404,7 @@ test("a file written at a digest's path while Folio creates the digest there is 
 
     return writeFile.apply(this, all)
   }
+
   const { saved, read, until } = clocked(root, new Saved(model, data, 0))
 
   try {
@@ -1817,9 +1834,11 @@ test("a program writing another file that shares the document's inode number hol
     )
   } finally {
     restore()
+
     for (const writer of writers) {
       writer.kill()
     }
+
     model.close()
     await data.close()
     fs.rmSync(path.dirname(others[0]), { recursive: true, force: true })
@@ -1842,6 +1861,7 @@ test('a file dated in the future is still written; a document Folio cannot write
     await until(() => read('z-after.md').includes('| wire |'))
     assert.match(read(`${'n'.repeat(230)}.md`), /\| wire \|/)
     fs.utimesSync(path.join(root, 'ahead.md'), later, later)
+
     fs.renameSync = (from, to) => {
       if (String(to).endsWith('locked.md')) {
         throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
@@ -1849,6 +1869,7 @@ test('a file dated in the future is still written; a document Folio cannot write
 
       rename(from, to)
     }
+
     write('tasks.csv', 'name\nseal\n')
     await until(
       () => read('ahead.md').includes('| seal |') && read('z-after.md').includes('| seal |'),
@@ -1948,14 +1969,17 @@ test("a slow flush to disk never holds Folio's thread while a view is written", 
 
   try {
     await until(() => read('rota.md').includes('| wire | 3 |'))
+
     handles.sync = async function (this: unknown) {
       await new Promise(resolve => setTimeout(resolve, 300))
       return flush.call(this)
     }
+
     fs.fsyncSync = descriptor => {
       for (const until = performance.now() + 300; performance.now() < until; ) {}
       flushSync(descriptor)
     }
+
     last = performance.now()
     longest = 0
     write('tasks.csv', 'name,size,done\nwire,3,false\nseal,1,false\n')
@@ -2066,10 +2090,12 @@ test.skipIf(!ROOT)(
     await probe.close()
     const chown = handles.chown
     const modes: number[] = []
+
     handles.chown = async function (this: fs.promises.FileHandle, ...all: unknown[]) {
       modes.push((await this.stat()).mode & 0o777)
       return chown.apply(this, all)
     }
+
     const { read, until } = clocked(root, new Saved(model, data, 0))
 
     try {
@@ -2100,11 +2126,13 @@ test('a pass resolves no document holding no view, and a change no view reads wo
   let worked = 0
   let slow = 0
   const embedReference = data.embedReference.bind(data)
+
   data.embedReference = async (from, reference) => {
     worked++
     await new Promise(resolve => setTimeout(resolve, slow))
     return embedReference(from, reference)
   }
+
   const quiet = async () => {
     await new Promise(resolve => setTimeout(resolve, 300))
     await model.settled()
@@ -2328,6 +2356,7 @@ test("a file only a view's prose or another query includes starts no pass, and a
   )
   let worked = 0
   const embedReference = data.embedReference.bind(data)
+
   data.embedReference = (from, reference) => {
     worked++
     return embedReference(from, reference)

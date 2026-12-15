@@ -426,6 +426,7 @@ test('copies of one block take the ids they always had, in time proportional to 
     const ids = blocks(text, 'markdown').map(({ id }) => id)
     return { ids, ms: performance.now() - started }
   }
+
   const distinct = timed(
     Array.from({ length: 2000 }, (_, at) => `# Minor ${at}\n\n- fix ${at}\n\n`).join(''),
   )

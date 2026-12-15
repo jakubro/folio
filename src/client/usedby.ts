@@ -24,7 +24,7 @@ export class UsedBy {
       return
     }
 
-    const response = await fetch(`${href(urlPath)}?used-by`)
+    const response = await fetch(`${href(urlPath)}?used-by`, { priority: 'low' })
     const { ready = true, documents: found = [] }: { ready?: boolean; documents?: Dependent[] } =
       response.ok ? await response.json() : {}
 

@@ -1,5 +1,6 @@
 /** Failed writes into Folio's store, which the folder can rebuild: logged once a reason, never a stop. */
 
+import { codeOf, messageOf } from '../checks.ts'
 import type { Log } from './http.ts'
 
 const FAILING = new Map<string, string>()
@@ -7,7 +8,8 @@ const FAILING = new Map<string, string>()
 /** Log a part's failed write once for each reason, until one of its writes lands again. */
 export function storeFailed(log: Log, store: string, part: string, error: unknown): void {
   const key = `${store}\0${part}`
-  const { code, message } = error as NodeJS.ErrnoException
+  const code = codeOf(error)
+  const message = messageOf(error)
   const reason = code ?? message
 
   if (FAILING.get(key) !== reason) {

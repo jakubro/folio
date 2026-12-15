@@ -338,6 +338,7 @@ export class History {
     const kept = new Set(right.map(block => block.id))
     const pairs: Paired[] = []
     let next = 0
+
     // A removed block follows the block it came after, or opens the list when nothing did.
     const flush = () => {
       for (; next < left.length && !kept.has(left[next].id); next++) {
@@ -815,13 +816,6 @@ export class History {
       return undefined
     }
 
-    if (header.results) {
-      const log = (await readValues(file)) as ValueLog
-      const size = await writeValues(file, log.from, log.reference, log.results)
-
-      return { size, count: log.results.length, last: lastPrint(log.results) }
-    }
-
     let last: string | undefined
 
     for (let at = breaks.length - 1; at >= 0 && last === undefined; at--) {
@@ -847,6 +841,7 @@ function kept<T>(
   make: () => Promise<T | undefined>,
 ): Promise<T | undefined> {
   const found = held.get(key) ?? make()
+
   const drop = () => {
     if (held.get(key) === found) {
       held.delete(key)
@@ -924,6 +919,7 @@ function bounded(saves: Save[], now: number): Save[] {
 async function readLog(dir: string): Promise<({ path: string; saves: Save[] } & Head) | undefined> {
   const text = await fs.promises.readFile(path.join(dir, LOG), 'utf8').catch(() => undefined)
   const [head, ...lines] = (text ?? '').split('\n').filter(Boolean)
+
   const parse = (line: string) => {
     try {
       return JSON.parse(line)
@@ -931,6 +927,7 @@ async function readLog(dir: string): Promise<({ path: string; saves: Save[] } & 
       return undefined
     }
   }
+
   const header = head && parse(head)
 
   return header?.path === undefined
@@ -938,14 +935,9 @@ async function readLog(dir: string): Promise<({ path: string; saves: Save[] } & 
     : {
         path: header.path,
         saves: lines.map(parse).filter(save => save?.id !== undefined),
-        eras: header.eras ?? erasOf(header),
+        eras: header.eras ?? [],
         ...(header.since !== undefined && { since: header.since }),
       }
-}
-
-/** The places a log kept before stays were listed, one stay at each. */
-function erasOf({ was = [] }: { was?: string[] }): Era[] {
-  return was.map(place => ({ place }))
 }
 
 function thin(saves: Save[], now: number): Save[] {
@@ -986,11 +978,6 @@ function printOf(result: ValueResult): string {
   return createHash('sha1').update(JSON.stringify(shown)).digest('hex')
 }
 
-function lastPrint(results: (ValueResult | undefined)[]): string | undefined {
-  const last = results.findLast(result => result !== undefined)
-  return last && printOf(last)
-}
-
 function parseLine<T = Partial<ValueLog> & Partial<ValueResult>>(line: string): T | undefined {
   try {
     return JSON.parse(line) as T
@@ -999,10 +986,7 @@ function parseLine<T = Partial<ValueLog> & Partial<ValueResult>>(line: string): 
   }
 }
 
-/**
- * A log has no trailing newline - each result's own leads it.
- * A header carrying `results` is an earlier build's file.
- */
+/** A log has no trailing newline - each result's own leads it. */
 async function readValues(file: string): Promise<ValueLog | undefined> {
   const text = await fs.promises.readFile(file, 'utf8').catch(() => undefined)
   const [head, ...lines] = (text ?? '').split('\n')
@@ -1020,7 +1004,7 @@ async function readValues(file: string): Promise<ValueLog | undefined> {
   return {
     from: header.from,
     reference: header.reference,
-    results: [...(header.results ?? []), ...added].slice(-VALUES_KEPT),
+    results: added.slice(-VALUES_KEPT),
   }
 }
 
