@@ -1,5 +1,7 @@
 # Folio
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-jakubro-folio-eea116cb/badge.svg)](https://www.tensorblock.co/mcp/servers/github-jakubro-folio-eea116cb)
+
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE) [![Version](https://img.shields.io/badge/version-0.9.0-blue.svg)](https://www.npmjs.com/package/@jakubro/folio) [![Status](https://img.shields.io/badge/status-actively_developed-green.svg)](#) [![Folio MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/jakubro/folio/badges/score.svg)](https://glama.ai/mcp/servers/jakubro/folio)
 
 **A live view of a folder of markdown and data.** Point Folio at a folder and read it in your browser: every page rendered with GitHub-flavoured markdown, math, highlighted code and diagrams, every page current the moment you save it, and the folder known as a whole — what you have not read yet, which figures no longer match their data, what links where and what is broken.
